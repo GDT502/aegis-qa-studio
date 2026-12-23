@@ -1,5 +1,7 @@
 package automation.analyst;
 
+import automation.analyst.AnalystModels.OutcomeSummary;
+import automation.analyst.AnalystModels.SerenityRunSummary;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -43,6 +45,34 @@ public final class FailureDebugger {
         Path serenityDir = projectRoot.resolve("target/site/serenity");
         if (!Files.isDirectory(serenityDir)) {
             return List.of();
+        }
+        Path polyglotRunJson = serenityDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
+        if (Files.isRegularFile(polyglotRunJson)) {
+            try {
+                SerenityRunSummary poly = GSON.fromJson(
+                        Files.readString(polyglotRunJson, StandardCharsets.UTF_8),
+                        SerenityRunSummary.class
+                );
+                if (poly != null && poly.outcomes() != null) {
+                    List<FailureDiagnosis> polyFailures = new ArrayList<>();
+                    for (OutcomeSummary o : poly.outcomes()) {
+                        if (!"SUCCESS".equalsIgnoreCase(o.result()) && !"PENDING".equalsIgnoreCase(o.result())) {
+                            polyFailures.add(classifyFailure(
+                                    o.name(),
+                                    o.featureName(),
+                                    o.result(),
+                                    o.errorMessage(),
+                                    o.featureName() + " :: " + o.name(),
+                                    "",
+                                    List.of("Re-run in " + (poly.engine() == null ? "selected engine" : poly.engine()))
+                            ));
+                        }
+                    }
+                    return polyFailures;
+                }
+            } catch (IOException | JsonParseException ignored) {
+                // Fall back to Serenity JSON scan
+            }
         }
         List<FailureDiagnosis> diagnoses = new ArrayList<>();
         try (Stream<Path> files = Files.list(serenityDir)) {

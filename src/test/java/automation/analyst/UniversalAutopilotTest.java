@@ -1,10 +1,14 @@
 package automation.analyst;
 
+import automation.analyst.AnalystModels.SerenityRunSummary;
 import automation.analyst.AnalystModels.StoryAnalysisRequest;
 import automation.analyst.AnalystModels.StoryAnalysisResult;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.AutonomousFeatureCompiler.CompilationResult;
+import automation.analyst.FailureDebugger.FailureDiagnosis;
+import automation.analyst.TraceabilityService.RtmSnapshot;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
+import automation.analyst.UniversalReportImporter.ImportedTestCase;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -187,5 +191,49 @@ class UniversalAutopilotTest {
         } finally {
             app.stop();
         }
+    }
+
+    @Test
+    void reportingHubSyncsMetadataRtmStageTagsAndFailuresForPolyglotRuns(@TempDir Path tempRoot) throws Exception {
+        WorkspaceScanner scanner = new WorkspaceScanner(tempRoot);
+        scanner.saveFeatureFile("auth", "heroku_login.feature", """
+                @ready-for-qa @story-auth-201
+                Feature: Heroku Login
+                  Scenario: AC1 - Valid user logs into the secure area
+                    Given I open "https://the-internet.herokuapp.com/login"
+                  Scenario: AC2 - Invalid password displays an authentication error
+                    Given I open "https://the-internet.herokuapp.com/login"
+                """);
+
+        ImportedReportSummary cyFail = new ImportedReportSummary(
+                "2026-12-23T20:30:00Z", "JUnit XML", "JavaScript • Cypress",
+                2, 1, 1, 0, 50, 2.5, "1/2 passed",
+                List.of(
+                        new ImportedTestCase("Heroku Login",
+                                "Heroku Login #1 AC1 - Valid user logs into the secure area",
+                                "PASSED", 1.2, ""),
+                        new ImportedTestCase("Heroku Login",
+                                "test_02_ac2_invalid_password_displays_an_authent[firefox]",
+                                "FAILED", 1.3, "AssertionError: expected error banner")
+                )
+        );
+        UnifiedHtmlReportGenerator.publishPolyglotReport(
+                tempRoot, "cypress-js", "JavaScript • Cypress", "https://the-internet.herokuapp.com", cyFail);
+
+        WorkspaceSnapshot snap = scanner.scan(false, "local");
+        SerenityRunSummary run = snap.latestRun();
+        assertEquals("JavaScript • Cypress", run.engine());
+        assertEquals("https://the-internet.herokuapp.com", run.targetUrl());
+        assertFalse(run.executedAt().isBlank());
+        assertEquals(1, run.passed());
+        assertEquals(1, run.failed());
+
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
+        assertEquals(1, rtm.verifiedPassed());
+        assertEquals(1, rtm.failedOrBroken());
+
+        List<FailureDiagnosis> diags = new FailureDebugger(tempRoot).inspectLatestFailures();
+        assertEquals(1, diags.size());
+        assertTrue(diags.get(0).errorMessage().contains("AssertionError"));
     }
 }

@@ -1,5 +1,6 @@
 package automation.analyst;
 
+import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.OutcomeSummary;
 import automation.analyst.AnalystModels.SerenityRunSummary;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
@@ -14,9 +15,12 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
 
 public final class UnifiedHtmlReportGenerator {
 
@@ -34,7 +38,9 @@ public final class UnifiedHtmlReportGenerator {
             ImportedReportSummary imported) throws IOException {
         Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/serenity");
         Files.createDirectories(reportDir);
+        cleanStaleSerenityJson(reportDir);
 
+        List<FeatureSummary> workspaceFeatures = new WorkspaceScanner(projectRoot).scanFeatures();
         List<OutcomeSummary> outcomes = new ArrayList<>();
         int passed = 0;
         int failed = 0;
@@ -56,7 +62,7 @@ public final class UnifiedHtmlReportGenerator {
                 }
             };
             long durMs = Math.max(1L, Math.round(tc.durationSeconds() * 1000.0));
-            List<String> tags = List.of("@" + engineId, "@automated");
+            List<String> tags = resolveScenarioTags(engineId, tc.name(), workspaceFeatures);
             outcomes.add(new OutcomeSummary(
                     tc.name(),
                     tc.suite(),
@@ -69,6 +75,7 @@ public final class UnifiedHtmlReportGenerator {
         }
 
         int total = passed + failed + pending;
+        String executedAt = Instant.now().toString();
         SerenityRunSummary runSummary = new SerenityRunSummary(
                 total,
                 passed,
@@ -77,7 +84,10 @@ public final class UnifiedHtmlReportGenerator {
                 pending,
                 true,
                 true,
-                outcomes
+                outcomes,
+                engineLabel,
+                targetUrl == null ? "" : targetUrl,
+                executedAt
         );
 
         Files.writeString(
@@ -294,6 +304,63 @@ public final class UnifiedHtmlReportGenerator {
                 imported.totalDurationSeconds(),
                 rows.toString()
         );
+    }
+
+    private static void cleanStaleSerenityJson(Path reportDir) {
+        try (Stream<Path> files = Files.list(reportDir)) {
+            files.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                            // Best-effort cleanup of stale Java BDD outcomes
+                        }
+                    });
+        } catch (IOException ignored) {
+            // Ignore
+        }
+    }
+
+    private static List<String> resolveScenarioTags(
+            String engineId, String testName, List<FeatureSummary> features) {
+        Set<String> tags = new LinkedHashSet<>();
+        tags.add("@" + engineId);
+        tags.add("@automated");
+        String norm = normalizeName(testName);
+        if (norm.isEmpty()) {
+            return List.copyOf(tags);
+        }
+        for (FeatureSummary f : features) {
+            for (String sc : f.scenarios()) {
+                String scNorm = normalizeName(sc);
+                if (!scNorm.isEmpty() && namesMatch(norm, scNorm)) {
+                    tags.addAll(f.tags());
+                    return List.copyOf(tags);
+                }
+            }
+        }
+        return List.copyOf(tags);
+    }
+
+    static boolean namesMatch(String outcomeNorm, String scenarioNorm) {
+        if (outcomeNorm.equals(scenarioNorm)
+                || outcomeNorm.contains(scenarioNorm)
+                || scenarioNorm.contains(outcomeNorm)) {
+            return true;
+        }
+        String stripped = outcomeNorm
+                .replaceFirst("^test\\s+\\d+\\s+", "")
+                .replaceFirst("\\s+(firefox|chromium|webkit|chrome)$", "")
+                .trim();
+        if (stripped.length() >= 14 && (scenarioNorm.startsWith(stripped) || stripped.startsWith(scenarioNorm))) {
+            return true;
+        }
+        return stripped.length() >= 14
+                && (scenarioNorm.contains(stripped) || stripped.contains(scenarioNorm));
+    }
+
+    static String normalizeName(String raw) {
+        return raw == null ? "" : raw.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
     }
 
     private static String esc(String s) {

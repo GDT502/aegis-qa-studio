@@ -218,7 +218,7 @@ public final class TraceabilityService {
             return exact;
         }
         for (Map.Entry<String, OutcomeSummary> e : map.entrySet()) {
-            if (e.getKey().contains(key) || key.contains(e.getKey())) {
+            if (UnifiedHtmlReportGenerator.namesMatch(e.getKey(), key)) {
                 return e.getValue();
             }
         }

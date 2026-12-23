@@ -881,8 +881,7 @@ function startPollingRun() {
             if (!status.running) {
                 clearInterval(runPollTimer);
                 runPollTimer = null;
-                await loadWorkspace();
-                refreshReportIframes();
+                await refreshAllReportingViews();
             }
         } catch (err) {
             clearInterval(runPollTimer);
@@ -1653,8 +1652,7 @@ function connectRunSseStream() {
                 wasRunning = !!status.running;
                 renderRunStatus(status);
                 if (finishedNow) {
-                    await loadWorkspace();
-                    refreshReportIframes();
+                    await refreshAllReportingViews();
                 }
             } catch (ignored) {
                 // Ignore non-JSON heartbeat
@@ -1857,6 +1855,22 @@ function renderReportingHub() {
     const pending = run.pending || 0;
     const healCount = (workspaceData.healingEvents || []).length;
 
+    const ctxPill = $("rep-run-context-pill");
+    if (ctxPill) {
+        if (total === 0) {
+            ctxPill.textContent = "No run yet";
+            ctxPill.className = "pill pill-muted";
+        } else {
+            const eng = run.engine || "Java • BDD";
+            const host = run.targetUrl
+                ? run.targetUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
+            const timePart = run.executedAt && run.executedAt.includes("T")
+                ? run.executedAt.split("T")[1].slice(0, 8) + " UTC" : "";
+            ctxPill.textContent = [eng, host, timePart].filter(Boolean).join(" • ");
+            ctxPill.className = "pill pill-indigo";
+        }
+    }
+
     const verdictPill = $("rep-verdict-pill");
     if (verdictPill) {
         if (total === 0) {
@@ -2022,6 +2036,15 @@ function renderReportingOutcomesTable(outcomes) {
     `;
 }
 
+async function refreshAllReportingViews() {
+    await loadWorkspace();
+    refreshReportIframes();
+    await loadRtmMatrix();
+    if ($("wallboard-backdrop") && !$("wallboard-backdrop").classList.contains("hidden")) {
+        await refreshWallboard();
+    }
+}
+
 function refreshReportIframes() {
     const ts = Date.now();
     const full = $("full-report-iframe");
@@ -2047,7 +2070,15 @@ function switchReportingView(viewKey) {
     document.querySelectorAll(".rep-subview").forEach(v => {
         v.classList.toggle("hidden", v.id !== "rep-view-" + viewKey);
     });
-    if (viewKey === "serenity-full") {
+    if (viewKey === "inhouse") {
+        loadWorkspace();
+    } else if (viewKey === "rtm") {
+        loadRtmMatrix();
+    } else if (viewKey === "filmstrip") {
+        loadFilmstrips();
+    } else if (viewKey === "importer") {
+        runUniversalImport("scan-local");
+    } else if (viewKey === "serenity-full") {
         const frame = $("full-report-iframe");
         if (frame) {
             frame.src = "/reports/index.html?t=" + Date.now();
@@ -3516,6 +3547,12 @@ function bindEvents() {
             }
             if (tab.dataset.tab === "testdata" && window.SerenityTestDataGraph) {
                 window.SerenityTestDataGraph.refresh();
+            }
+            if (tab.dataset.tab === "reporting") {
+                refreshAllReportingViews();
+            }
+            if (tab.dataset.tab === "triage" || tab.dataset.tab === "insights") {
+                loadWorkspace();
             }
             if (tab.dataset.tab === "labs") {
                 loadLabsTab();

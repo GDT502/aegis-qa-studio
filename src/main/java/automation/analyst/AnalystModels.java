@@ -56,7 +56,24 @@ public final class AnalystModels {
             int pending,
             boolean interactiveReportAvailable,
             boolean singlePageReportAvailable,
-            List<OutcomeSummary> outcomes) {
+            List<OutcomeSummary> outcomes,
+            String engine,
+            String targetUrl,
+            String executedAt) {
+
+        public SerenityRunSummary(
+                int total,
+                int passed,
+                int failed,
+                int broken,
+                int pending,
+                boolean interactiveReportAvailable,
+                boolean singlePageReportAvailable,
+                List<OutcomeSummary> outcomes) {
+            this(total, passed, failed, broken, pending,
+                    interactiveReportAvailable, singlePageReportAvailable, outcomes,
+                    "Java • BDD", "", "");
+        }
     }
 
     public record HealingRecord(

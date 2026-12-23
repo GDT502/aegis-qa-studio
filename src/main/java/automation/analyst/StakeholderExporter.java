@@ -63,8 +63,13 @@ public final class StakeholderExporter {
             stageSummary.append(st.label()).append(": ").append(st.totalScenarios());
         }
 
+        String engineInfo = (run.engine() == null || run.engine().isBlank()) ? "Java • BDD" : run.engine();
+        String targetInfo = (run.targetUrl() == null || run.targetUrl().isBlank())
+                ? "Active QA Target" : run.targetUrl();
+
         String slack = """
                 *Aegis QA Sprint Release Update — Verdict: %s*
+                • *Engine & Target:* %s (%s)
                 • *Latest Run:* %d passed / %d total (%d failed, %d pending)
                 • *Elastic Analysts:* %s
                 • *Sprint Stages:* %s
@@ -73,6 +78,7 @@ public final class StakeholderExporter {
                 • *Speed Benchmark:* %s
                 """.formatted(
                 verdict,
+                engineInfo, targetInfo,
                 run.passed(), run.total(), failures, run.pending(),
                 analystLine,
                 stageSummary.toString(),
@@ -85,6 +91,7 @@ public final class StakeholderExporter {
         StringBuilder md = new StringBuilder();
         md.append("# Aegis QA Sprint Sign-Off Report\n\n");
         md.append("- **Generated:** ").append(Instant.now()).append("\n");
+        md.append("- **Engine & Target:** ").append(engineInfo).append(" (`").append(targetInfo).append("`)\n");
         md.append("- **Release Verdict:** **").append(verdict).append("**\n");
         md.append("- **Latest Execution:** ").append(run.passed()).append(" passed / ")
                 .append(run.total()).append(" total (").append(failures).append(" failed, ")

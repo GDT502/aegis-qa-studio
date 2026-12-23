@@ -459,6 +459,12 @@ public final class WorkspaceScanner {
                         SerenityRunSummary.class
                 );
                 if (poly != null) {
+                    String eng = (poly.engine() == null || poly.engine().isBlank())
+                            ? "Polyglot Engine" : poly.engine();
+                    String url = poly.targetUrl() == null ? "" : poly.targetUrl();
+                    String ts = (poly.executedAt() == null || poly.executedAt().isBlank())
+                            ? Files.getLastModifiedTime(polyglotRunJson).toInstant().toString()
+                            : poly.executedAt();
                     return new SerenityRunSummary(
                             poly.total(),
                             poly.passed(),
@@ -467,7 +473,10 @@ public final class WorkspaceScanner {
                             poly.pending(),
                             interactiveAvailable,
                             summaryAvailable,
-                            poly.outcomes() == null ? List.of() : poly.outcomes()
+                            poly.outcomes() == null ? List.of() : poly.outcomes(),
+                            eng,
+                            url,
+                            ts
                     );
                 }
             } catch (Exception ignored) {
@@ -480,6 +489,7 @@ public final class WorkspaceScanner {
         int failed = 0;
         int broken = 0;
         int pending = 0;
+        String latestTs = "";
 
         try (Stream<Path> files = Files.list(serenityDir)) {
             List<Path> jsonFiles = files
@@ -488,6 +498,10 @@ public final class WorkspaceScanner {
                     .toList();
 
             for (Path jsonFile : jsonFiles) {
+                String ft = Files.getLastModifiedTime(jsonFile).toInstant().toString();
+                if (ft.compareTo(latestTs) > 0) {
+                    latestTs = ft;
+                }
                 OutcomeSummary outcome = parseSerenityOutcome(jsonFile);
                 if (outcome != null) {
                     outcomes.add(outcome);
@@ -513,7 +527,10 @@ public final class WorkspaceScanner {
                 pending,
                 interactiveAvailable,
                 summaryAvailable,
-                outcomes
+                outcomes,
+                "Java • BDD",
+                "",
+                latestTs
         );
     }
 
