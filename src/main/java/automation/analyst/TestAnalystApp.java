@@ -46,6 +46,7 @@ import automation.analyst.TestRunManager.RunRequest;
 import automation.analyst.TestRunManager.RunStatus;
 import automation.analyst.TraceabilityService.RtmSnapshot;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
+import automation.analyst.WorkspaceResetService.ResetResult;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
@@ -105,6 +106,7 @@ public final class TestAnalystApp {
     private final CloudGridProfileService cloudGridService;
     private final CloudDeploymentPackService cloudDeploymentPack;
     private final PolyglotTestRunnerService polyglotRunner;
+    private final WorkspaceResetService resetService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -135,6 +137,7 @@ public final class TestAnalystApp {
         this.cloudGridService = new CloudGridProfileService(this.projectRoot);
         this.cloudDeploymentPack = new CloudDeploymentPackService(this.projectRoot);
         this.polyglotRunner = new PolyglotTestRunnerService(this.projectRoot);
+        this.resetService = new WorkspaceResetService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -173,6 +176,7 @@ public final class TestAnalystApp {
         server.createContext("/api/auth/login", this::handleAuthLogin);
         server.createContext("/api/auth/logout", this::handleAuthLogout);
         server.createContext("/api/auth/session", this::handleAuthSession);
+        server.createContext("/api/workspace/reset", this::handleWorkspaceReset);
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
         server.createContext("/api/autopilot/batch", this::handleAutopilotBatch);
@@ -334,6 +338,37 @@ public final class TestAnalystApp {
             }
         }
         return "";
+    }
+
+    private void handleWorkspaceReset(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, resetService.inspectStatus());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        if (runManager.status().running()) {
+            sendJson(exchange, 409, Map.of(
+                    "error", "Stop the active test run before resetting the workspace."));
+            return;
+        }
+        try {
+            WorkspaceResetRequest req = readJson(exchange, WorkspaceResetRequest.class);
+            String action = req == null || req.action() == null ? "" : req.action().trim().toLowerCase(Locale.ROOT);
+            ResetResult result = switch (action) {
+                case "generated-only" -> resetService.flushGeneratedOnly();
+                case "clean-slate" -> resetService.fullCleanSlateReset();
+                case "restore" -> resetService.restoreLastBackup();
+                default -> throw new IllegalArgumentException(
+                        "Unsupported reset action '" + action + "'. Use generated-only, clean-slate, or restore.");
+            };
+            sendJson(exchange, 200, result);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
     }
 
     private void handleWorkspace(HttpExchange exchange) throws IOException {
@@ -1766,5 +1801,8 @@ public final class TestAnalystApp {
     }
 
     private record AuthLoginRequest(String username, String password) {
+    }
+
+    private record WorkspaceResetRequest(String action) {
     }
 }

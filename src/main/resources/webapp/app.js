@@ -1547,6 +1547,7 @@ function initCommandPalette() {
             const btn = $("canvas-expand-btn");
             if (btn) { btn.click(); }
         } },
+        { label: "Reset Workspace (Flush Features / Clean-Slate / Restore)", sub: "Reset", run: () => openResetWorkspaceModal() },
         { label: "Toggle Dark / Light Theme", sub: "Appearance", run: () => {
             const cur = document.documentElement.getAttribute("data-theme") || "dark";
             applyTheme(cur === "dark" ? "light" : "dark");
@@ -4830,6 +4831,31 @@ function bindEvents() {
     if ($("sidebar-logout-btn")) {
         $("sidebar-logout-btn").addEventListener("click", handleAegisLogout);
     }
+    if ($("sidebar-reset-btn")) {
+        $("sidebar-reset-btn").addEventListener("click", openResetWorkspaceModal);
+    }
+    if ($("reset-modal-close-btn")) {
+        $("reset-modal-close-btn").addEventListener("click", closeResetWorkspaceModal);
+    }
+    if ($("reset-modal-backdrop")) {
+        $("reset-modal-backdrop").addEventListener("click", e => {
+            if (e.target === $("reset-modal-backdrop")) { closeResetWorkspaceModal(); }
+        });
+    }
+    if ($("reset-cleanslate-confirm")) {
+        $("reset-cleanslate-confirm").addEventListener("change", e => {
+            if ($("reset-cleanslate-btn")) { $("reset-cleanslate-btn").disabled = !e.target.checked; }
+        });
+    }
+    if ($("reset-generated-btn")) {
+        $("reset-generated-btn").addEventListener("click", () => executeWorkspaceReset("generated-only"));
+    }
+    if ($("reset-cleanslate-btn")) {
+        $("reset-cleanslate-btn").addEventListener("click", () => executeWorkspaceReset("clean-slate"));
+    }
+    if ($("reset-restore-btn")) {
+        $("reset-restore-btn").addEventListener("click", () => executeWorkspaceReset("restore"));
+    }
     if ($("std-rerun-btn")) {
         $("std-rerun-btn").addEventListener("click", () => {
             const u = $("sidebar-user-badge") ? $("sidebar-user-badge").textContent : "admin";
@@ -4838,6 +4864,83 @@ function bindEvents() {
     }
     if ($("std-enter-workbench-btn")) {
         $("std-enter-workbench-btn").addEventListener("click", () => switchTab("workbench"));
+    }
+}
+
+/* === WORKSPACE RESET & RESTORE MODAL === */
+async function openResetWorkspaceModal() {
+    const backdrop = $("reset-modal-backdrop");
+    if (!backdrop) { return; }
+    backdrop.classList.remove("hidden");
+    if ($("reset-cleanslate-confirm")) { $("reset-cleanslate-confirm").checked = false; }
+    if ($("reset-cleanslate-btn")) { $("reset-cleanslate-btn").disabled = true; }
+    try {
+        const st = await fetchJson("/api/workspace/reset");
+        renderResetModalStatus(st);
+    } catch (err) {
+        if ($("reset-status-meta")) { $("reset-status-meta").textContent = "Error: " + err.message; }
+    }
+}
+
+function closeResetWorkspaceModal() {
+    if ($("reset-modal-backdrop")) { $("reset-modal-backdrop").classList.add("hidden"); }
+}
+
+function renderResetModalStatus(st) {
+    if (!st) { return; }
+    if ($("reset-status-meta")) {
+        $("reset-status-meta").textContent = `Current workspace: ${st.totalFeatures} feature file(s) `
+            + `(${st.generatedFeatures} generated/imported) • ${st.totalStepFiles} step file(s) `
+            + `(${st.generatedStepFiles} custom)`;
+    }
+    if ($("reset-generated-btn")) {
+        $("reset-generated-btn").textContent = `Flush Generated (${st.generatedFeatures} features)`;
+    }
+    if ($("reset-backup-meta")) {
+        $("reset-backup-meta").textContent = st.hasBackup
+            ? `Last auto-backup: ${st.backupCreatedAt} (${st.backupFeatureCount} features, ${st.backupStepCount} step files)`
+            : "No backup created yet — an automatic backup is saved right before every reset.";
+    }
+    if ($("reset-restore-btn")) {
+        $("reset-restore-btn").disabled = !st.hasBackup;
+    }
+}
+
+async function executeWorkspaceReset(action) {
+    const btnId = action === "generated-only" ? "reset-generated-btn"
+        : (action === "clean-slate" ? "reset-cleanslate-btn" : "reset-restore-btn");
+    const btn = $(btnId);
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Working..."; }
+    try {
+        const res = await fetchJson("/api/workspace/reset", {
+            method: "POST",
+            body: JSON.stringify({ action })
+        });
+        renderResetModalStatus(res.status);
+        if ($("reset-cleanslate-confirm")) { $("reset-cleanslate-confirm").checked = false; }
+        if ($("reset-cleanslate-btn")) { $("reset-cleanslate-btn").disabled = true; }
+        if (action !== "restore") {
+            if ($("gherkin-editor")) { $("gherkin-editor").value = ""; }
+            if ($("steps-editor")) { $("steps-editor").value = ""; }
+            if ($("gherkin-card")) { $("gherkin-card").classList.add("hidden"); }
+            if ($("steps-gen-card")) { $("steps-gen-card").classList.add("hidden"); }
+            if ($("analysis-output")) { $("analysis-output").classList.add("hidden"); }
+            if ($("analysis-empty")) { $("analysis-empty").classList.remove("hidden"); }
+        }
+        await refreshAllReportingViews();
+        showToast(res.message);
+    } catch (err) {
+        showToast("Reset failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.textContent = orig; }
+        try {
+            const fresh = await fetchJson("/api/workspace/reset");
+            renderResetModalStatus(fresh);
+            if (btnId === "reset-generated-btn" && btn) { btn.disabled = false; }
+        } catch {
+            if (btnId === "reset-generated-btn" && btn) { btn.disabled = false; }
+        }
     }
 }
 

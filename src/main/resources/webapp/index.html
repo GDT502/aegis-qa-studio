@@ -117,6 +117,10 @@
                 <span id="theme-toggle-label" class="nav-label">Light Mode</span>
                 <span id="theme-toggle-icon" aria-hidden="true">&#9788;</span>
             </button>
+            <button id="sidebar-reset-btn" type="button" class="sidebar-action" title="Flush features, step definitions & reports">
+                <span class="nav-label">Reset Workspace</span>
+                <span class="nav-badge nav-badge-amber">NEW</span>
+            </button>
             <button id="sidebar-logout-btn" type="button" class="sidebar-action" title="Sign out of Aegis QA Studio">
                 <span class="nav-label">Sign Out</span>
                 <span id="sidebar-user-badge" class="nav-badge">admin</span>
@@ -1997,6 +2001,57 @@ STORY-302: As a shopper..."></textarea>
         <div id="st-meta-bar" class="st-meta-bar"></div>
         <div id="st-live-log" class="st-live-log">Waiting to execute live self-test checks...</div>
         <div id="st-results-container" class="st-results-scroll"></div>
+    </div>
+</div>
+
+<!-- WORKSPACE RESET & RESTORE MODAL -->
+<div id="reset-modal-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal" role="dialog" aria-label="Reset Workspace" style="max-width:640px; padding:22px;">
+        <div class="card-header" style="margin-bottom:12px;">
+            <div>
+                <h2 style="margin:0; font-size:18px;">Reset Aegis QA Workspace</h2>
+                <p id="reset-status-meta" class="subtitle" style="margin:4px 0 0;">Scanning current feature files and step definitions...</p>
+            </div>
+            <button id="reset-modal-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
+        </div>
+
+        <div class="stack-list" style="gap:12px;">
+            <div class="card" style="margin:0; padding:14px;">
+                <div class="card-header" style="margin-bottom:6px;">
+                    <div>
+                        <h3 style="margin:0; font-size:14px;">Option 1: Flush Generated &amp; Imported Tests Only</h3>
+                        <p class="feature-meta" style="margin:3px 0 0;">Deletes Autopilot, Excel/CSV, Jira &amp; custom features/steps plus all reports, filmstrips &amp; run history. Keeps core starter demo suite.</p>
+                    </div>
+                    <button id="reset-generated-btn" type="button" class="btn btn-primary btn-sm">Flush Generated</button>
+                </div>
+            </div>
+
+            <div class="card" style="margin:0; padding:14px; border-color: rgba(239, 68, 68, 0.45);">
+                <div class="card-header" style="margin-bottom:8px;">
+                    <div>
+                        <h3 style="margin:0; font-size:14px; color:#f87171;">Option 2: Full Clean-Slate Factory Reset</h3>
+                        <p class="feature-meta" style="margin:3px 0 0;">Flushes ALL .feature files, custom step definitions, reports, filmstrips &amp; run history down to 0 — fresh first-time setup.</p>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <label class="inline-check" style="margin:0;">
+                        <input id="reset-cleanslate-confirm" type="checkbox">
+                        Confirm clean-slate wipe (automatic backup is saved first)
+                    </label>
+                    <button id="reset-cleanslate-btn" type="button" class="btn btn-danger btn-sm" disabled>Full Clean-Slate Reset</button>
+                </div>
+            </div>
+
+            <div class="card" style="margin:0; padding:14px;">
+                <div class="card-header" style="margin-bottom:0;">
+                    <div>
+                        <h3 style="margin:0; font-size:14px;">Safety Backup &amp; Restore</h3>
+                        <p id="reset-backup-meta" class="feature-meta" style="margin:3px 0 0;">No backup created yet — an automatic backup is saved before every reset.</p>
+                    </div>
+                    <button id="reset-restore-btn" type="button" class="btn btn-success btn-sm" disabled>Restore Last Backup</button>
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 
