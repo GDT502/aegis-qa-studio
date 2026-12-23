@@ -533,60 +533,122 @@ async function handleAnalyzeStory(event) {
             })
         });
 
-        $("analysis-empty").classList.add("hidden");
-        $("analysis-output").classList.remove("hidden");
-        $("gherkin-card").classList.remove("hidden");
-
-        $("analysis-engine-badge").textContent = result.engine;
-        const usedGemini = result.engine.includes("Gemini");
-        $("analysis-engine-badge").className = usedGemini ? "pill pill-green" : "pill pill-amber";
-
-        const fallbackBanner = $("analysis-fallback-banner");
-        if (!usedGemini) {
-            fallbackBanner.textContent = "Used Local Analyzer — " + result.engine
-                + ". Ensure GEMINI_API_KEY is exported in the terminal running ./start-analyst-app.sh.";
-            fallbackBanner.classList.remove("hidden");
-        } else {
-            fallbackBanner.classList.add("hidden");
-        }
-
-        renderScalingBanner("story-scaling-banner", result.scalingDecision);
-        renderTeamContributions(result.teamContributions || [], result.scalingDecision);
-
-        $("analyst-summary").textContent = result.analystSummary;
-        renderList("list-existing", result.existingCoverage);
-        renderList("list-gaps", result.coverageGaps);
-        renderList("list-risks", result.riskAreas);
-        renderList("list-questions", result.clarifyingQuestions);
-        renderList("list-dev-contract", result.devTestabilityContract,
-            "No new data-test or API contract hooks required.");
-
-        $("save-capability").value = result.recommendedCapability;
-        $("save-filename").value = result.recommendedFilename;
-        $("gherkin-editor").value = result.featureContent;
-
-        renderList("list-reused-steps", result.reusedSteps, "No existing steps matched");
-        renderList("list-new-steps", result.newStepsNeeded, "100% Runnable Now — all steps already exist!");
-
-        if (result.stepDefinitionJava && result.stepDefinitionJava.trim()) {
-            $("steps-gen-card").classList.remove("hidden");
-            $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
-            $("steps-editor").value = result.stepDefinitionJava;
-            lastJavaStepsBackup = result.stepDefinitionJava;
-            if ($("wb-target-framework")) { $("wb-target-framework").value = "java-screenplay"; }
-            if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
-            if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
-        } else {
-            $("steps-gen-card").classList.add("hidden");
-            $("steps-editor").value = "";
-        }
-
+        renderStoryAnalysisResult(result);
         $("analyze-status").textContent = "Analysis complete.";
     } catch (err) {
         $("analyze-status").textContent = "";
         showToast("Analysis failed: " + err.message, true);
     } finally {
         btn.disabled = false;
+    }
+}
+
+function renderStoryAnalysisResult(result) {
+    $("analysis-empty").classList.add("hidden");
+    $("analysis-output").classList.remove("hidden");
+    $("gherkin-card").classList.remove("hidden");
+
+    $("analysis-engine-badge").textContent = result.engine;
+    const usedGemini = result.engine.includes("Gemini");
+    $("analysis-engine-badge").className = usedGemini ? "pill pill-green" : "pill pill-amber";
+
+    const fallbackBanner = $("analysis-fallback-banner");
+    if (!usedGemini) {
+        fallbackBanner.textContent = "Used Local Analyzer — " + result.engine
+            + ". Ensure GEMINI_API_KEY is exported in the terminal running ./start-analyst-app.sh.";
+        fallbackBanner.classList.remove("hidden");
+    } else {
+        fallbackBanner.classList.add("hidden");
+    }
+
+    renderScalingBanner("story-scaling-banner", result.scalingDecision);
+    renderTeamContributions(result.teamContributions || [], result.scalingDecision);
+
+    $("analyst-summary").textContent = result.analystSummary;
+    renderList("list-existing", result.existingCoverage);
+    renderList("list-gaps", result.coverageGaps);
+    renderList("list-risks", result.riskAreas);
+    renderList("list-questions", result.clarifyingQuestions);
+    renderList("list-dev-contract", result.devTestabilityContract,
+        "No new data-test or API contract hooks required.");
+
+    $("save-capability").value = result.recommendedCapability;
+    $("save-filename").value = result.recommendedFilename;
+    $("gherkin-editor").value = result.featureContent;
+
+    renderList("list-reused-steps", result.reusedSteps, "No existing steps matched");
+    renderList("list-new-steps", result.newStepsNeeded, "100% Runnable Now — all steps already exist!");
+
+    if (result.stepDefinitionJava && result.stepDefinitionJava.trim()) {
+        $("steps-gen-card").classList.remove("hidden");
+        $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
+        $("steps-editor").value = result.stepDefinitionJava;
+        lastJavaStepsBackup = result.stepDefinitionJava;
+        if ($("wb-target-framework")) { $("wb-target-framework").value = "java-screenplay"; }
+        if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
+        if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
+    } else {
+        $("steps-gen-card").classList.add("hidden");
+        $("steps-editor").value = "";
+    }
+}
+
+async function handleAutopilotRun() {
+    const story = $("story-input").value.trim();
+    const targetUrl = $("story-url").value.trim() || "https://www.saucedemo.com";
+    const engine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    if (!story) {
+        showToast("Paste acceptance criteria or pick a sample story first.", true);
+        return;
+    }
+    const btn = $("autopilot-run-btn");
+    btn.disabled = true;
+    btn.textContent = "Autopilot running...";
+    $("analyze-status").textContent = `Autopilot analyzing ACs for ${targetUrl}, saving tests, and launching ${engine}...`;
+    try {
+        const res = await fetchJson("/api/autopilot", {
+            method: "POST",
+            body: JSON.stringify({
+                targetUrl,
+                story,
+                capability: $("story-capability").value.trim() || "autopilot",
+                storyId: $("story-id").value.trim(),
+                engine,
+                devContext: $("story-dev-context").value.trim(),
+                scanLivePage: false,
+                autoRun: true
+            })
+        });
+        if (res.analysis) {
+            renderStoryAnalysisResult(res.analysis);
+        }
+        showToast(`Autopilot saved ${res.featurePath} and launched ${res.engine} (${res.tagFilter})!`);
+        if ($("run-engine-select")) {
+            $("run-engine-select").value = res.engine;
+            document.querySelectorAll("#run-engine-bar .seg-btn").forEach(b => {
+                b.classList.toggle("active", b.dataset.val === res.engine);
+            });
+            syncUnifiedEngineSelector();
+        }
+        if ($("run-tags")) {
+            $("run-tags").value = res.tagFilter || "";
+        }
+        switchTab("runner");
+        switchRunnerView("java");
+        if (res.runStatus) {
+            wasRunning = !!res.runStatus.running;
+            renderRunStatus(res.runStatus);
+            if (res.runStatus.running && !runEventSource) {
+                startPollingRun();
+            }
+        }
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Autopilot failed: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Autopilot: Generate & Run";
+        $("analyze-status").textContent = "";
     }
 }
 
@@ -1413,6 +1475,10 @@ function initCommandPalette() {
     }
 
     const commands = [
+        { label: "Autopilot: URL + ACs -> Generate, Save & Run", sub: "Autopilot", run: () => {
+            switchTab("workbench");
+            handleAutopilotRun();
+        } },
         { label: "Go to Story-to-Gherkin & Gaps", sub: "Tab 1", run: () => switchTab("workbench") },
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
         { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
@@ -3511,6 +3577,9 @@ function bindEvents() {
         $("analyst-roles-row").classList.toggle("hidden", isSingle);
     });
     $("story-form").addEventListener("submit", handleAnalyzeStory);
+    if ($("autopilot-run-btn")) {
+        $("autopilot-run-btn").addEventListener("click", handleAutopilotRun);
+    }
     $("save-gherkin-btn").addEventListener("click", handleSaveFeature);
     $("save-steps-btn").addEventListener("click", handleSaveSteps);
     $("copy-gherkin-btn").addEventListener("click", async () => {

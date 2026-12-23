@@ -619,22 +619,26 @@ public final class GeminiAnalystClient {
             existingMatches.add("No existing automated scenarios cover this story yet.");
         }
 
-        boolean isApiStory = lower.contains("microservice") || lower.contains("openapi")
+        boolean isCustomTargetUrl = request.targetUrl() != null
+                && !request.targetUrl().isBlank()
+                && !request.targetUrl().toLowerCase(Locale.ROOT).contains("saucedemo");
+
+        boolean isApiStory = !isCustomTargetUrl && (lower.contains("microservice") || lower.contains("openapi")
                 || lower.contains("swagger") || lower.contains("get /health")
                 || lower.contains("restassured") || lower.contains("api contract")
                 || lower.contains("endpoint") || lower.contains("http 200")
-                || lower.contains("jwt") || lower.contains("apis");
+                || lower.contains("jwt") || lower.contains("apis"));
         if (isApiStory) {
             return buildApiMicroservicesFallback(request, existingMatches, numberedCriteria, fallbackReason);
         }
 
-        boolean hasComplexityAc = lower.contains("complexity") || lower.contains("uppercase")
-                || lower.contains("special character") || lower.contains("confirm password");
+        boolean hasComplexityAc = !isCustomTargetUrl && (lower.contains("complexity") || lower.contains("uppercase")
+                || lower.contains("special character") || lower.contains("confirm password"));
         if (hasComplexityAc) {
             return buildDetailedPasswordComplexityFallback(request, existingMatches, numberedCriteria, fallbackReason);
         }
 
-        if (numberedCriteria.size() >= 2) {
+        if (isCustomTargetUrl || numberedCriteria.size() >= 2) {
             return buildGenericAcceptanceCriteriaFallback(
                     request, workspace, existingMatches, numberedCriteria, fallbackReason);
         }
@@ -810,14 +814,27 @@ public final class GeminiAnalystClient {
         String stageTag = readyForQa ? "@stage:Ready_in_QA" : "@stage:In_Dev_Backlog";
         String storyScopedTag = storyTag.isBlank() ? "" : "@story:" + storyTag.substring(1);
 
+        boolean isCustomTargetUrl = request.targetUrl() != null
+                && !request.targetUrl().isBlank()
+                && !request.targetUrl().toLowerCase(Locale.ROOT).contains("saucedemo");
+        boolean mentionsApi = story.toLowerCase(Locale.ROOT).contains("get \"/")
+                || story.toLowerCase(Locale.ROOT).contains("post \"/")
+                || story.toLowerCase(Locale.ROOT).contains("http 200")
+                || story.toLowerCase(Locale.ROOT).contains("endpoint");
+
         StringBuilder gherkin = new StringBuilder();
         gherkin.append("@").append(capability);
+        if (mentionsApi) {
+            gherkin.append(" @api");
+        }
         if (!storyTag.isBlank()) {
             gherkin.append(" ").append(storyScopedTag).append(" ").append(storyTag);
         }
         gherkin.append(readyForQa ? " @automated " : " @generated ").append(stageTag).append("\n");
         gherkin.append("Feature: ").append(featureTitle).append("\n");
-        gherkin.append("  As a SauceDemo shopper\n");
+        gherkin.append(isCustomTargetUrl
+                ? "  As a user of " + request.targetUrl().trim() + "\n"
+                : "  As a SauceDemo shopper\n");
         gherkin.append("  I want all acceptance criteria verified end-to-end\n");
         gherkin.append("  So that new features ship without regressions\n");
 
@@ -903,6 +920,8 @@ public final class GeminiAnalystClient {
     private static List<AcSection> parseAcSections(String story) {
         List<AcSection> sections = new ArrayList<>();
         AcSection current = null;
+        List<String> looseSteps = new ArrayList<>();
+        String looseHeading = "";
         for (String rawLine : story.split("\\R")) {
             String trimmed = rawLine.trim();
             if (trimmed.isBlank()) {
@@ -914,14 +933,24 @@ public final class GeminiAnalystClient {
                 sections.add(current);
                 continue;
             }
-            if (current != null) {
-                String bullet = trimmed.replaceFirst("^[-*•]+\\s*", "").trim();
-                if (bullet.startsWith("Given ") || bullet.startsWith("When ")
-                        || bullet.startsWith("Then ") || bullet.startsWith("And ")
-                        || bullet.startsWith("But ")) {
-                    current.steps().add(bullet);
-                }
+            String bullet = trimmed.replaceFirst("^[-*•]+\\s*", "").trim();
+            boolean isGherkinStep = bullet.startsWith("Given ") || bullet.startsWith("When ")
+                    || bullet.startsWith("Then ") || bullet.startsWith("And ")
+                    || bullet.startsWith("But ");
+            if (current != null && isGherkinStep) {
+                current.steps().add(bullet);
+            } else if (current == null && isGherkinStep) {
+                looseSteps.add(bullet);
+            } else if (current == null && looseHeading.isEmpty()
+                    && !trimmed.toLowerCase(Locale.ROOT).startsWith("acceptance criteria")) {
+                looseHeading = trimmed.replaceFirst("(?i)^(user story|scenario|feature):\\s*", "").trim();
             }
+        }
+        if (sections.isEmpty() && !looseSteps.isEmpty()) {
+            sections.add(new AcSection(
+                    "1",
+                    looseHeading.isEmpty() ? "End-to-end acceptance criteria verification" : looseHeading,
+                    looseSteps));
         }
         return sections;
     }
@@ -931,9 +960,18 @@ public final class GeminiAnalystClient {
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+am\\b", "$1 Sarah is")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+have\\b", "$1 Sarah has")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+should\\b", "$1 Sarah should")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+open\\b", "$1 Sarah opens")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+visit\\b", "$1 Sarah visits")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+navigate\\b", "$1 Sarah navigates")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+click\\b", "$1 Sarah clicks")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+scroll\\b", "$1 Sarah scrolls")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+enter\\b", "$1 Sarah enters")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+type\\b", "$1 Sarah types")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+fill\\b", "$1 Sarah fills")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+select\\b", "$1 Sarah selects")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+submit\\b", "$1 Sarah submits")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+send\\b", "$1 Sarah sends")
+                .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+request\\b", "$1 Sarah requests")
                 .replaceFirst("^(Given|When|Then|And|But)\\s+I\\s+", "$1 Sarah ");
     }
 

@@ -58,7 +58,9 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
@@ -165,6 +167,7 @@ public final class TestAnalystApp {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
+        server.createContext("/api/autopilot", this::handleAutopilot);
         server.createContext("/api/inspect-url", this::handleInspectUrl);
         server.createContext("/api/features/save", this::handleSaveFeature);
         server.createContext("/api/steps/save", this::handleSaveSteps);
@@ -255,6 +258,110 @@ public final class TestAnalystApp {
         } catch (IllegalArgumentException | JsonParseException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
         }
+    }
+
+    private void handleAutopilot(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            AutopilotRequest req = readJson(exchange, AutopilotRequest.class);
+            if (req == null || req.story() == null || req.story().isBlank()) {
+                throw new IllegalArgumentException("Acceptance criteria or user story text is required.");
+            }
+            String targetUrl = (req.targetUrl() == null || req.targetUrl().isBlank())
+                    ? "https://www.saucedemo.com" : req.targetUrl().trim();
+            if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
+                throw new IllegalArgumentException("Target URL must start with http:// or https://");
+            }
+            String engine = (req.engine() == null || req.engine().isBlank())
+                    ? "playwright-ts" : req.engine().trim().toLowerCase(Locale.ROOT);
+
+            String hostLabel = targetUrl.replaceFirst("^https?://", "").replaceFirst("/.*$", "");
+            runManager.setActiveEnvironment("Autopilot (" + hostLabel + ")", targetUrl);
+
+            String devContext = req.devContext() == null ? "" : req.devContext().trim();
+            boolean liveScanned = false;
+            if (req.scanLivePage() && devContext.isBlank()) {
+                try {
+                    PageInspectionResult inspected = livePageInspector.inspectUrl(targetUrl, false);
+                    if (inspected.success() && inspected.devContextSnippet() != null) {
+                        devContext = inspected.devContextSnippet();
+                        liveScanned = true;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Best-effort live DOM scan; continue cleanly for API or offline URLs.
+                }
+            }
+
+            WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            String capability = (req.capability() == null || req.capability().isBlank())
+                    ? "autopilot" : req.capability().trim();
+            StoryAnalysisRequest analysisReq = new StoryAnalysisRequest(
+                    req.story(), capability, targetUrl,
+                    req.storyId() == null ? "" : req.storyId().trim(),
+                    "ready-for-qa", devContext);
+            StoryAnalysisResult analysis = orchestrator.analyze(analysisReq, snapshot);
+
+            String slug = analysis.recommendedFilename().replaceAll("\\.feature$", "")
+                    .replaceAll("[^a-zA-Z0-9_]+", "_").toLowerCase(Locale.ROOT);
+            if (slug.isBlank()) {
+                slug = "story";
+            }
+            String uniqueTag = "@autopilot_" + slug;
+            String executableFeature = ensureAutopilotExecutable(analysis.featureContent(), uniqueTag);
+            Path savedFeature = scanner.saveFeatureFile(
+                    analysis.recommendedCapability(), analysis.recommendedFilename(), executableFeature);
+
+            String savedSteps = "";
+            if ("java-bdd".equals(engine)
+                    && analysis.stepDefinitionJava() != null && !analysis.stepDefinitionJava().isBlank()
+                    && analysis.recommendedStepClassName() != null && !analysis.recommendedStepClassName().isBlank()) {
+                Path stepPath = scanner.saveStepDefinitionFile(
+                        analysis.recommendedStepClassName(), analysis.stepDefinitionJava());
+                savedSteps = stepPath.toString().replace('\\', '/');
+            }
+
+            boolean shouldRun = req.autoRun() == null || req.autoRun();
+            TestRunManager.RunStatus runStatus = shouldRun
+                    ? runManager.startRun(new RunRequest(
+                            "firefox", uniqueTag, "heuristic-first", true, false, false,
+                            "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                            RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", engine, ""))
+                    : runManager.status();
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("targetUrl", targetUrl);
+            payload.put("engine", engine);
+            payload.put("tagFilter", uniqueTag);
+            payload.put("featurePath", savedFeature.toString().replace('\\', '/'));
+            payload.put("stepPath", savedSteps);
+            payload.put("liveScanned", liveScanned);
+            payload.put("analysis", analysis);
+            payload.put("runStatus", runStatus);
+            sendJson(exchange, 200, payload);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    static String ensureAutopilotExecutable(String rawFeature, String uniqueTag) {
+        String cleaned = (rawFeature == null ? "" : rawFeature)
+                .replace("@pending", "@automated")
+                .replace("@wip", "@automated");
+        String trimmed = cleaned.trim();
+        if (trimmed.startsWith("@")) {
+            int nl = trimmed.indexOf('\n');
+            if (nl > 0) {
+                String tagLine = trimmed.substring(0, nl);
+                String add = (tagLine.contains("@autopilot") ? "" : " @autopilot")
+                        + (tagLine.contains(uniqueTag) ? "" : " " + uniqueTag);
+                return tagLine + add + trimmed.substring(nl) + "\n";
+            }
+        }
+        return "@autopilot " + uniqueTag + " @automated\n" + trimmed + "\n";
     }
 
     private void handleInspectUrl(HttpExchange exchange) throws IOException {
@@ -1348,5 +1455,16 @@ public final class TestAnalystApp {
     }
 
     private record PolyglotRunRequest(String framework, String specFile) {
+    }
+
+    private record AutopilotRequest(
+            String targetUrl,
+            String story,
+            String capability,
+            String storyId,
+            String engine,
+            String devContext,
+            boolean scanLivePage,
+            Boolean autoRun) {
     }
 }

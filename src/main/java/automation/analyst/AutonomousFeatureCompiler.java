@@ -20,6 +20,9 @@ public final class AutonomousFeatureCompiler {
 
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]*)\"");
     private static final Pattern INT_COUNT = Pattern.compile("\\b(\\d+)\\s+item");
+    private static final Pattern HTTP_STATUS_PAT = Pattern.compile("\\b(?:http|status)\\s+(\\d{3})\\b");
+    private static final Pattern LATENCY_MS_PAT = Pattern.compile("\\b(\\d+)\\s*ms\\b");
+    private static final Pattern HTTP_METHOD_PAT = Pattern.compile("\\b(GET|POST|PUT|PATCH|DELETE)\\b");
 
     private AutonomousFeatureCompiler() {
     }
@@ -293,7 +296,10 @@ public final class AutonomousFeatureCompiler {
         }
         return sc.steps().stream().anyMatch(s -> {
             String low = s.text().toLowerCase(Locale.ROOT);
-            return low.contains("api client") || low.contains("http 200") || low.contains("https page");
+            return low.contains("api client") || low.contains("http 200")
+                    || low.contains("http 201") || low.contains("http 404")
+                    || low.contains("https page") || low.contains("get \"/")
+                    || low.contains("post \"/") || low.contains("endpoint");
         });
     }
 
@@ -308,11 +314,14 @@ public final class AutonomousFeatureCompiler {
             String slug = String.format("%02d_%s", idx++, toSlug(entry.getKey()));
             Path spec = outDir.resolve(slug + ".spec.ts");
             StringBuilder sb = new StringBuilder();
-            sb.append("import { test, expect } from '@playwright/test';\n");
+            sb.append("import { test, expect, Page } from '@playwright/test';\n");
             sb.append("const BASE = process.env.BASE_URL || '").append(escSingle(baseUrl)).append("';\n");
             sb.append("const toSlug = (n: string) => n.toLowerCase().replace(/ /g, '-');\n");
+            sb.append("const slugOf = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-')")
+                    .append(".replace(/^-|-$/g, '');\n");
             sb.append("const parseNum = (s: string | null) => { const m = (s || '').match(/(\\d+(?:\\.\\d+)?)/); ");
-            sb.append("return m ? parseFloat(m[1]) : 0; };\n\n");
+            sb.append("return m ? parseFloat(m[1]) : 0; };\n");
+            sb.append(PW_SMART_HELPERS).append('\n');
             sb.append("test.describe('").append(escSingle(entry.getKey())).append("', () => {\n");
             int scIdx = 1;
             for (CompiledScenario sc : entry.getValue()) {
@@ -320,6 +329,7 @@ public final class AutonomousFeatureCompiler {
                         .append("', async ({ page, request }) => {\n");
                 sb.append("    let lastApiStatus = 200;\n");
                 sb.append("    let lastApiMs = 0;\n");
+                sb.append("    let lastApiBody = '';\n");
                 sb.append("    let expectedCartCount = 0;\n");
                 for (CompiledStep step : sc.steps()) {
                     sb.append("    // ").append(step.keyword()).append(" ").append(step.text()).append('\n');
@@ -567,11 +577,87 @@ public final class AutonomousFeatureCompiler {
             return "    const t0 = Date.now();\n"
                     + "    const res = await request.get(BASE + '/');\n"
                     + "    lastApiStatus = res.status();\n"
-                    + "    lastApiMs = Date.now() - t0;\n";
+                    + "    lastApiMs = Date.now() - t0;\n"
+                    + "    lastApiBody = await res.text();\n";
         }
         if (low.contains("api should respond with http 200")) {
             return "    expect(lastApiStatus).toBe(200);\n"
                     + "    expect(lastApiMs).toBeLessThan(3000);\n";
+        }
+        return translateGenericPlaywright(text, low, q);
+    }
+
+    private static String translateGenericPlaywright(String text, String low, List<String> q) {
+        if ((low.contains("get ") || low.contains("post ") || low.contains("put ") || low.contains("delete "))
+                && (low.contains("api") || low.contains("request") || low.contains("endpoint")
+                || (!q.isEmpty() && (q.get(0).startsWith("/") || q.get(0).startsWith("http"))))) {
+            String method = extractHttpMethod(text).toLowerCase(Locale.ROOT);
+            String target = q.isEmpty() ? "/" : q.get(0);
+            String expr = target.startsWith("http") ? "'" + escSingle(target) + "'"
+                    : "BASE + '" + escSingle(target.startsWith("/") ? target : "/" + target) + "'";
+            return "    { const t0 = Date.now(); const r = await request." + method + "(" + expr + ");\n"
+                    + "      lastApiStatus = r.status(); lastApiMs = Date.now() - t0;"
+                    + " lastApiBody = await r.text(); }\n";
+        }
+        Matcher stM = HTTP_STATUS_PAT.matcher(low);
+        if (stM.find() && (low.contains("api") || low.contains("respond") || low.contains("return")
+                || low.contains("status"))) {
+            String code = stM.group(1);
+            StringBuilder out = new StringBuilder("    expect(lastApiStatus).toBe(" + code + ");\n");
+            Matcher msM = LATENCY_MS_PAT.matcher(low);
+            if (msM.find()) {
+                out.append("    expect(lastApiMs).toBeLessThan(").append(msM.group(1)).append(");\n");
+            }
+            if (!q.isEmpty()) {
+                out.append("    expect(lastApiBody).toContain('").append(escSingle(q.get(0))).append("');\n");
+            }
+            return out.toString();
+        }
+        if ((low.contains("response") || low.contains("payload") || low.contains("body"))
+                && low.contains("contain") && !q.isEmpty()) {
+            return "    expect(lastApiBody).toContain('" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("open") || low.contains("visit") || low.contains("navigate")
+                || low.contains("loads ") || low.contains("goes to")) && !q.isEmpty()
+                && (q.get(0).startsWith("http") || q.get(0).startsWith("/"))) {
+            String dest = q.get(0).startsWith("http") ? "'" + escSingle(q.get(0)) + "'"
+                    : "BASE + '" + escSingle(q.get(0)) + "'";
+            return "    await page.goto(" + dest + ");\n";
+        }
+        if ((low.contains("is on the ") || low.contains("opens the ") || low.contains("visits the "))
+                && (low.contains("page") || low.contains("app") || low.contains("site") || low.contains("portal"))) {
+            return "    await page.goto(BASE + '/');\n";
+        }
+        if ((low.contains("select") || low.contains("choose") || low.contains("pick")) && q.size() >= 2) {
+            return "    await smartSelect(page, '" + escSingle(q.get(1)) + "', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("select") || low.contains("choose")) && q.size() == 1) {
+            return "    await smartSelect(page, '', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("enter") || low.contains("type") || low.contains("input")) && q.size() >= 2) {
+            return "    await smartFill(page, '" + escSingle(q.get(1)) + "', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("fill") || low.contains("set ")) && q.size() >= 2) {
+            return "    await smartFill(page, '" + escSingle(q.get(0)) + "', '" + escSingle(q.get(1)) + "');\n";
+        }
+        if ((low.contains("click") || low.contains("press") || low.contains("tap")
+                || low.contains("submit")) && !q.isEmpty()) {
+            return "    await smartClick(page, '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("url") || low.contains("redirect")) && !q.isEmpty()) {
+            return "    expect(page.url()).toContain('" + escSingle(q.get(0)) + "');\n";
+        }
+        if (low.contains("title") && !q.isEmpty()) {
+            return "    expect(await page.title()).toContain('" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("not see") || low.contains("not show") || low.contains("not display")
+                || low.contains("hidden")) && !q.isEmpty()) {
+            return "    await expect(page.getByText('" + escSingle(q.get(0))
+                    + "', { exact: false })).toHaveCount(0);\n";
+        }
+        if ((low.contains("see") || low.contains("display") || low.contains("show")
+                || low.contains("contain") || low.contains("visible") || low.contains("render")) && !q.isEmpty()) {
+            return "    await smartSee(page, '" + escSingle(q.get(0)) + "');\n";
         }
         return "    // Unmapped informational step handled cleanly\n";
     }
@@ -613,8 +699,11 @@ public final class AutonomousFeatureCompiler {
         sb.append("// Auto-synthesized by Aegis QA Studio Autonomous Test Analyst\n");
         sb.append("const BASE = '").append(escSingle(baseUrl)).append("';\n");
         sb.append("const toSlug = (n) => n.toLowerCase().replace(/ /g, '-');\n");
+        sb.append("const slugOf = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, '-')")
+                .append(".replace(/^-|-$/g, '');\n");
         sb.append("const parseNum = (s) => { const m = String(s || '').match(/(\\d+(?:\\.\\d+)?)/); ");
-        sb.append("return m ? parseFloat(m[1]) : 0; };\n\n");
+        sb.append("return m ? parseFloat(m[1]) : 0; };\n");
+        sb.append(CY_SMART_HELPERS).append('\n');
 
         for (Map.Entry<String, List<CompiledScenario>> entry : byFeature.entrySet()) {
             sb.append("describe('").append(escSingle(entry.getKey())).append("', () => {\n");
@@ -623,6 +712,8 @@ public final class AutonomousFeatureCompiler {
                 sb.append("  it('#").append(scIdx++).append(" ").append(escSingle(sc.scenarioTitle()))
                         .append("', () => {\n");
                 sb.append("    let expectedCartCount = 0;\n");
+                sb.append("    let lastApiStatus = 200;\n");
+                sb.append("    let lastApiBody = '';\n");
                 for (CompiledStep step : sc.steps()) {
                     sb.append("    // ").append(step.keyword()).append(" ").append(step.text()).append('\n');
                     sb.append(translateStepCypress(step));
@@ -842,6 +933,73 @@ public final class AutonomousFeatureCompiler {
         if (low.contains("api should respond with http 200")) {
             return "    cy.request(BASE + '/').its('status').should('eq', 200);\n";
         }
+        return translateGenericCypress(text, low, q);
+    }
+
+    private static String translateGenericCypress(String text, String low, List<String> q) {
+        if ((low.contains("get ") || low.contains("post ") || low.contains("put ") || low.contains("delete "))
+                && (low.contains("api") || low.contains("request") || low.contains("endpoint")
+                || (!q.isEmpty() && (q.get(0).startsWith("/") || q.get(0).startsWith("http"))))) {
+            String method = extractHttpMethod(text);
+            String target = q.isEmpty() ? "/" : q.get(0);
+            String expr = target.startsWith("http") ? "'" + escSingle(target) + "'"
+                    : "BASE + '" + escSingle(target.startsWith("/") ? target : "/" + target) + "'";
+            return "    cy.request({ method: '" + method + "', url: " + expr + ", failOnStatusCode: false })"
+                    + ".then((r) => { lastApiStatus = r.status; "
+                    + "lastApiBody = typeof r.body === 'string' ? r.body : JSON.stringify(r.body); });\n";
+        }
+        Matcher stM = HTTP_STATUS_PAT.matcher(low);
+        if (stM.find() && (low.contains("api") || low.contains("respond") || low.contains("return")
+                || low.contains("status"))) {
+            String code = stM.group(1);
+            String extra = q.isEmpty() ? "" : " expect(lastApiBody).to.include('" + escSingle(q.get(0)) + "');";
+            return "    cy.then(() => { expect(lastApiStatus).to.eq(" + code + ");" + extra + " });\n";
+        }
+        if ((low.contains("response") || low.contains("payload") || low.contains("body"))
+                && low.contains("contain") && !q.isEmpty()) {
+            return "    cy.then(() => { expect(lastApiBody).to.include('" + escSingle(q.get(0)) + "'); });\n";
+        }
+        if ((low.contains("open") || low.contains("visit") || low.contains("navigate")
+                || low.contains("loads ") || low.contains("goes to")) && !q.isEmpty()
+                && (q.get(0).startsWith("http") || q.get(0).startsWith("/"))) {
+            String dest = q.get(0).startsWith("http") ? "'" + escSingle(q.get(0)) + "'"
+                    : "BASE + '" + escSingle(q.get(0)) + "'";
+            return "    cy.visit(" + dest + ");\n";
+        }
+        if ((low.contains("is on the ") || low.contains("opens the ") || low.contains("visits the "))
+                && (low.contains("page") || low.contains("app") || low.contains("site") || low.contains("portal"))) {
+            return "    cy.visit(BASE + '/');\n";
+        }
+        if ((low.contains("select") || low.contains("choose") || low.contains("pick")) && q.size() >= 2) {
+            return "    smartSelect('" + escSingle(q.get(1)) + "', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("select") || low.contains("choose")) && q.size() == 1) {
+            return "    smartSelect('', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("enter") || low.contains("type") || low.contains("input")) && q.size() >= 2) {
+            return "    smartFill('" + escSingle(q.get(1)) + "', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("fill") || low.contains("set ")) && q.size() >= 2) {
+            return "    smartFill('" + escSingle(q.get(0)) + "', '" + escSingle(q.get(1)) + "');\n";
+        }
+        if ((low.contains("click") || low.contains("press") || low.contains("tap")
+                || low.contains("submit")) && !q.isEmpty()) {
+            return "    smartClick('" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("url") || low.contains("redirect")) && !q.isEmpty()) {
+            return "    cy.url().should('include', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if (low.contains("title") && !q.isEmpty()) {
+            return "    cy.title().should('include', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if ((low.contains("not see") || low.contains("not show") || low.contains("not display")
+                || low.contains("hidden")) && !q.isEmpty()) {
+            return "    cy.contains('" + escSingle(q.get(0)) + "').should('not.exist');\n";
+        }
+        if ((low.contains("see") || low.contains("display") || low.contains("show")
+                || low.contains("contain") || low.contains("visible") || low.contains("render")) && !q.isEmpty()) {
+            return "    smartSee('" + escSingle(q.get(0)) + "');\n";
+        }
         return "    // Informational step\n";
     }
 
@@ -887,12 +1045,15 @@ public final class AutonomousFeatureCompiler {
         Path spec = outDir.resolve("test_aegis_compiled.py");
         StringBuilder sb = new StringBuilder();
         sb.append("# Auto-synthesized by Aegis QA Studio Autonomous Test Analyst\n");
-        sb.append("import os\nimport re\nimport time\nimport urllib.request\n");
+        sb.append("import os\nimport re\nimport time\nimport urllib.error\nimport urllib.request\n");
         sb.append("from playwright.sync_api import Page, expect\n\n");
         sb.append("BASE = os.getenv('BASE_URL', '").append(escSingle(baseUrl)).append("').rstrip('/')\n\n");
         sb.append("def _slug(name: str) -> str:\n    return name.lower().replace(' ', '-')\n\n");
+        sb.append("def _slug_of(name: str) -> str:\n    return re.sub(r'[^a-z0-9]+', '-', (name or '').lower())")
+                .append(".strip('-')\n\n");
         sb.append("def _num(raw: str) -> float:\n    m = re.search(r'(\\d+(?:\\.\\d+)?)', raw or '')\n");
         sb.append("    return float(m.group(1)) if m else 0.0\n\n");
+        sb.append(PY_SMART_HELPERS).append('\n');
 
         int idx = 1;
         for (CompiledScenario sc : scenarios) {
@@ -905,6 +1066,7 @@ public final class AutonomousFeatureCompiler {
                     .append(escDouble(sc.scenarioTitle())).append("\"\"\"\n");
             sb.append("    last_api_status = 200\n");
             sb.append("    last_api_ms = 0.0\n");
+            sb.append("    last_api_body = ''\n");
             sb.append("    expected_cart = 0\n");
             for (CompiledStep step : sc.steps()) {
                 sb.append("    # ").append(step.keyword()).append(" ").append(step.text()).append('\n');
@@ -1121,13 +1283,83 @@ public final class AutonomousFeatureCompiler {
                     + "    expect(page.locator(\"[data-test='error']\")).to_be_visible()\n";
         }
         if (low.contains("sends a get request to the base storefront")) {
-            return "    t0 = time.time()\n"
-                    + "    with urllib.request.urlopen(BASE + '/', timeout=10) as r:\n"
-                    + "        last_api_status = r.status\n"
-                    + "    last_api_ms = (time.time() - t0) * 1000.0\n";
+            return "    last_api_status, last_api_ms, last_api_body = _http_call('GET', BASE + '/')\n";
         }
         if (low.contains("api should respond with http 200")) {
             return "    assert last_api_status == 200 and last_api_ms < 3000\n";
+        }
+        return translateGenericPytest(text, low, q);
+    }
+
+    private static String translateGenericPytest(String text, String low, List<String> q) {
+        if ((low.contains("get ") || low.contains("post ") || low.contains("put ") || low.contains("delete "))
+                && (low.contains("api") || low.contains("request") || low.contains("endpoint")
+                || (!q.isEmpty() && (q.get(0).startsWith("/") || q.get(0).startsWith("http"))))) {
+            String method = extractHttpMethod(text);
+            String target = q.isEmpty() ? "/" : q.get(0);
+            String expr = target.startsWith("http") ? "\"" + escDouble(target) + "\""
+                    : "BASE + \"" + escDouble(target.startsWith("/") ? target : "/" + target) + "\"";
+            return "    last_api_status, last_api_ms, last_api_body = _http_call('" + method + "', " + expr + ")\n";
+        }
+        Matcher stM = HTTP_STATUS_PAT.matcher(low);
+        if (stM.find() && (low.contains("api") || low.contains("respond") || low.contains("return")
+                || low.contains("status"))) {
+            String code = stM.group(1);
+            StringBuilder out = new StringBuilder("    assert last_api_status == " + code + "\n");
+            Matcher msM = LATENCY_MS_PAT.matcher(low);
+            if (msM.find()) {
+                out.append("    assert last_api_ms < ").append(msM.group(1)).append("\n");
+            }
+            if (!q.isEmpty()) {
+                out.append("    assert \"").append(escDouble(q.get(0))).append("\" in last_api_body\n");
+            }
+            return out.toString();
+        }
+        if ((low.contains("response") || low.contains("payload") || low.contains("body"))
+                && low.contains("contain") && !q.isEmpty()) {
+            return "    assert \"" + escDouble(q.get(0)) + "\" in last_api_body\n";
+        }
+        if ((low.contains("open") || low.contains("visit") || low.contains("navigate")
+                || low.contains("loads ") || low.contains("goes to")) && !q.isEmpty()
+                && (q.get(0).startsWith("http") || q.get(0).startsWith("/"))) {
+            String dest = q.get(0).startsWith("http") ? "\"" + escDouble(q.get(0)) + "\""
+                    : "BASE + \"" + escDouble(q.get(0)) + "\"";
+            return "    page.goto(" + dest + ")\n";
+        }
+        if ((low.contains("is on the ") || low.contains("opens the ") || low.contains("visits the "))
+                && (low.contains("page") || low.contains("app") || low.contains("site") || low.contains("portal"))) {
+            return "    page.goto(BASE + '/')\n";
+        }
+        if ((low.contains("select") || low.contains("choose") || low.contains("pick")) && q.size() >= 2) {
+            return "    _smart_select(page, \"" + escDouble(q.get(1)) + "\", \"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if ((low.contains("select") || low.contains("choose")) && q.size() == 1) {
+            return "    _smart_select(page, \"\", \"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if ((low.contains("enter") || low.contains("type") || low.contains("input")) && q.size() >= 2) {
+            return "    _smart_fill(page, \"" + escDouble(q.get(1)) + "\", \"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if ((low.contains("fill") || low.contains("set ")) && q.size() >= 2) {
+            return "    _smart_fill(page, \"" + escDouble(q.get(0)) + "\", \"" + escDouble(q.get(1)) + "\")\n";
+        }
+        if ((low.contains("click") || low.contains("press") || low.contains("tap")
+                || low.contains("submit")) && !q.isEmpty()) {
+            return "    _smart_click(page, \"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if ((low.contains("url") || low.contains("redirect")) && !q.isEmpty()) {
+            return "    assert \"" + escDouble(q.get(0)) + "\" in page.url\n";
+        }
+        if (low.contains("title") && !q.isEmpty()) {
+            return "    assert \"" + escDouble(q.get(0)) + "\" in page.title()\n";
+        }
+        if ((low.contains("not see") || low.contains("not show") || low.contains("not display")
+                || low.contains("hidden")) && !q.isEmpty()) {
+            return "    expect(page.get_by_text(\"" + escDouble(q.get(0))
+                    + "\", exact=False)).to_have_count(0)\n";
+        }
+        if ((low.contains("see") || low.contains("display") || low.contains("show")
+                || low.contains("contain") || low.contains("visible") || low.contains("render")) && !q.isEmpty()) {
+            return "    _smart_see(page, \"" + escDouble(q.get(0)) + "\")\n";
         }
         return "    pass\n";
     }
@@ -1171,21 +1403,225 @@ public final class AutonomousFeatureCompiler {
         sb.append("    * url '").append(escSingle(baseUrl)).append("'\n");
         sb.append("    * header Accept = 'text/html,application/json,*/*'\n\n");
         for (CompiledScenario sc : scenarios) {
+            String path = "/";
+            String method = "GET";
+            int expectedStatus = 200;
+            int maxMs = 3000;
+            String expectedBody = "";
+            for (CompiledStep st : sc.steps()) {
+                String low = st.text().toLowerCase(Locale.ROOT);
+                List<String> q = extractQuotes(st.text());
+                Matcher mMethod = HTTP_METHOD_PAT.matcher(st.text());
+                if (mMethod.find()) {
+                    method = mMethod.group(1);
+                    if (!q.isEmpty() && (q.get(0).startsWith("/") || q.get(0).startsWith("http"))) {
+                        path = q.get(0).startsWith("http")
+                                ? q.get(0).replaceFirst("^https?://[^/]+", "")
+                                : q.get(0);
+                        if (path.isBlank()) {
+                            path = "/";
+                        }
+                    }
+                }
+                Matcher mStatus = HTTP_STATUS_PAT.matcher(low);
+                if (mStatus.find()) {
+                    expectedStatus = Integer.parseInt(mStatus.group(1));
+                }
+                Matcher mMs = LATENCY_MS_PAT.matcher(low);
+                if (mMs.find()) {
+                    maxMs = Math.max(500, Integer.parseInt(mMs.group(1)));
+                }
+                if ((low.contains("response") || low.contains("payload") || low.contains("body"))
+                        && low.contains("contain") && !q.isEmpty()) {
+                    expectedBody = q.get(0);
+                }
+            }
             sb.append("  Scenario: ").append(sc.featureTitle()).append(" — ")
                     .append(sc.scenarioTitle()).append("\n");
-            sb.append("    Given path '/'\n");
+            sb.append("    Given path '").append(escSingle(path)).append("'\n");
+            sb.append("    When method ").append(method).append("\n");
+            sb.append("    Then status ").append(expectedStatus).append("\n");
+            if (!expectedBody.isBlank()) {
+                sb.append("    And match response contains '").append(escSingle(expectedBody)).append("'\n");
+            }
+            sb.append("    And assert responseTime < ").append(maxMs).append("\n\n");
+        }
+        if (baseUrl.toLowerCase(Locale.ROOT).contains("saucedemo")) {
+            sb.append("  Scenario: Storefront Manifest Asset Health\n");
+            sb.append("    Given path '/manifest.json'\n");
             sb.append("    When method GET\n");
             sb.append("    Then status 200\n");
-            sb.append("    And assert responseTime < 3000\n\n");
+            sb.append("    And assert responseTime < 3000\n");
         }
-        sb.append("  Scenario: Storefront Manifest Asset Health\n");
-        sb.append("    Given path '/manifest.json'\n");
-        sb.append("    When method GET\n");
-        sb.append("    Then status 200\n");
-        sb.append("    And assert responseTime < 3000\n");
         Files.writeString(feat, sb.toString(), StandardCharsets.UTF_8);
         return List.of(feat);
     }
+
+    private static String extractHttpMethod(String text) {
+        Matcher m = HTTP_METHOD_PAT.matcher(text == null ? "" : text);
+        return m.find() ? m.group(1) : "GET";
+    }
+
+    private static final String PW_SMART_HELPERS = """
+            async function smartFill(page: Page, field: string, value: string) {
+              const sl = slugOf(field);
+              const safe = field.replace(/"/g, '');
+              const tries = [
+                page.locator(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`),
+                page.locator(`[name="${sl}" i], [name*="${sl}" i]`),
+                page.getByLabel(field, { exact: false }),
+                page.getByPlaceholder(field, { exact: false }),
+                page.locator(`[aria-label*="${safe}" i]`),
+              ];
+              for (const loc of tries) {
+                if (await loc.first().count() > 0) { await loc.first().fill(value); return; }
+              }
+              await page.locator('input, textarea').first().fill(value);
+            }
+            async function smartSelect(page: Page, field: string, option: string) {
+              const sl = slugOf(field);
+              const safe = field.replace(/"/g, '');
+              const tries = field ? [
+                page.locator(`select[data-test="${sl}"], select#${sl}, select[name*="${sl}" i]`),
+                page.getByLabel(field, { exact: false }),
+                page.locator(`select[aria-label*="${safe}" i]`),
+                page.locator('select'),
+              ] : [page.locator('select')];
+              for (const loc of tries) {
+                if (await loc.first().count() > 0) {
+                  try { await loc.first().selectOption({ label: option }); }
+                  catch { await loc.first().selectOption(option); }
+                  return;
+                }
+              }
+            }
+            async function smartClick(page: Page, target: string) {
+              const sl = slugOf(target);
+              const tries = [
+                page.locator(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`),
+                page.getByRole('button', { name: target, exact: false }),
+                page.getByRole('link', { name: target, exact: false }),
+                page.getByText(target, { exact: false }),
+              ];
+              for (const loc of tries) {
+                if (await loc.first().count() > 0) { await loc.first().click(); return; }
+              }
+              await page.getByText(target).first().click();
+            }
+            async function smartSee(page: Page, text: string) {
+              await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
+            }
+            """;
+
+    private static final String CY_SMART_HELPERS = """
+            function findInput(doc, field) {
+              const sl = slugOf(field);
+              const fl = String(field || '').toLowerCase();
+              const d = doc.querySelector(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}, [name="${sl}"]`);
+              if (d) return d;
+              for (const lbl of Array.from(doc.querySelectorAll('label'))) {
+                if ((lbl.textContent || '').toLowerCase().includes(fl)) {
+                  const forId = lbl.getAttribute('for');
+                  if (forId && doc.getElementById(forId)) return doc.getElementById(forId);
+                  const nested = lbl.querySelector('input, textarea, select');
+                  if (nested) return nested;
+                }
+              }
+              for (const el of Array.from(doc.querySelectorAll('input, textarea, select'))) {
+                const attrs = [el.placeholder, el.getAttribute('aria-label'), el.name, el.id]
+                  .filter(Boolean).join(' ').toLowerCase();
+                if (attrs.includes(fl) || (sl && attrs.includes(sl))) return el;
+              }
+              return doc.querySelector('input, textarea');
+            }
+            function smartFill(field, value) {
+              cy.document().then((doc) => {
+                const el = findInput(doc, field);
+                expect(el, 'Input field ' + field).to.exist;
+                const w = cy.wrap(el).clear();
+                if (value) w.type(value);
+              });
+            }
+            function smartSelect(field, option) {
+              cy.document().then((doc) => {
+                const el = (field ? findInput(doc, field) : null) || doc.querySelector('select');
+                expect(el, 'Select field ' + field).to.exist;
+                cy.wrap(el).select(option);
+              });
+            }
+            function smartClick(target) {
+              const sl = slugOf(target);
+              cy.document().then((doc) => {
+                const d = doc.querySelector(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`);
+                if (d) { cy.wrap(d).click(); return; }
+                cy.contains(target).click();
+              });
+            }
+            function smartSee(text) {
+              cy.contains(text).should('be.visible');
+            }
+            """;
+
+    private static final String PY_SMART_HELPERS = """
+            def _http_call(method: str, url: str):
+                t0 = time.time()
+                req = urllib.request.Request(url, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        return r.status, (time.time() - t0) * 1000.0, r.read().decode('utf-8', 'ignore')
+                except urllib.error.HTTPError as e:
+                    return e.code, (time.time() - t0) * 1000.0, e.read().decode('utf-8', 'ignore')
+
+            def _smart_fill(page: Page, field: str, value: str) -> None:
+                sl = _slug_of(field)
+                safe = field.replace('"', '')
+                tries = [
+                    page.locator(f'[data-test="{sl}"], [data-testid="{sl}"], #{sl}'),
+                    page.locator(f'[name="{sl}" i], [name*="{sl}" i]'),
+                    page.get_by_label(field, exact=False),
+                    page.get_by_placeholder(field, exact=False),
+                    page.locator(f'[aria-label*="{safe}" i]'),
+                ]
+                for loc in tries:
+                    if loc.first.count() > 0:
+                        loc.first.fill(value)
+                        return
+                page.locator('input, textarea').first.fill(value)
+
+            def _smart_select(page: Page, field: str, option: str) -> None:
+                sl = _slug_of(field)
+                safe = field.replace('"', '')
+                tries = [
+                    page.locator(f'select[data-test="{sl}"], select#{sl}, select[name*="{sl}" i]'),
+                    page.get_by_label(field, exact=False),
+                    page.locator(f'select[aria-label*="{safe}" i]'),
+                    page.locator('select'),
+                ] if field else [page.locator('select')]
+                for loc in tries:
+                    if loc.first.count() > 0:
+                        try:
+                            loc.first.select_option(label=option)
+                        except Exception:
+                            loc.first.select_option(option)
+                        return
+
+            def _smart_click(page: Page, target: str) -> None:
+                sl = _slug_of(target)
+                tries = [
+                    page.locator(f'[data-test="{sl}"], [data-testid="{sl}"], #{sl}'),
+                    page.get_by_role('button', name=target, exact=False),
+                    page.get_by_role('link', name=target, exact=False),
+                    page.get_by_text(target, exact=False),
+                ]
+                for loc in tries:
+                    if loc.first.count() > 0:
+                        loc.first.click()
+                        return
+                page.get_by_text(target).first.click()
+
+            def _smart_see(page: Page, text: str) -> None:
+                expect(page.get_by_text(text, exact=False).first).to_be_visible()
+            """;
 
     // ==================== HELPERS ====================
 
