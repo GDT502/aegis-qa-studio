@@ -882,12 +882,7 @@ function startPollingRun() {
                 clearInterval(runPollTimer);
                 runPollTimer = null;
                 await loadWorkspace();
-                if ($("full-report-iframe") && $("full-report-iframe").dataset.loaded) {
-                    $("full-report-iframe").src = "/reports/index.html?t=" + Date.now();
-                }
-                if ($("summary-report-iframe") && $("summary-report-iframe").dataset.loaded) {
-                    $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
-                }
+                refreshReportIframes();
             }
         } catch (err) {
             clearInterval(runPollTimer);
@@ -1557,7 +1552,7 @@ function initCommandPalette() {
         { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
         { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
         { label: "Copy Markdown QA Sign-Off Report", sub: "Export", run: () => handleCopyExport("markdown") },
-        { label: "Open Full Interactive Test Report", sub: "Report", run: () => window.open("/reports/index.html", "_blank") }
+        { label: "Open Full Interactive Test Report", sub: "Report", run: () => window.open("/reports/index.html?t=" + Date.now(), "_blank") }
     ];
 
     let activeIdx = 0;
@@ -1659,10 +1654,7 @@ function connectRunSseStream() {
                 renderRunStatus(status);
                 if (finishedNow) {
                     await loadWorkspace();
-                    const iframeCard = $("inline-report-card");
-                    if (iframeCard && !iframeCard.classList.contains("hidden")) {
-                        $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
-                    }
+                    refreshReportIframes();
                 }
             } catch (ignored) {
                 // Ignore non-JSON heartbeat
@@ -2030,6 +2022,24 @@ function renderReportingOutcomesTable(outcomes) {
     `;
 }
 
+function refreshReportIframes() {
+    const ts = Date.now();
+    const full = $("full-report-iframe");
+    if (full) {
+        full.src = "/reports/index.html?t=" + ts;
+        full.dataset.loaded = "1";
+    }
+    const summary = $("summary-report-iframe");
+    if (summary) {
+        summary.src = "/reports/serenity-summary.html?t=" + ts;
+        summary.dataset.loaded = "1";
+    }
+    document.querySelectorAll('a[href^="/reports/"]').forEach(a => {
+        const base = a.getAttribute("href").split("?")[0];
+        a.setAttribute("href", base + "?t=" + ts);
+    });
+}
+
 function switchReportingView(viewKey) {
     document.querySelectorAll(".rep-subtab-btn").forEach(b => {
         b.classList.toggle("active", b.dataset.repView === viewKey);
@@ -2039,13 +2049,13 @@ function switchReportingView(viewKey) {
     });
     if (viewKey === "serenity-full") {
         const frame = $("full-report-iframe");
-        if (frame && !frame.dataset.loaded) {
+        if (frame) {
             frame.src = "/reports/index.html?t=" + Date.now();
             frame.dataset.loaded = "1";
         }
     } else if (viewKey === "serenity-summary") {
         const frame = $("summary-report-iframe");
-        if (frame && !frame.dataset.loaded) {
+        if (frame) {
             frame.src = "/reports/serenity-summary.html?t=" + Date.now();
             frame.dataset.loaded = "1";
         }
