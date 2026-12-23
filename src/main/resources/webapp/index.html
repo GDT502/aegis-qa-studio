@@ -1231,19 +1231,27 @@ STORY-302: As a shopper..."></textarea>
         <div class="st-header">
             <div>
                 <h2 style="margin:0; font-size:17px;">Serenity Studio Self-Test Analyst</h2>
-                <p class="subtitle" style="margin:2px 0 0;">Automated meta-QA health check across UI, BDD glue, autoscaling, data lineage, telemetry &amp; reports</p>
+                <p class="subtitle" style="margin:2px 0 0;">Live streaming audit across UI, BDD glue, autoscaling, data lineage, HTTP APIs &amp; reports</p>
             </div>
             <div class="header-controls">
                 <span id="st-verdict-pill" class="pill pill-muted">Ready</span>
-                <button id="st-rerun-btn" type="button" class="btn btn-primary btn-sm">Re-run Self-Test</button>
+                <button id="st-rerun-btn" type="button" class="btn btn-primary btn-sm">Run Live Self-Test</button>
+                <button id="st-browser-run-btn" type="button" class="btn btn-success btn-sm" title="Launch real Firefox @smoke check">Live Browser (@smoke)</button>
                 <button id="st-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Report</button>
                 <button id="st-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
             </div>
         </div>
-        <div id="st-summary" class="summary-box" style="margin:10px 18px 0;">
-            Click Re-run Self-Test to audit all Serenity Studio systems.
+        <div class="st-progress-section">
+            <div class="st-progress-top">
+                <span id="st-progress-label" class="st-progress-label">Ready to start live audit...</span>
+                <span id="st-progress-pct" class="st-progress-pct">0%</span>
+            </div>
+            <div class="progress-track">
+                <div id="st-progress-fill" class="progress-fill" style="width: 0%;"></div>
+            </div>
         </div>
         <div id="st-meta-bar" class="st-meta-bar"></div>
+        <div id="st-live-log" class="st-live-log">Waiting to execute live self-test checks...</div>
         <div id="st-results-container" class="st-results-scroll"></div>
     </div>
 </div>

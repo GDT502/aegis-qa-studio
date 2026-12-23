@@ -157,6 +157,7 @@ public final class TestAnalystApp {
         server.createContext("/api/testdata/generate", this::handleTestDataGenerate);
         server.createContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
         server.createContext("/api/self-test/run", this::handleSelfTest);
+        server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/reports", this::handleSerenityReports);
         server.createContext("/", this::handleStaticWebApp);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -666,8 +667,37 @@ public final class TestAnalystApp {
             sendJson(exchange, 405, Map.of("error", "Method not allowed"));
             return;
         }
-        SelfTestReport report = selfTestAnalyst.runFullSelfTest();
+        int livePort = server != null ? server.getAddress().getPort() : 0;
+        SelfTestReport report = selfTestAnalyst.runFullSelfTest(livePort, null, 0L);
         sendJson(exchange, 200, report);
+    }
+
+    private void handleSelfTestStream(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String query = exchange.getRequestURI().getQuery();
+        boolean fast = query != null && query.contains("fast=1");
+        long paceMs = fast ? 0L : 140L;
+        int livePort = server != null ? server.getAddress().getPort() : 0;
+
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=UTF-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+        exchange.getResponseHeaders().set("Connection", "keep-alive");
+        exchange.getResponseHeaders().set("X-Accel-Buffering", "no");
+        exchange.sendResponseHeaders(200, 0);
+
+        try (OutputStream out = exchange.getResponseBody()) {
+            selfTestAnalyst.runFullSelfTest(livePort, event -> {
+                try {
+                    String payload = "data: " + COMPACT_GSON.toJson(event) + "\n\n";
+                    out.write(payload.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                } catch (IOException ignored) {
+                    // Client disconnected mid-stream.
+                }
+            }, paceMs);
+        }
     }
 
     private void handleStaticWebApp(HttpExchange exchange) throws IOException {

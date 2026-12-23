@@ -66,6 +66,7 @@ let latestImpactResult = null;
 let latestInsightsData = null;
 let envState = null;
 let latestSelfTestReport = null;
+let selfTestEventSource = null;
 let repStatusFilter = "ALL";
 let filmstripScenarios = [];
 let activeFilmstrip = null;
@@ -1953,58 +1954,258 @@ function openSelfTestModal(autoRun = true) {
 }
 
 function closeSelfTestModal() {
+    if (selfTestEventSource) {
+        selfTestEventSource.close();
+        selfTestEventSource = null;
+    }
     if ($("self-test-backdrop")) {
         $("self-test-backdrop").classList.add("hidden");
     }
 }
 
-async function runStudioSelfTest() {
-    const btn = $("st-rerun-btn");
-    const verdict = $("st-verdict-pill");
-    const summaryEl = $("st-summary");
-    const container = $("st-results-container");
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = "Auditing Studio...";
+function appendSelfTestLog(line) {
+    const logEl = $("st-live-log");
+    if (!logEl) {
+        return;
     }
-    if (verdict) {
-        verdict.textContent = "RUNNING...";
-        verdict.className = "pill pill-indigo";
+    const now = new Date().toLocaleTimeString([], { hour12: false });
+    logEl.textContent += (logEl.textContent ? "\n" : "") + `[${now}] ${line}`;
+    logEl.scrollTop = logEl.scrollHeight;
+}
+
+function updateSelfTestProgress(completed, total, labelText, running) {
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    if ($("st-progress-label")) {
+        $("st-progress-label").textContent = labelText;
     }
-    if (summaryEl) {
-        summaryEl.textContent = "Serenity Studio Self-Test Analyst is auditing UI wiring, BDD glue, autoscaling, data lineage, telemetry & reports...";
+    if ($("st-progress-pct")) {
+        $("st-progress-pct").textContent = `${pct}% (${completed}/${total})`;
     }
-    if (container) {
-        container.innerHTML = `<div class="empty-state">Running 16 automated health checks across all 5 suites...</div>`;
-    }
-    try {
-        const report = await fetchJson("/api/self-test/run", { method: "POST" });
-        latestSelfTestReport = report;
-        renderSelfTestReport(report);
-    } catch (err) {
-        if (verdict) {
-            verdict.textContent = "ERROR";
-            verdict.className = "pill pill-red";
-        }
-        if (summaryEl) {
-            summaryEl.textContent = "Self-Test request failed: " + err.message;
-        }
-        showToast("Self-Test failed: " + err.message, true);
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = "Re-run Self-Test";
-        }
+    const bar = $("st-progress-fill");
+    if (bar) {
+        bar.style.width = pct + "%";
+        bar.classList.toggle("running", !!running);
     }
 }
 
-function renderSelfTestReport(report) {
-    const verdict = $("st-verdict-pill");
-    const summaryEl = $("st-summary");
+function renderSelfTestMeta(passed, warnings, failed, remaining, durationMs, runAt) {
     const metaBar = $("st-meta-bar");
+    if (!metaBar) {
+        return;
+    }
+    metaBar.innerHTML = `
+        <span class="pill pill-green">${passed} Passed</span>
+        <span class="pill pill-amber">${warnings} Warning(s)</span>
+        <span class="pill ${failed > 0 ? "pill-red" : "pill-muted"}">${failed} Failed</span>
+        ${remaining > 0 ? `<span class="pill pill-indigo">${remaining} Remaining</span>` : ""}
+        ${durationMs !== null ? `<span>Duration: <strong>${durationMs} ms</strong></span>` : ""}
+        ${runAt ? `<span>Audited: <strong>${escapeHtml(runAt)}</strong></span>` : ""}
+    `;
+}
+
+function renderQueuedSelfTestPlan(plan) {
     const container = $("st-results-container");
+    if (!container) {
+        return;
+    }
+    const suites = new Map();
+    for (const item of plan) {
+        if (!suites.has(item.suite)) {
+            suites.set(item.suite, []);
+        }
+        suites.get(item.suite).push(item);
+    }
+    let html = "";
+    for (const [suiteName, items] of suites.entries()) {
+        const suiteKey = suiteName.replace(/[^a-zA-Z0-9]/g, "_");
+        const rowsHtml = items.map(item => `
+            <div id="st-row-${item.index}" class="st-check-row st-row-queued" data-suite="${escapeHtml(suiteKey)}">
+                <span id="st-badge-${item.index}" class="pill pill-muted">QUEUED</span>
+                <div>
+                    <div class="st-check-name">${escapeHtml(item.name)}</div>
+                    <div id="st-detail-${item.index}" class="st-check-detail">Waiting in audit queue...</div>
+                </div>
+                <span id="st-ms-${item.index}" class="st-check-ms">--</span>
+            </div>
+        `).join("");
+        html += `
+            <div class="st-suite-group">
+                <div class="st-suite-title">
+                    <span>${escapeHtml(suiteName)}</span>
+                    <span id="st-suite-count-${suiteKey}">0/${items.length}</span>
+                </div>
+                ${rowsHtml}
+            </div>
+        `;
+    }
+    container.innerHTML = html;
+}
+
+function runStudioSelfTest() {
+    if (selfTestEventSource) {
+        selfTestEventSource.close();
+        selfTestEventSource = null;
+    }
+    const btn = $("st-rerun-btn");
+    const verdict = $("st-verdict-pill");
+    const logEl = $("st-live-log");
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Running Live Audit...";
+    }
+    if (verdict) {
+        verdict.textContent = "AUDITING LIVE...";
+        verdict.className = "pill pill-indigo";
+    }
+    if (logEl) {
+        logEl.textContent = "";
+    }
+    appendSelfTestLog("Starting Serenity Studio Self-Test Analyst live stream...");
+    updateSelfTestProgress(0, 1, "Connecting to Self-Test Analyst stream...", true);
+
+    let totalChecks = 0;
+    let completed = 0;
+    let passed = 0;
+    let warnings = 0;
+    let failed = 0;
+    const suiteProgress = new Map();
+    const suiteTotals = new Map();
+    let streamFinished = false;
+
+    const es = new EventSource("/api/self-test/stream?t=" + Date.now());
+    selfTestEventSource = es;
+
+    es.onmessage = evt => {
+        let data;
+        try {
+            data = JSON.parse(evt.data);
+        } catch {
+            return;
+        }
+
+        if (data.type === "init" && Array.isArray(data.plan)) {
+            totalChecks = data.plan.length;
+            suiteTotals.clear();
+            suiteProgress.clear();
+            for (const p of data.plan) {
+                const key = p.suite.replace(/[^a-zA-Z0-9]/g, "_");
+                suiteTotals.set(key, (suiteTotals.get(key) || 0) + 1);
+                suiteProgress.set(key, { passed: 0, failed: 0, done: 0 });
+            }
+            renderQueuedSelfTestPlan(data.plan);
+            renderSelfTestMeta(0, 0, 0, totalChecks, null, null);
+            updateSelfTestProgress(0, totalChecks, `Queued ${totalChecks} live checks across ${suiteTotals.size} suites...`, true);
+            appendSelfTestLog(`Audit plan ready: ${totalChecks} checks across ${suiteTotals.size} suites.`);
+        } else if (data.type === "check_start") {
+            const row = $("st-row-" + data.index);
+            const badge = $("st-badge-" + data.index);
+            const detail = $("st-detail-" + data.index);
+            if (row) {
+                row.classList.remove("st-row-queued");
+                row.classList.add("st-row-running");
+                row.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            }
+            if (badge) {
+                badge.textContent = "RUNNING";
+                badge.className = "pill pill-indigo";
+            }
+            if (detail) {
+                detail.textContent = "Executing live check now...";
+            }
+            updateSelfTestProgress(
+                completed,
+                totalChecks,
+                `[${data.index + 1}/${totalChecks}] Running: ${data.suite} — ${data.name}`,
+                true
+            );
+            appendSelfTestLog(`▶ [${data.index + 1}/${totalChecks}] ${data.name}`);
+        } else if (data.type === "check_done" && data.check) {
+            const c = data.check;
+            completed++;
+            if (c.status === "PASS") { passed++; }
+            else if (c.status === "WARN") { warnings++; }
+            else { failed++; }
+
+            const row = $("st-row-" + data.index);
+            const badge = $("st-badge-" + data.index);
+            const detail = $("st-detail-" + data.index);
+            const msEl = $("st-ms-" + data.index);
+            if (row) {
+                row.classList.remove("st-row-running", "st-row-queued");
+            }
+            if (badge) {
+                badge.textContent = c.status;
+                badge.className = "pill " + (c.status === "PASS"
+                    ? "pill-green" : (c.status === "WARN" ? "pill-amber" : "pill-red"));
+            }
+            if (detail) {
+                detail.textContent = c.detail;
+            }
+            if (msEl) {
+                msEl.textContent = `${c.durationMs} ms`;
+            }
+
+            const key = c.suite.replace(/[^a-zA-Z0-9]/g, "_");
+            const st = suiteProgress.get(key) || { passed: 0, failed: 0, done: 0 };
+            st.done++;
+            if (c.status === "PASS") { st.passed++; }
+            if (c.status === "FAIL") { st.failed++; }
+            suiteProgress.set(key, st);
+            const countEl = $("st-suite-count-" + key);
+            if (countEl) {
+                const sTot = suiteTotals.get(key) || st.done;
+                countEl.textContent = `${st.passed}/${sTot} passed${st.failed > 0 ? ` • ${st.failed} failed` : ""}`;
+            }
+
+            renderSelfTestMeta(passed, warnings, failed, Math.max(0, totalChecks - completed), null, null);
+            updateSelfTestProgress(completed, totalChecks, `Completed: ${c.name} (${c.status})`, completed < totalChecks);
+            const icon = c.status === "PASS" ? "✔" : (c.status === "WARN" ? "▲" : "✖");
+            appendSelfTestLog(`${icon} ${c.status} (${c.durationMs} ms) — ${c.detail}`);
+        } else if (data.type === "complete" && data.report) {
+            streamFinished = true;
+            es.close();
+            selfTestEventSource = null;
+            const report = data.report;
+            latestSelfTestReport = report;
+            finalizeSelfTestUi(report);
+        }
+    };
+
+    es.onerror = async () => {
+        es.close();
+        selfTestEventSource = null;
+        if (streamFinished) {
+            return;
+        }
+        appendSelfTestLog("SSE stream interrupted — falling back to direct /api/self-test/run...");
+        try {
+            const report = await fetchJson("/api/self-test/run", { method: "POST" });
+            latestSelfTestReport = report;
+            renderSelfTestReport(report);
+            finalizeSelfTestUi(report);
+        } catch (err) {
+            if (verdict) {
+                verdict.textContent = "ERROR";
+                verdict.className = "pill pill-red";
+            }
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = "Re-run Self-Test";
+            }
+            showToast("Self-Test failed: " + err.message, true);
+        }
+    };
+}
+
+function finalizeSelfTestUi(report) {
+    const btn = $("st-rerun-btn");
+    const verdict = $("st-verdict-pill");
     const sideBadge = $("sidebar-selftest-badge");
 
+    if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Re-run Self-Test";
+    }
     if (verdict) {
         verdict.textContent = report.overallVerdict;
         verdict.className = "pill " + (report.failed > 0
@@ -2015,18 +2216,13 @@ function renderSelfTestReport(report) {
             ? `${report.failed} ERR` : `${report.passed}/${report.totalChecks}`;
         sideBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-amber" : "nav-badge-cyan");
     }
-    if (summaryEl) {
-        summaryEl.textContent = report.summary;
-    }
-    if (metaBar) {
-        metaBar.innerHTML = `
-            <span class="pill pill-green">${report.passed} Passed</span>
-            <span class="pill pill-amber">${report.warnings} Warning(s)</span>
-            <span class="pill ${report.failed > 0 ? "pill-red" : "pill-muted"}">${report.failed} Failed</span>
-            <span>Duration: <strong>${report.totalDurationMs} ms</strong></span>
-            <span>Audited: <strong>${escapeHtml(report.runAt)}</strong></span>
-        `;
-    }
+    renderSelfTestMeta(report.passed, report.warnings, report.failed, 0, report.totalDurationMs, report.runAt);
+    updateSelfTestProgress(report.totalChecks, report.totalChecks, report.summary, false);
+    appendSelfTestLog(`=== ${report.overallVerdict}: ${report.summary} ===`);
+}
+
+function renderSelfTestReport(report) {
+    const container = $("st-results-container");
     if (!container) {
         return;
     }
@@ -2466,6 +2662,12 @@ function bindEvents() {
     }
     if ($("st-rerun-btn")) {
         $("st-rerun-btn").addEventListener("click", () => runStudioSelfTest());
+    }
+    if ($("st-browser-run-btn")) {
+        $("st-browser-run-btn").addEventListener("click", () => {
+            closeSelfTestModal();
+            triggerTagRun("@smoke");
+        });
     }
     if ($("st-copy-btn")) {
         $("st-copy-btn").addEventListener("click", copySelfTestReport);

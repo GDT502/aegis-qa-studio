@@ -81,7 +81,19 @@ class TestAnalystAppTest {
             );
             assertEquals(200, selfTestRes.statusCode());
             assertTrue(selfTestRes.body().contains("totalChecks"));
+            assertTrue(selfTestRes.body().contains("Live Studio HTTP Probes"));
             assertTrue(selfTestRes.body().contains("\"failed\": 0"));
+
+            HttpResponse<String> selfTestStream = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/self-test/stream?fast=1")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, selfTestStream.statusCode());
+            assertTrue(selfTestStream.body().contains("\"type\":\"init\""));
+            assertTrue(selfTestStream.body().contains("\"type\":\"check_start\""));
+            assertTrue(selfTestStream.body().contains("\"type\":\"check_done\""));
+            assertTrue(selfTestStream.body().contains("\"type\":\"complete\""));
         } finally {
             app.stop();
         }
