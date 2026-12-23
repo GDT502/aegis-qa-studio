@@ -97,6 +97,18 @@ class PolyglotRunnerTest {
             ImportedReportSummary reparsed = UniversalReportImporter.parseJunitXml(
                     Files.readString(junitXml, StandardCharsets.UTF_8), "karate-junit.xml");
             assertEquals(1, reparsed.passed());
+
+            var unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                    tempDir, "karate-api", "Karate DSL • API", "http://127.0.0.1:" + port, reparsed);
+            assertEquals(1, unified.passed());
+            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/serenity/index.html")));
+            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/serenity/serenity-summary.html")));
+
+            var scanned = new WorkspaceScanner(tempDir).scanSerenityOutcomes();
+            assertEquals(1, scanned.total());
+            assertEquals(1, scanned.passed());
+            assertTrue(scanned.interactiveReportAvailable());
+            assertTrue(scanned.singlePageReportAvailable());
         } finally {
             server.stop(0);
         }

@@ -411,8 +411,8 @@ Acceptance Criteria:
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom:0;">
                         <div class="segmented subtab-strip" id="runner-subtab-bar">
-                            <button type="button" class="seg-btn runner-subtab-btn active" data-runner-view="java">Java BDD Suite</button>
-                            <button type="button" class="seg-btn runner-subtab-btn" data-runner-view="polyglot">Polyglot Engines (TS • Cypress • Pytest • Karate)</button>
+                            <button type="button" class="seg-btn runner-subtab-btn active" data-runner-view="java">Unified Test Runner (All 5 Engines)</button>
+                            <button type="button" class="seg-btn runner-subtab-btn" data-runner-view="polyglot">Engine Runtimes &amp; Setup</button>
                         </div>
                         <div class="report-links">
                             <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
@@ -442,10 +442,44 @@ Acceptance Criteria:
 
                 <div class="card">
                     <div class="card-header">
-                        <h2>Run Automated Acceptance Suite</h2>
+                        <div>
+                            <h2>Run Automated Acceptance Suite</h2>
+                            <p class="subtitle">Every engine runs through the same Live Dock, Progress Bar, History, Dashboard, Full Report, Executive Summary &amp; Wallboard</p>
+                        </div>
                         <span id="run-status-pill" class="pill pill-muted">Idle</span>
                     </div>
                     <form id="run-form">
+                        <div class="field" style="margin-bottom:10px;">
+                            <label>Execution Engine</label>
+                            <div class="header-controls">
+                                <div class="segmented subtab-strip" id="run-engine-bar" data-sync-select="run-engine-select">
+                                    <button type="button" class="seg-btn active" data-val="java-bdd">Java • BDD</button>
+                                    <button type="button" class="seg-btn" data-val="playwright-ts">Playwright TS</button>
+                                    <button type="button" class="seg-btn" data-val="cypress-js">Cypress JS</button>
+                                    <button type="button" class="seg-btn" data-val="pytest-playwright">Pytest Python</button>
+                                    <button type="button" class="seg-btn" data-val="karate-api">Karate API</button>
+                                </div>
+                                <select id="run-engine-select" class="hidden">
+                                    <option value="java-bdd" selected>Java • BDD</option>
+                                    <option value="playwright-ts">Playwright TS</option>
+                                    <option value="cypress-js">Cypress JS</option>
+                                    <option value="pytest-playwright">Pytest Python</option>
+                                    <option value="karate-api">Karate API</option>
+                                </select>
+                                <span id="run-engine-ready-pill" class="pill pill-green">Ready</span>
+                            </div>
+                        </div>
+                        <div id="run-poly-spec-row" class="form-row hidden" style="margin-bottom:8px;">
+                            <div class="field" style="margin-bottom:0;">
+                                <label for="run-poly-spec-select">Spec File (Optional — leave on All Specs to run entire suite)</label>
+                                <select id="run-poly-spec-select">
+                                    <option value="">All Specs</option>
+                                </select>
+                            </div>
+                            <div class="field" style="margin-bottom:0; display:flex; align-items:flex-end; gap:8px;">
+                                <button id="run-open-setup-btn" type="button" class="btn btn-secondary btn-sm">Manage Runtimes / Setup All &rarr;</button>
+                            </div>
+                        </div>
                         <div class="runner-primary-row">
                             <div class="field" style="flex: 1.5; min-width: 240px;">
                                 <label>Runtime Elastic Analysts</label>

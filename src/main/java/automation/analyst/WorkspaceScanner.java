@@ -451,6 +451,30 @@ public final class WorkspaceScanner {
             return new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of());
         }
 
+        Path polyglotRunJson = serenityDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
+        if (Files.isRegularFile(polyglotRunJson)) {
+            try {
+                SerenityRunSummary poly = new com.google.gson.Gson().fromJson(
+                        Files.readString(polyglotRunJson, StandardCharsets.UTF_8),
+                        SerenityRunSummary.class
+                );
+                if (poly != null) {
+                    return new SerenityRunSummary(
+                            poly.total(),
+                            poly.passed(),
+                            poly.failed(),
+                            poly.broken(),
+                            poly.pending(),
+                            interactiveAvailable,
+                            summaryAvailable,
+                            poly.outcomes() == null ? List.of() : poly.outcomes()
+                    );
+                }
+            } catch (Exception ignored) {
+                // Fall back to standard Serenity JSON scan.
+            }
+        }
+
         List<OutcomeSummary> outcomes = new ArrayList<>();
         int passed = 0;
         int failed = 0;

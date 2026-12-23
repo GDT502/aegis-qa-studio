@@ -726,6 +726,8 @@ async function handleSaveSteps() {
 
 async function handleStartRun(event) {
     event.preventDefault();
+    const engine = $("run-engine-select") ? $("run-engine-select").value : "java-bdd";
+    const specFile = $("run-poly-spec-select") ? $("run-poly-spec-select").value : "";
     try {
         const status = await fetchJson("/api/runs/start", {
             method: "POST",
@@ -741,7 +743,9 @@ async function handleStartRun(event) {
                 autoCloneAfterSeconds: Number($("run-sla-seconds").value) || 12,
                 maxAnalysts: Number($("run-max-analysts").value) || 3,
                 viewport: $("run-viewport") ? $("run-viewport").value : "desktop",
-                webhookUrl: $("run-webhook-url") ? $("run-webhook-url").value.trim() : ""
+                webhookUrl: $("run-webhook-url") ? $("run-webhook-url").value.trim() : "",
+                engine,
+                specFile
             })
         });
         renderRunStatus(status);
@@ -750,6 +754,38 @@ async function handleStartRun(event) {
         }
     } catch (err) {
         showToast(err.message, true);
+    }
+}
+
+function syncUnifiedEngineSelector() {
+    const engine = $("run-engine-select") ? $("run-engine-select").value : "java-bdd";
+    const isJava = engine === "java-bdd";
+    if ($("run-poly-spec-row")) {
+        $("run-poly-spec-row").classList.toggle("hidden", isJava);
+    }
+    const readyPill = $("run-engine-ready-pill");
+    if (isJava) {
+        if (readyPill) {
+            readyPill.textContent = "Java BDD Ready";
+            readyPill.className = "pill pill-green";
+        }
+        return;
+    }
+    const engines = (polyglotStatusCache && polyglotStatusCache.engines) || [];
+    const info = engines.find(e => e.id === engine);
+    if (readyPill && info) {
+        readyPill.textContent = info.runtimeReady
+            ? `${info.label} Ready (${(info.specFiles || []).length} specs)`
+            : `Install ${info.language} Runtime`;
+        readyPill.className = "pill " + (info.runtimeReady ? "pill-green" : "pill-amber");
+    }
+    const specSel = $("run-poly-spec-select");
+    if (specSel && info) {
+        const prev = specSel.value;
+        specSel.innerHTML = [`<option value="">All Specs in ${escapeHtml(info.specDir)}/</option>`]
+            .concat((info.specFiles || []).map(f =>
+                `<option value="${escapeHtml(f)}" ${f === prev ? "selected" : ""}>${escapeHtml(f)}</option>`))
+            .join("");
     }
 }
 
@@ -3006,6 +3042,7 @@ function renderPolyglotRunner(status) {
         clearInterval(polyPollTimer);
         polyPollTimer = null;
     }
+    syncUnifiedEngineSelector();
 }
 
 async function triggerPolyglotAction(endpoint) {
@@ -4052,8 +4089,26 @@ function bindEvents() {
     document.querySelectorAll(".runner-subtab-btn").forEach(btn => {
         btn.addEventListener("click", () => switchRunnerView(btn.dataset.runnerView));
     });
+    if ($("run-engine-select")) {
+        $("run-engine-select").addEventListener("change", syncUnifiedEngineSelector);
+    }
+    if ($("run-open-setup-btn")) {
+        $("run-open-setup-btn").addEventListener("click", () => switchRunnerView("polyglot"));
+    }
     if ($("poly-run-btn")) {
-        $("poly-run-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/run"));
+        $("poly-run-btn").addEventListener("click", async () => {
+            const specFile = $("poly-spec-select") ? $("poly-spec-select").value : "";
+            switchRunnerView("java");
+            if ($("run-engine-select")) {
+                $("run-engine-select").value = selectedPolyEngine;
+                document.querySelectorAll("#run-engine-bar .seg-btn").forEach(b => {
+                    b.classList.toggle("active", b.dataset.val === selectedPolyEngine);
+                });
+                syncUnifiedEngineSelector();
+                if ($("run-poly-spec-select")) { $("run-poly-spec-select").value = specFile; }
+            }
+            $("run-form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        });
     }
     if ($("poly-install-btn")) {
         $("poly-install-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/install"));
