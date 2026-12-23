@@ -534,7 +534,7 @@ async function handleAnalyzeStory(event) {
             })
         });
 
-        renderStoryAnalysisResult(result);
+        await renderStoryAnalysisResult(result);
         $("analyze-status").textContent = "Analysis complete.";
     } catch (err) {
         $("analyze-status").textContent = "";
@@ -544,7 +544,15 @@ async function handleAnalyzeStory(event) {
     }
 }
 
-function renderStoryAnalysisResult(result) {
+function engineToCodegenFramework(engine) {
+    return engine === "java-bdd" ? "java-screenplay" : (engine || "playwright-ts");
+}
+
+function codegenFrameworkToEngine(fw) {
+    return fw === "java-screenplay" ? "java-bdd" : (fw || "playwright-ts");
+}
+
+async function renderStoryAnalysisResult(result) {
     $("analysis-empty").classList.add("hidden");
     $("analysis-output").classList.remove("hidden");
     $("gherkin-card").classList.remove("hidden");
@@ -580,17 +588,32 @@ function renderStoryAnalysisResult(result) {
     renderList("list-reused-steps", result.reusedSteps, "No existing steps matched");
     renderList("list-new-steps", result.newStepsNeeded, "100% Runnable Now — all steps already exist!");
 
-    if (result.stepDefinitionJava && result.stepDefinitionJava.trim()) {
-        $("steps-gen-card").classList.remove("hidden");
-        $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
-        $("steps-editor").value = result.stepDefinitionJava;
-        lastJavaStepsBackup = result.stepDefinitionJava;
-        if ($("wb-target-framework")) { $("wb-target-framework").value = "java-screenplay"; }
-        if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
-        if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
+    lastJavaStepsBackup = result.stepDefinitionJava || "";
+    const selectedEngine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    const targetFw = engineToCodegenFramework(selectedEngine);
+
+    if (targetFw === "java-screenplay") {
+        if (result.stepDefinitionJava && result.stepDefinitionJava.trim()) {
+            $("steps-gen-card").classList.remove("hidden");
+            $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
+            $("steps-editor").value = result.stepDefinitionJava;
+            if ($("wb-target-framework")) { $("wb-target-framework").value = "java-screenplay"; }
+            if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
+            if ($("save-steps-btn")) {
+                $("save-steps-btn").classList.remove("hidden");
+                $("save-steps-btn").textContent = "Save Step Definitions";
+            }
+            if ($("wb-codegen-meta")) {
+                $("wb-codegen-meta").innerHTML = "Run command: <code>mvn clean verify -Denvironment=firefox</code>";
+            }
+        } else {
+            $("steps-gen-card").classList.add("hidden");
+            $("steps-editor").value = "";
+        }
     } else {
-        $("steps-gen-card").classList.add("hidden");
-        $("steps-editor").value = "";
+        $("steps-gen-card").classList.remove("hidden");
+        if ($("wb-target-framework")) { $("wb-target-framework").value = targetFw; }
+        await convertWorkbenchFramework(targetFw, true);
     }
 }
 
@@ -621,7 +644,7 @@ async function handleAutopilotRun() {
             })
         });
         if (res.analysis) {
-            renderStoryAnalysisResult(res.analysis);
+            await renderStoryAnalysisResult(res.analysis);
         }
         showToast(`Autopilot saved ${res.featurePath} and launched ${res.engine} (${res.tagFilter})!`);
         if ($("run-engine-select")) {
@@ -2817,9 +2840,15 @@ function renderCiPack(pack) {
 }
 
 /* === UNIVERSAL ARCHITECTURE: MULTI-FRAMEWORK CODEGEN, CLOUD GRIDS, IMPORTER & CLOUD BLUEPRINTS === */
-async function convertWorkbenchFramework(framework) {
+async function convertWorkbenchFramework(framework, silent = false) {
+    if ($("autopilot-engine-select")) {
+        $("autopilot-engine-select").value = codegenFrameworkToEngine(framework);
+    }
     if (framework === "java-screenplay") {
-        if ($("steps-editor") && lastJavaStepsBackup) { $("steps-editor").value = lastJavaStepsBackup; }
+        if ($("steps-editor")) {
+            $("steps-editor").value = lastJavaStepsBackup
+                || "// All steps already exist in Java BDD step definitions.";
+        }
         if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
         if ($("save-steps-btn")) {
             $("save-steps-btn").classList.remove("hidden");
@@ -2827,6 +2856,9 @@ async function convertWorkbenchFramework(framework) {
         }
         if ($("wb-codegen-meta")) {
             $("wb-codegen-meta").innerHTML = "Run command: <code>mvn clean verify -Denvironment=firefox</code>";
+        }
+        if ($("java-highlight-view") && !$("java-highlight-view").classList.contains("hidden")) {
+            $("java-highlight-view").innerHTML = highlightJava($("steps-editor").value);
         }
         return;
     }
@@ -2842,16 +2874,25 @@ async function convertWorkbenchFramework(framework) {
             })
         });
         if ($("steps-editor")) { $("steps-editor").value = res.code; }
-        if ($("wb-file-ext")) { $("wb-file-ext").textContent = res.filename; }
+        const extMatch = (res.filename || "").match(/(\.spec\.ts|\.cy\.js|\.feature|\.py|\.java)$/);
+        const ext = extMatch ? extMatch[1] : "";
+        const stem = ext ? res.filename.slice(0, -ext.length) : res.filename;
+        if ($("save-step-class") && stem) { $("save-step-class").value = stem; }
+        if ($("wb-file-ext")) { $("wb-file-ext").textContent = ext || res.filename; }
         if ($("save-steps-btn")) {
             $("save-steps-btn").classList.remove("hidden");
-            $("save-steps-btn").textContent = "Save " + res.filename.replace(/^.*(?=\.)/, "") + " Spec";
+            $("save-steps-btn").textContent = "Save " + (ext || "Spec") + " Spec";
         }
         if ($("wb-codegen-meta")) {
             $("wb-codegen-meta").innerHTML = `Target: <strong>${escapeHtml(res.frameworkLabel)}</strong> &bull; `
                 + `File: <code>${escapeHtml(res.filename)}</code> &bull; Run: <code>${escapeHtml(res.runCommand)}</code>`;
         }
-        showToast("Transpiled to " + res.frameworkLabel);
+        if ($("java-highlight-view") && !$("java-highlight-view").classList.contains("hidden")) {
+            $("java-highlight-view").innerHTML = highlightJava(res.code || "");
+        }
+        if (!silent) {
+            showToast("Generated " + res.frameworkLabel + " code");
+        }
     } catch (err) {
         showToast("Codegen error: " + err.message, true);
     }
@@ -4149,6 +4190,16 @@ function bindEvents() {
     }
     if ($("wb-target-framework")) {
         $("wb-target-framework").addEventListener("change", e => convertWorkbenchFramework(e.target.value));
+    }
+    if ($("autopilot-engine-select")) {
+        $("autopilot-engine-select").addEventListener("change", e => {
+            const fw = engineToCodegenFramework(e.target.value);
+            if ($("wb-target-framework")) { $("wb-target-framework").value = fw; }
+            if ($("gherkin-editor") && $("gherkin-editor").value.trim()
+                    && $("steps-gen-card") && !$("steps-gen-card").classList.contains("hidden")) {
+                convertWorkbenchFramework(fw);
+            }
+        });
     }
     if ($("rec-target-framework")) {
         $("rec-target-framework").addEventListener("change", e => {
