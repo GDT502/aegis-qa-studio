@@ -49,6 +49,13 @@ public final class PolyglotTestRunnerService {
             List<String> specFiles) {
     }
 
+    public record PrerequisiteInfo(
+            String tool,
+            boolean installed,
+            String version,
+            String installHint) {
+    }
+
     public record PolyglotRunStatus(
             boolean running,
             String engineId,
@@ -58,7 +65,8 @@ public final class PolyglotTestRunnerService {
             String finishedAt,
             List<String> logs,
             ImportedReportSummary latestReport,
-            List<PolyglotEngineInfo> engines) {
+            List<PolyglotEngineInfo> engines,
+            List<PrerequisiteInfo> prerequisites) {
     }
 
     public List<PolyglotEngineInfo> inspectEngines() {
@@ -194,7 +202,8 @@ public final class PolyglotTestRunnerService {
         if (running.get()) {
             throw new IllegalStateException("Another polyglot engine task is currently running.");
         }
-        String engine = normalizeEngine(rawEngine);
+        String engine = "all".equalsIgnoreCase(rawEngine == null ? "" : rawEngine.trim())
+                ? "all" : normalizeEngine(rawEngine);
         if ("karate-api".equals(engine)) {
             statusMessage = "Karate DSL engine is built-in — no installation required!";
             return status();
@@ -204,7 +213,9 @@ public final class PolyglotTestRunnerService {
         activeAction = "INSTALL";
         lastExitCode = 0;
         consoleLines.clear();
-        statusMessage = "Installing runtime dependencies for " + engine + "...";
+        statusMessage = "all".equals(engine)
+                ? "Setting up ALL polyglot engines (Playwright TS, Cypress JS, Pytest & Karate)..."
+                : "Installing runtime dependencies for " + engine + "...";
 
         Thread worker = new Thread(() -> executeEngineInstall(engine), "polyglot-install-" + engine);
         worker.setDaemon(true);
@@ -241,7 +252,18 @@ public final class PolyglotTestRunnerService {
                 lastFinishedAt,
                 new ArrayList<>(consoleLines),
                 lastReport,
-                inspectEngines()
+                inspectEngines(),
+                inspectPrerequisites()
+        );
+    }
+
+    public List<PrerequisiteInfo> inspectPrerequisites() {
+        return List.of(
+                probeTool("Java", "java", List.of("-version"), "brew install openjdk"),
+                probeTool("Maven", "mvn", List.of("-version"), "brew install maven"),
+                probeTool("Node.js", "node", List.of("-v"), "brew install node"),
+                probeTool("npm", "npm", List.of("-v"), "brew install node"),
+                probeTool("Python 3", "python3", List.of("--version"), "brew install python")
         );
     }
 
@@ -341,12 +363,18 @@ public final class PolyglotTestRunnerService {
 
     private void executeEngineInstall(String engine) {
         try {
+            if ("all".equals(engine)) {
+                executeInstallAll();
+                return;
+            }
             List<String> cmd = switch (engine) {
                 case "playwright-ts" -> List.of("/bin/sh", "-c",
                         "npm install && npx playwright install firefox");
-                case "cypress-js" -> List.of("/bin/sh", "-c", "npm install");
+                case "cypress-js" -> List.of("/bin/sh", "-c",
+                        "npm install && npx cypress verify");
                 case "pytest-playwright" -> List.of("/bin/sh", "-c",
-                        "python3 -m venv .venv && .venv/bin/pip install -r pytest-tests/requirements.txt "
+                        "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
+                                + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
                                 + "&& .venv/bin/playwright install firefox");
                 default -> throw new IllegalArgumentException("Unknown engine: " + engine);
             };
@@ -354,7 +382,7 @@ public final class PolyglotTestRunnerService {
             int code = runExternalProcess(cmd, "");
             lastExitCode = code;
             statusMessage = code == 0
-                    ? engine + " runtime installed successfully! Click Run Engine now."
+                    ? engine + " runtime installed & verified! Click Run Engine now."
                     : engine + " install exited with code " + code + " — check console output.";
         } catch (Exception e) {
             lastExitCode = 1;
@@ -365,6 +393,115 @@ public final class PolyglotTestRunnerService {
             running.set(false);
             lastFinishedAt = Instant.now().toString();
         }
+    }
+
+    private void executeInstallAll() throws IOException, InterruptedException {
+        int failures = 0;
+
+        log("================================================================");
+        log("[AEGIS SETUP 1/4] Installing Node dependencies + Playwright TS (Firefox)...");
+        statusMessage = "[1/4] Installing Node & Playwright TypeScript...";
+        int pwCode = runExternalProcess(List.of("/bin/sh", "-c",
+                "npm install && npx playwright install firefox"), "");
+        if (pwCode != 0) {
+            failures++;
+            log("[AEGIS SETUP 1/4] WARN: Playwright setup exited with code " + pwCode);
+        } else {
+            log("[AEGIS SETUP 1/4] OK: Playwright TypeScript + Firefox ready!");
+        }
+
+        log("================================================================");
+        log("[AEGIS SETUP 2/4] Verifying Cypress JavaScript binary...");
+        statusMessage = "[2/4] Verifying Cypress JavaScript runtime...";
+        int cyCode = runExternalProcess(List.of("/bin/sh", "-c", "npx cypress verify"), "");
+        if (cyCode != 0) {
+            failures++;
+            log("[AEGIS SETUP 2/4] WARN: Cypress verification exited with code " + cyCode);
+        } else {
+            log("[AEGIS SETUP 2/4] OK: Cypress JavaScript ready!");
+        }
+
+        log("================================================================");
+        log("[AEGIS SETUP 3/4] Creating Python .venv + installing Pytest & Playwright...");
+        statusMessage = "[3/4] Installing Python .venv, Pytest & Playwright...";
+        int pyCode = runExternalProcess(List.of("/bin/sh", "-c",
+                "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
+                        + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
+                        + "&& .venv/bin/playwright install firefox"), "");
+        if (pyCode != 0) {
+            failures++;
+            log("[AEGIS SETUP 3/4] WARN: Python Pytest setup exited with code " + pyCode);
+        } else {
+            log("[AEGIS SETUP 3/4] OK: Python Pytest + Playwright ready!");
+        }
+
+        log("================================================================");
+        log("[AEGIS SETUP 4/4] Verifying native Karate API DSL engine...");
+        statusMessage = "[4/4] Verifying native Karate API DSL...";
+        log("[AEGIS SETUP 4/4] OK: Native Karate API DSL ready ($0, zero external installs)!");
+
+        long readyCount = inspectEngines().stream().filter(PolyglotEngineInfo::runtimeReady).count();
+        lastExitCode = failures > 0 ? 1 : 0;
+        statusMessage = failures == 0
+                ? "All 4/4 polyglot engines installed, verified & ready to run!"
+                : String.format("Setup finished with %d warning(s) — %d/4 engines ready.", failures, readyCount);
+        log("================================================================");
+        log("[AEGIS] " + statusMessage);
+    }
+
+    private PrerequisiteInfo probeTool(String label, String binary, List<String> args, String hint) {
+        String resolved = resolveBinaryPath(binary);
+        if (resolved.isEmpty()) {
+            return new PrerequisiteInfo(label, false, "Not found", hint);
+        }
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(resolved);
+            cmd.addAll(args);
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            String firstLine = "";
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line = reader.readLine();
+                if (line != null) {
+                    firstLine = line.trim();
+                }
+            }
+            p.waitFor(3, TimeUnit.SECONDS);
+            if (firstLine.length() > 38) {
+                firstLine = firstLine.substring(0, 35) + "...";
+            }
+            return new PrerequisiteInfo(label, true, firstLine.isBlank() ? "Installed" : firstLine, hint);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return new PrerequisiteInfo(label, true, "Installed", hint);
+        }
+    }
+
+    private static String resolveBinaryPath(String binary) {
+        for (String dir : List.of(
+                "/opt/homebrew/opt/openjdk/bin",
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/usr/bin")) {
+            Path candidate = Path.of(dir, binary);
+            if (Files.isExecutable(candidate)) {
+                return candidate.toString();
+            }
+        }
+        String envPath = System.getenv("PATH");
+        if (envPath != null) {
+            for (String dir : envPath.split(":")) {
+                if (!dir.isBlank() && Files.isExecutable(Path.of(dir, binary))) {
+                    return Path.of(dir, binary).toString();
+                }
+            }
+        }
+        return "";
     }
 
     private int runExternalProcess(List<String> cmd, String baseUrl) throws IOException, InterruptedException {

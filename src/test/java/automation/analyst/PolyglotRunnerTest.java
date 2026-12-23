@@ -29,6 +29,11 @@ class PolyglotRunnerTest {
             assertTrue(!info.specFiles().isEmpty(), "Missing starter spec for " + info.id());
         }
         assertTrue(engines.stream().anyMatch(e -> "karate-api".equals(e.id()) && e.runtimeReady()));
+
+        var prereqs = runner.inspectPrerequisites();
+        assertEquals(5, prereqs.size());
+        assertTrue(prereqs.stream().anyMatch(p -> "Java".equals(p.tool()) && p.installed()));
+        assertTrue(Files.isExecutable(Path.of("setup-all-engines.sh")));
     }
 
     @Test

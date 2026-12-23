@@ -2910,6 +2910,21 @@ function renderPolyglotRunner(status) {
         pill.className = "pill " + (status.running
             ? "pill-indigo" : (status.exitCode === 0 ? "pill-green" : "pill-amber"));
     }
+    const prereqEl = $("poly-prereq-strip");
+    if (prereqEl && Array.isArray(status.prerequisites)) {
+        prereqEl.innerHTML = status.prerequisites.map(p => `
+            <span class="kpi-chip" title="${escapeHtml(p.installed ? p.version : "Install: " + p.installHint)}">
+                ${escapeHtml(p.tool)} <strong style="color:${p.installed ? "#22c55e" : "#f59e0b"};">${p.installed ? "✓" : "Missing"}</strong>
+            </span>
+        `).join("");
+    }
+    const allReady = (status.engines || []).length > 0 && (status.engines || []).every(e => e.runtimeReady);
+    if ($("poly-install-all-btn")) {
+        $("poly-install-all-btn").disabled = !!status.running;
+        $("poly-install-all-btn").textContent = status.running && status.engineId === "all"
+            ? "Installing All Engines..."
+            : (allReady ? "Re-verify All Engines" : "Setup All Engines (1-Click)");
+    }
     const grid = $("poly-engines-grid");
     const engines = status.engines || [];
     if (grid) {
@@ -4020,6 +4035,21 @@ function bindEvents() {
     }
     if ($("poly-install-btn")) {
         $("poly-install-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/install"));
+    }
+    if ($("poly-install-all-btn")) {
+        $("poly-install-all-btn").addEventListener("click", async () => {
+            try {
+                const status = await fetchJson("/api/polyglot/install", {
+                    method: "POST",
+                    body: JSON.stringify({ framework: "all", specFile: "" })
+                });
+                polyglotStatusCache = status;
+                renderPolyglotRunner(status);
+                showToast("Started 1-click setup for all 4 polyglot engines!");
+            } catch (err) {
+                showToast("Setup error: " + err.message, true);
+            }
+        });
     }
     if ($("poly-stop-btn")) {
         $("poly-stop-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/stop"));
