@@ -5,6 +5,8 @@ import automation.analyst.AnalystModels.StoryAnalysisResult;
 import automation.analyst.AnalystModels.TriageReport;
 import automation.analyst.AnalystModels.TriageRequest;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
+import automation.analyst.ApiContractService.ContractValidationRequest;
+import automation.analyst.ApiContractService.ContractValidationResult;
 import automation.analyst.BacklogBatchAnalyzer.BatchAnalysisResponse;
 import automation.analyst.BrowserRecorderService.RecorderSnapshot;
 import automation.analyst.ChaosProxyService.ChaosConfig;
@@ -13,6 +15,8 @@ import automation.analyst.ChaosProxyService.ChaosSnapshot;
 import automation.analyst.CiPackService.CiPackSnapshot;
 import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
 import automation.analyst.EnvironmentProfileStore.EnvironmentState;
+import automation.analyst.ExploratorySessionService.ConvertedArtifacts;
+import automation.analyst.ExploratorySessionService.ExploratorySession;
 import automation.analyst.FailureDebugger.FailureDiagnosis;
 import automation.analyst.FilmstripService.ScenarioFilmstrip;
 import automation.analyst.ImpactAnalyzer.ImpactAnalysisResult;
@@ -23,6 +27,7 @@ import automation.analyst.PerformanceMonitorService.LoadProbeResult;
 import automation.analyst.PerformanceMonitorService.PerformanceSnapshot;
 import automation.analyst.QaCopilotService.CopilotReply;
 import automation.analyst.QualityGateService.QualitySnapshot;
+import automation.analyst.ReleaseWallboardService.WallboardSnapshot;
 import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunScheduler.ScheduleEntry;
 import automation.analyst.SecurityAuditService.SecurityAuditReport;
@@ -30,8 +35,10 @@ import automation.analyst.StakeholderExporter.ExportSummary;
 import automation.analyst.StudioSelfTestAnalyst.SelfTestReport;
 import automation.analyst.TestDataGenerator.EdgeCaseDataset;
 import automation.analyst.TestDataGraphService.DataGraphResponse;
+import automation.analyst.TestQualityAuditorService.TestQualityReport;
 import automation.analyst.TestRunManager.RunRequest;
 import automation.analyst.TestRunManager.RunStatus;
+import automation.analyst.TraceabilityService.RtmSnapshot;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
@@ -80,6 +87,8 @@ public final class TestAnalystApp {
     private final ChaosProxyService chaosProxyService;
     private final SecurityAuditService securityAuditService;
     private final CiPackService ciPackService;
+    private final TestQualityAuditorService testQualityAuditor;
+    private final ExploratorySessionService exploratoryService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -105,6 +114,8 @@ public final class TestAnalystApp {
         this.chaosProxyService = new ChaosProxyService();
         this.securityAuditService = new SecurityAuditService(this.projectRoot);
         this.ciPackService = new CiPackService(this.projectRoot);
+        this.testQualityAuditor = new TestQualityAuditorService(this.projectRoot);
+        this.exploratoryService = new ExploratorySessionService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -175,6 +186,12 @@ public final class TestAnalystApp {
         server.createContext("/api/chaos", this::handleChaos);
         server.createContext("/api/security/audit", this::handleSecurityAudit);
         server.createContext("/api/ci-pack", this::handleCiPack);
+        server.createContext("/api/rtm/export", this::handleRtmExport);
+        server.createContext("/api/rtm", this::handleRtm);
+        server.createContext("/api/quality-audit", this::handleQualityAudit);
+        server.createContext("/api/contracts/validate", this::handleContractValidate);
+        server.createContext("/api/exploratory", this::handleExploratory);
+        server.createContext("/api/wallboard", this::handleWallboard);
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/reports", this::handleSerenityReports);
@@ -793,6 +810,116 @@ public final class TestAnalystApp {
         sendJson(exchange, 200, snap);
     }
 
+    private void handleRtm(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
+        sendJson(exchange, 200, rtm);
+    }
+
+    private void handleRtmExport(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String query = exchange.getRequestURI().getQuery();
+        boolean html = query != null && query.contains("format=html");
+        WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
+        if (html) {
+            exchange.getResponseHeaders().set(
+                    "Content-Disposition", "attachment; filename=\"serenity-rtm-audit.html\"");
+            sendText(exchange, 200, "text/html; charset=UTF-8", TraceabilityService.toAuditHtml(rtm));
+        } else {
+            exchange.getResponseHeaders().set(
+                    "Content-Disposition", "attachment; filename=\"serenity-rtm-audit.csv\"");
+            sendText(exchange, 200, "text/csv; charset=UTF-8", TraceabilityService.toCsv(rtm));
+        }
+    }
+
+    private void handleQualityAudit(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        TestQualityReport report = testQualityAuditor.auditSuite();
+        sendJson(exchange, 200, report);
+    }
+
+    private void handleContractValidate(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ContractValidationRequest rawReq = readJson(exchange, ContractValidationRequest.class);
+            String endpoint = rawReq.endpointUrl();
+            if ("__SELF_WORKSPACE__".equals(endpoint) && server != null) {
+                endpoint = "http://127.0.0.1:" + server.getAddress().getPort() + "/api/workspace";
+            }
+            ContractValidationRequest resolved = new ContractValidationRequest(
+                    endpoint,
+                    rawReq.expectedStatus(),
+                    rawReq.expectedContentType(),
+                    rawReq.requiredFields(),
+                    rawReq.sampleJsonOverride()
+            );
+            ContractValidationResult result = ApiContractService.validateLive(resolved);
+            sendJson(exchange, 200, result);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleExploratory(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, exploratoryService.currentSession());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ExploratoryActionRequest req = readJson(exchange, ExploratoryActionRequest.class);
+            String action = req.action() == null ? "get" : req.action().trim().toLowerCase();
+            if ("convert".equals(action)) {
+                ConvertedArtifacts artifacts = exploratoryService.convertToBddAndTickets();
+                sendJson(exchange, 200, artifacts);
+                return;
+            }
+            ExploratorySession updated = switch (action) {
+                case "start" -> exploratoryService.startCharter(
+                        req.title(), req.mission(), req.testerName(), req.durationMinutes());
+                case "add" -> exploratoryService.addNote(req.category(), req.area(), req.note());
+                case "delete" -> exploratoryService.deleteNote(req.noteId());
+                default -> exploratoryService.currentSession();
+            };
+            sendJson(exchange, 200, updated);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleWallboard(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        WorkspaceSnapshot ws = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(ws);
+        TestQualityReport quality = testQualityAuditor.auditSuite();
+        SelfTestReport selfTest = selfTestAnalyst.runFullSelfTest(0, null, 0L);
+        WallboardSnapshot wb = ReleaseWallboardService.build(
+                ws,
+                runManager.historyStore().computeInsights(),
+                performanceMonitor.snapshot(15),
+                securityAuditService.latestOrEmpty(),
+                quality,
+                rtm,
+                selfTest,
+                environmentStore.activeProfile()
+        );
+        sendJson(exchange, 200, wb);
+    }
+
     private void handleSelfTest(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
@@ -1020,5 +1147,17 @@ public final class TestAnalystApp {
     }
 
     private record SecurityAuditRequest(String url) {
+    }
+
+    private record ExploratoryActionRequest(
+            String action,
+            String title,
+            String mission,
+            String testerName,
+            int durationMinutes,
+            String category,
+            String area,
+            String note,
+            String noteId) {
     }
 }

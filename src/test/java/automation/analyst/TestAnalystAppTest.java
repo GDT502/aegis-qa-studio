@@ -109,6 +109,29 @@ class TestAnalystAppTest {
             assertEquals(200, ciRes.statusCode());
             assertTrue(ciRes.body().contains("Dockerfile"));
             assertTrue(ciRes.body().contains("qa-pipeline.yml"));
+
+            HttpResponse<String> rtmRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/rtm")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, rtmRes.statusCode());
+            assertTrue(rtmRes.body().contains("totalRequirements"));
+
+            HttpResponse<String> rtmCsv = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/rtm/export?format=csv")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, rtmCsv.statusCode());
+            assertTrue(rtmCsv.body().contains("Requirement_ID,Capability"));
+
+            HttpResponse<String> wbRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/wallboard")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, wbRes.statusCode());
+            assertTrue(wbRes.body().contains("readinessScore"));
+            assertTrue(wbRes.body().contains("signals"));
         } finally {
             app.stop();
         }

@@ -452,6 +452,22 @@ public final class StudioSelfTestAnalyst {
                     + " steps), Chaos Proxy & OWASP Auditor (grade " + sec.grade() + ") verified.");
         }));
 
+        tasks.add(new CheckTask(
+                "Observability & Tools", "Enterprise QA: RTM, Mutation Auditor & API Contracts", () -> {
+            WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
+            var rtm = TraceabilityService.buildMatrix(snapshot);
+            var quality = new TestQualityAuditorService(projectRoot).auditSuite();
+            var contract = ApiContractService.validatePayload(
+                    "self://order", 200, 200, "application/json", "application/json", 1L,
+                    java.util.Map.of("orderId", "string", "total", "number"),
+                    "{\"orderId\":\"ORD-1\",\"total\":29.99}");
+            if (rtm.totalRequirements() == 0 || quality.featuresAnalyzed() == 0 || contract.driftChecks() > 0) {
+                return CheckOutcome.fail("Enterprise RTM/Mutation/Contract self-check failed.");
+            }
+            return CheckOutcome.pass("RTM (" + rtm.totalRequirements() + " reqs), Mutation Grade "
+                    + quality.grade() + " & API Contract validator healthy.");
+        }));
+
         // === SUITE 5: LIVE STUDIO HTTP API PROBES ===
         if (livePort > 0) {
             tasks.add(new CheckTask(
@@ -466,10 +482,11 @@ public final class StudioSelfTestAnalyst {
                             "/api/workspace", "/api/insights", "/api/environments", "/api/schedules"))));
 
             tasks.add(new CheckTask(
-                    "Live Studio HTTP Probes", "Performance, Test Data & QA Labs APIs live", () ->
+                    "Live Studio HTTP Probes", "Performance, Test Data, RTM & QA Labs APIs live", () ->
                     probeEndpoints(livePort, List.of(
                             "/api/performance", "/api/testdata/graph", "/api/filmstrip",
-                            "/api/recorder", "/api/chaos", "/api/security/audit", "/api/ci-pack"))));
+                            "/api/recorder", "/api/chaos", "/api/security/audit", "/api/ci-pack",
+                            "/api/rtm", "/api/quality-audit", "/api/exploratory", "/api/wallboard"))));
         }
 
         // === SUITE 6: BUILD TOOLCHAIN, CI PACK & REPORT ARTIFACTS ===

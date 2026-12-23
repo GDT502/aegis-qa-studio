@@ -137,6 +137,7 @@
                     <button id="env-manage-btn" class="icon-btn" type="button" title="Add or Edit Environment Profile">+</button>
                 </div>
                 <span id="ai-status-pill" class="pill pill-muted">Checking Gemini AI...</span>
+                <button id="wallboard-open-btn" class="btn btn-secondary btn-sm" type="button" title="Executive Go / No-Go Release Wallboard (TV Mode)">Wallboard</button>
                 <button id="demo-tour-btn" class="btn btn-secondary btn-sm" type="button" title="Launch Guided Stakeholder Demo Tour">Demo Tour</button>
                 <button id="copilot-toggle-btn" class="btn btn-primary btn-sm" type="button">Ask AI Copilot</button>
                 <button id="header-cmd-btn" class="btn btn-secondary btn-sm" type="button" title="Open Command Palette (Cmd+K)">&#8984;K</button>
@@ -907,6 +908,7 @@ STORY-302: As a shopper..."></textarea>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Serenity Summary</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Screenshot Filmstrip</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Release Sign-Off</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit Export</button>
                             </div>
                         </div>
                         <div class="header-controls">
@@ -1082,6 +1084,26 @@ STORY-302: As a shopper..."></textarea>
                         </div>
                     </div>
                 </div>
+
+                <!-- SUB-VIEW 6: REQUIREMENTS TRACEABILITY MATRIX (RTM) & AUDIT EXPORT -->
+                <div id="rep-view-rtm" class="rep-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Requirements Traceability Matrix (RTM) &amp; Audit Export</h2>
+                                <p class="subtitle">Maps Story / Requirement IDs &rarr; Feature &rarr; Scenario &rarr; Sprint Stage &rarr; Latest Pass/Fail Evidence for compliance sign-off</p>
+                            </div>
+                            <div class="header-controls">
+                                <input id="rtm-search-input" type="search" class="compact-input wide" placeholder="Filter by Req ID, feature, stage, status...">
+                                <button id="rtm-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh RTM</button>
+                                <a href="/api/rtm/export?format=csv" class="btn btn-success btn-sm" download="serenity-rtm-audit.csv">Export CSV</a>
+                                <a href="/api/rtm/export?format=html" class="btn btn-primary btn-sm" download="serenity-rtm-audit.html">Export Audit HTML</a>
+                            </div>
+                        </div>
+                        <div id="rtm-kpi-row" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
+                        <div id="rtm-table-wrap"></div>
+                    </div>
+                </div>
             </section>
             <!-- TAB 9: FLOATING SYNTHETIC TEST DATA LINEAGE GRAPH -->
             <section id="tab-testdata" class="tab-panel">
@@ -1177,14 +1199,17 @@ STORY-302: As a shopper..."></textarea>
             <section id="tab-labs" class="tab-panel">
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom:0;">
-                        <div class="segmented" id="labs-subtab-bar">
+                        <div class="segmented" id="labs-subtab-bar" style="flex-wrap:wrap;">
                             <button type="button" class="seg-btn labs-subtab-btn active" data-labs-view="recorder">Click-to-Gherkin Recorder</button>
                             <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="chaos">Chaos &amp; Fault Proxy</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="security">OWASP Security Audit</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="cipack">Docker &amp; CI/CD Pack</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="security">OWASP Security</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="quality">Test Quality / Mutation</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="contract">API Contract Drift</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="exploratory">Exploratory Charter</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="cipack">Docker &amp; CI Pack</button>
                         </div>
                         <div class="header-controls">
-                            <span id="labs-status-pill" class="pill pill-indigo">4 QA Superpowers Ready</span>
+                            <span id="labs-status-pill" class="pill pill-indigo">7 QA Labs Ready</span>
                         </div>
                     </div>
                 </div>
@@ -1338,7 +1363,169 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                 </div>
 
-                <!-- LABS SUB-VIEW 4: DOCKER & GITHUB ACTIONS CI PACK -->
+                <!-- LABS SUB-VIEW 4: TEST QUALITY & MUTATION READINESS AUDITOR -->
+                <div id="labs-view-quality" class="labs-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Test Quality &amp; Mutation Readiness Auditor ("Who Tests the Tests?")</h2>
+                                <p class="subtitle">Detects weak/missing assertions, Thread.sleep anti-patterns, brittle indexed XPaths &amp; missing negative/boundary paths</p>
+                            </div>
+                            <button id="tqa-refresh-btn" type="button" class="btn btn-primary btn-sm">Run Test Quality Audit</button>
+                        </div>
+                        <div class="sec-overview-row">
+                            <div id="tqa-grade-badge" class="labs-grade-badge">--</div>
+                            <div style="flex:1;">
+                                <div id="tqa-summary-text" class="summary-box" style="margin-bottom:8px;">
+                                    Loading suite mutation readiness audit...
+                                </div>
+                                <div id="tqa-counters" class="header-controls"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="grid-two">
+                        <div class="card">
+                            <div class="card-header"><h3>Feature Mutation Strength Scores</h3></div>
+                            <div id="tqa-features-table"></div>
+                        </div>
+                        <div class="card">
+                            <div class="card-header"><h3>Actionable Test Hardening Findings</h3></div>
+                            <div id="tqa-issues-list" class="rec-actions-list" style="max-height:360px;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 5: OPENAPI / API CONTRACT DRIFT TESTER -->
+                <div id="labs-view-contract" class="labs-subview hidden">
+                    <div class="grid-two">
+                        <div class="card">
+                            <div class="card-header">
+                                <div>
+                                    <h2>OpenAPI / API Contract Drift Tester</h2>
+                                    <p class="subtitle">Validates HTTP status, headers, required JSON fields &amp; types to catch breaking API drift</p>
+                                </div>
+                                <div class="sample-chips">
+                                    <button type="button" class="chip contract-preset" data-preset="studio">Live Studio API</button>
+                                    <button type="button" class="chip contract-preset" data-preset="valid">Order Contract (OK)</button>
+                                    <button type="button" class="chip contract-preset" data-preset="drift">Simulate Drift</button>
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="ct-url-input">Endpoint URL (or __SELF_WORKSPACE__)</label>
+                                    <input id="ct-url-input" type="text" value="__SELF_WORKSPACE__">
+                                </div>
+                                <div class="field">
+                                    <label for="ct-status-input">Expected HTTP Status</label>
+                                    <input id="ct-status-input" type="number" value="200">
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="ct-contenttype-input">Expected Content-Type</label>
+                                <input id="ct-contenttype-input" type="text" value="application/json">
+                            </div>
+                            <div class="field">
+                                <label for="ct-schema-input">Required JSON Contract Fields (JSON object: <code>{"path": "string|number|boolean|array|object"}</code>)</label>
+                                <textarea id="ct-schema-input" rows="4" class="code-editor" spellcheck="false">{
+  "features": "array",
+  "stepPatterns": "array",
+  "sprintStages": "array",
+  "latestRun.total": "number"
+}</textarea>
+                            </div>
+                            <div class="field">
+                                <label for="ct-sample-input">Optional Offline JSON Response Override (leave blank to call live Endpoint URL)</label>
+                                <textarea id="ct-sample-input" rows="3" class="code-editor" spellcheck="false" placeholder="Leave blank for live HTTP request, or paste a JSON payload to test offline"></textarea>
+                            </div>
+                            <button id="ct-validate-btn" type="button" class="btn btn-primary btn-sm">Validate API Contract</button>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Contract Drift Diff</h3>
+                                <span id="ct-verdict-pill" class="pill pill-muted">Ready</span>
+                            </div>
+                            <div id="ct-summary-box" class="summary-box">
+                                Select a preset or enter your API contract and click Validate API Contract.
+                            </div>
+                            <div id="ct-results-table"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 6: EXPLORATORY TESTING CHARTER & BUG NOTEBOOK -->
+                <div id="labs-view-exploratory" class="labs-subview hidden">
+                    <div class="grid-two">
+                        <div class="card">
+                            <div class="card-header">
+                                <div>
+                                    <h2>Session-Based Exploratory Testing Charter</h2>
+                                    <p class="subtitle">Run timed exploratory charters, log timestamped BUG/UX/RISK notes &amp; convert to Gherkin + Tickets</p>
+                                </div>
+                                <span id="exp-timer-pill" class="pill pill-indigo">15:00</span>
+                            </div>
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="exp-title-input">Charter Title</label>
+                                    <input id="exp-title-input" type="text" placeholder="Checkout & Cart Edge-Case Charter">
+                                </div>
+                                <div class="field">
+                                    <label for="exp-tester-input">Tester Name</label>
+                                    <input id="exp-tester-input" type="text" value="QA Analyst">
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="exp-mission-input">Charter Mission</label>
+                                <input id="exp-mission-input" type="text" placeholder="Explore totals, error banners, and back-button state">
+                            </div>
+                            <div class="form-actions" style="margin-bottom:12px;">
+                                <button id="exp-start-btn" type="button" class="btn btn-primary btn-sm">Start New Charter</button>
+                                <button id="exp-timer-toggle-btn" type="button" class="btn btn-secondary btn-sm">Start Timer</button>
+                                <button id="exp-convert-btn" type="button" class="btn btn-success btn-sm">Convert to Gherkin &amp; Bug Tickets</button>
+                            </div>
+
+                            <hr style="border:none; border-top:1px solid var(--border); margin:10px 0;">
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="exp-note-cat">Note Type</label>
+                                    <select id="exp-note-cat">
+                                        <option value="BUG">BUG (Defect)</option>
+                                        <option value="RISK">RISK (Quality Risk)</option>
+                                        <option value="UX">UX (Usability)</option>
+                                        <option value="QUESTION">QUESTION (Clarify)</option>
+                                        <option value="IDEA">IDEA (Test Idea)</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="exp-note-area">Area / Page</label>
+                                    <input id="exp-note-area" type="text" placeholder="e.g. Checkout Overview">
+                                </div>
+                            </div>
+                            <div class="field">
+                                <label for="exp-note-text">Observation Note</label>
+                                <textarea id="exp-note-text" rows="2" placeholder="Describe what you observed..."></textarea>
+                            </div>
+                            <button id="exp-add-note-btn" type="button" class="btn btn-primary btn-sm">+ Log Observation</button>
+                            <div id="exp-notes-list" class="rec-actions-list" style="margin-top:12px;"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Synthesized Gherkin &amp; Bug Tickets</h3>
+                                <div class="header-controls">
+                                    <button id="exp-save-feature-btn" type="button" class="btn btn-primary btn-sm">Save .feature</button>
+                                    <button id="exp-copy-tickets-btn" type="button" class="btn btn-secondary btn-sm">Copy Tickets</button>
+                                </div>
+                            </div>
+                            <label for="exp-gherkin-out">Generated Exploratory Gherkin</label>
+                            <textarea id="exp-gherkin-out" rows="9" class="code-editor" spellcheck="false" placeholder="Click Convert to Gherkin & Bug Tickets..."></textarea>
+                            <label for="exp-tickets-out" style="margin-top:10px; display:block;">Generated Jira / GitHub Bug Tickets (Markdown)</label>
+                            <textarea id="exp-tickets-out" rows="8" class="code-editor" spellcheck="false" placeholder="Logged BUG and RISK notes become structured tickets here..."></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 7: DOCKER & GITHUB ACTIONS CI PACK -->
                 <div id="labs-view-cipack" class="labs-subview hidden">
                     <div class="card">
                         <div class="card-header">
@@ -1425,6 +1612,40 @@ STORY-302: As a shopper..."></textarea>
         <button id="copilot-send-btn" type="submit" class="btn btn-primary btn-sm">Ask</button>
     </form>
 </aside>
+
+<!-- EXECUTIVE GO / NO-GO RELEASE WALLBOARD (FULL-SCREEN TV MODE) -->
+<div id="wallboard-backdrop" class="wb-overlay hidden" role="dialog" aria-label="Executive Go No-Go Release Wallboard">
+    <div class="wb-shell">
+        <div class="wb-topbar">
+            <div>
+                <h2 style="margin:0; font-size:20px;">Executive Release Readiness Control Room</h2>
+                <p id="wb-env-subtitle" class="subtitle" style="margin:2px 0 0;">Live multi-gate Go / No-Go telemetry</p>
+            </div>
+            <div class="header-controls">
+                <label class="inline-check">
+                    <input id="wb-autorefresh-cb" type="checkbox" checked>
+                    Auto-refresh (10s)
+                </label>
+                <button id="wb-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh Now</button>
+                <button id="wb-fullscreen-btn" type="button" class="btn btn-secondary btn-sm">TV Fullscreen</button>
+                <button id="wb-close-btn" type="button" class="btn btn-danger btn-sm">Exit (Esc)</button>
+            </div>
+        </div>
+        <div id="wb-hero-banner" class="wb-hero wb-cond">
+            <div>
+                <div class="wb-hero-label">RELEASE GATE VERDICT</div>
+                <div id="wb-decision-text" class="wb-hero-decision">LOADING...</div>
+                <div id="wb-headline-text" class="wb-hero-headline">Aggregating live functional, RTM, mutation, security &amp; self-test gates...</div>
+            </div>
+            <div class="wb-score-ring">
+                <strong id="wb-score-val">--</strong>
+                <span>READINESS</span>
+            </div>
+        </div>
+        <div id="wb-signals-grid" class="wb-grid"></div>
+        <div id="wb-footer-meta" class="feature-meta" style="margin-top:12px; text-align:right;"></div>
+    </div>
+</div>
 
 <!-- SERENITY STUDIO SELF-TEST ANALYST MODAL -->
 <div id="self-test-backdrop" class="cmd-backdrop hidden">

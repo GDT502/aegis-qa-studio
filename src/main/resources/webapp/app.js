@@ -70,6 +70,10 @@ let selfTestEventSource = null;
 let recorderPollTimer = null;
 let ciPackCache = null;
 let activeCiArtifactId = "dockerfile";
+let rtmCache = null;
+let expCountdownTimer = null;
+let expRemainingSecs = 900;
+let wallboardTimer = null;
 let repStatusFilter = "ALL";
 let filmstripScenarios = [];
 let activeFilmstrip = null;
@@ -1379,6 +1383,23 @@ function initCommandPalette() {
             const cur = document.documentElement.getAttribute("data-theme") || "dark";
             applyTheme(cur === "dark" ? "light" : "dark");
         } },
+        { label: "Open Executive Go / No-Go Release Wallboard (TV Mode)", sub: "Wallboard", run: () => openWallboard() },
+        { label: "Open Requirements Traceability Matrix (RTM) & Audit Export", sub: "RTM", run: () => {
+            switchTab("reporting");
+            switchReportingView("rtm");
+        } },
+        { label: "Run Test Quality & Mutation Readiness Audit", sub: "Quality", run: () => {
+            switchTab("labs");
+            switchLabsView("quality");
+        } },
+        { label: "Open API Contract Drift Tester", sub: "Contracts", run: () => {
+            switchTab("labs");
+            switchLabsView("contract");
+        } },
+        { label: "Open Exploratory Testing Charter Notebook", sub: "Exploratory", run: () => {
+            switchTab("labs");
+            switchLabsView("exploratory");
+        } },
         { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
         { label: "Start Guided Stakeholder Demo Tour (10 Stops)", sub: "Demo", run: () => {
             if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
@@ -2308,6 +2329,8 @@ function switchLabsView(viewKey) {
     if (viewKey === "recorder") { loadRecorderState(); }
     if (viewKey === "chaos") { loadChaosState(); }
     if (viewKey === "security") { loadSecurityState(); }
+    if (viewKey === "quality") { loadTestQualityAudit(); }
+    if (viewKey === "exploratory") { loadExploratorySession(); }
     if (viewKey === "cipack") { loadCiPackState(); }
 }
 
@@ -2315,6 +2338,8 @@ function loadLabsTab() {
     loadRecorderState();
     loadChaosState();
     loadSecurityState();
+    loadTestQualityAudit();
+    loadExploratorySession();
     loadCiPackState();
 }
 
@@ -2599,6 +2624,360 @@ function renderCiPack(pack) {
     }
 }
 
+/* === REQUIREMENTS TRACEABILITY MATRIX (RTM) === */
+async function loadRtmMatrix() {
+    try {
+        rtmCache = await fetchJson("/api/rtm");
+        renderRtmMatrix(rtmCache);
+    } catch (err) {
+        showToast("Failed to load RTM: " + err.message, true);
+    }
+}
+
+function renderRtmMatrix(rtm) {
+    if (!rtm) { return; }
+    if ($("rtm-kpi-row")) {
+        $("rtm-kpi-row").innerHTML = `
+            <div class="chaos-kpi"><strong>${rtm.totalRequirements}</strong><span>Total Requirements</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${rtm.verifiedPassed}</strong><span>Verified Passed</span></div>
+            <div class="chaos-kpi"><strong style="color:#f59e0b;">${rtm.pendingInDev}</strong><span>In-Dev Specs</span></div>
+            <div class="chaos-kpi"><strong style="color:#38bdf8;">${rtm.coveragePercent}%</strong><span>Executable Coverage</span></div>
+        `;
+    }
+    const wrap = $("rtm-table-wrap");
+    if (!wrap) { return; }
+    const q = ($("rtm-search-input") ? $("rtm-search-input").value : "").trim().toLowerCase();
+    const rows = (rtm.rows || []).filter(r => !q
+        || r.requirementId.toLowerCase().includes(q)
+        || r.featureTitle.toLowerCase().includes(q)
+        || r.scenarioTitle.toLowerCase().includes(q)
+        || r.sprintStage.toLowerCase().includes(q)
+        || r.latestResult.toLowerCase().includes(q));
+    if (!rows.length) {
+        wrap.innerHTML = `<div class="empty-state">No matching requirements found.</div>`;
+        return;
+    }
+    const body = rows.map(r => {
+        const cls = r.latestResult === "PASSED" ? "pill-green"
+            : (r.latestResult === "FAILED" ? "pill-red"
+                : (r.latestResult === "PENDING" ? "pill-amber" : "pill-muted"));
+        return `
+            <tr>
+                <td><code>${escapeHtml(r.requirementId)}</code></td>
+                <td><strong>${escapeHtml(r.featureTitle)}</strong><div class="feature-meta" style="margin:0;">${escapeHtml(r.capability)}</div></td>
+                <td>${escapeHtml(r.scenarioTitle)}</td>
+                <td>${escapeHtml(r.sprintStage)}</td>
+                <td><span class="pill ${cls}">${escapeHtml(r.latestResult)}</span></td>
+                <td><span class="pill pill-indigo">${escapeHtml(r.complianceStatus)}</span></td>
+            </tr>
+        `;
+    }).join("");
+    wrap.innerHTML = `
+        <table class="data-table">
+            <thead><tr><th>Req ID</th><th>Feature</th><th>Scenario</th><th>Sprint Stage</th><th>Result</th><th>Compliance</th></tr></thead>
+            <tbody>${body}</tbody>
+        </table>
+    `;
+}
+
+/* === TEST QUALITY & MUTATION READINESS AUDITOR === */
+async function loadTestQualityAudit() {
+    try {
+        const report = await fetchJson("/api/quality-audit");
+        renderTestQualityAudit(report);
+    } catch {
+        // Ignore transient errors.
+    }
+}
+
+function renderTestQualityAudit(report) {
+    if (!report) { return; }
+    const badge = $("tqa-grade-badge");
+    if (badge) {
+        badge.textContent = report.grade || "--";
+        badge.className = "labs-grade-badge " + (report.overallScore >= 80
+            ? "grade-good" : (report.overallScore >= 60 ? "grade-mid" : "grade-bad"));
+    }
+    if ($("tqa-summary-text")) { $("tqa-summary-text").textContent = report.summary || ""; }
+    if ($("tqa-counters")) {
+        $("tqa-counters").innerHTML = `
+            <span class="pill pill-indigo">Score: ${report.overallScore}/100</span>
+            <span class="pill pill-green">${report.totalAssertionsFound} Assertions</span>
+            <span class="pill pill-muted">${report.featuresAnalyzed} Features • ${report.stepFilesAnalyzed} Step Files</span>
+            <span class="pill ${report.highIssues > 0 ? "pill-red" : "pill-green"}">${report.highIssues} High</span>
+            <span class="pill ${report.mediumIssues > 0 ? "pill-amber" : "pill-muted"}">${report.mediumIssues} Medium</span>
+        `;
+    }
+    const fWrap = $("tqa-features-table");
+    if (fWrap) {
+        const rows = (report.featureScores || []).map(f => {
+            const cls = f.strengthScore >= 85 ? "pill-green" : (f.strengthScore >= 65 ? "pill-amber" : "pill-red");
+            return `
+                <tr>
+                    <td><code>${escapeHtml(f.featureFile.replace("src/test/resources/features/", ""))}</code></td>
+                    <td>${f.scenarioCount}</td>
+                    <td>${f.assertionSteps}</td>
+                    <td>${f.hasNegativeCoverage ? "Yes" : "Happy-only"}</td>
+                    <td><span class="pill ${cls}">${f.strengthScore}%</span></td>
+                </tr>
+            `;
+        }).join("");
+        fWrap.innerHTML = `<table class="data-table">
+            <thead><tr><th>Feature</th><th>Scen.</th><th>Thens</th><th>Negatives</th><th>Strength</th></tr></thead>
+            <tbody>${rows}</tbody></table>`;
+    }
+    const iWrap = $("tqa-issues-list");
+    if (iWrap) {
+        const issues = report.issues || [];
+        iWrap.innerHTML = issues.length ? issues.map(i => {
+            const cls = i.severity === "HIGH" ? "pill-red" : (i.severity === "MEDIUM" ? "pill-amber" : "pill-indigo");
+            return `
+                <div class="rec-action-row" style="grid-template-columns:72px 1fr;">
+                    <span class="pill ${cls}">${escapeHtml(i.severity)}</span>
+                    <div>
+                        <div><strong>${escapeHtml(i.category)}</strong> — ${escapeHtml(i.message)}</div>
+                        <div class="feature-meta" style="margin:2px 0 0;">${escapeHtml(i.file)} &bull; Fix: ${escapeHtml(i.suggestion)}</div>
+                    </div>
+                </div>
+            `;
+        }).join("") : `<div class="empty-state">Zero hardening issues found — strong assertion coverage across the suite!</div>`;
+    }
+}
+
+/* === API CONTRACT DRIFT TESTER === */
+const CONTRACT_PRESETS = {
+    studio: {
+        url: "__SELF_WORKSPACE__",
+        status: 200,
+        contentType: "application/json",
+        schema: JSON.stringify({
+            features: "array",
+            stepPatterns: "array",
+            sprintStages: "array",
+            "latestRun.total": "number"
+        }, null, 2),
+        sample: ""
+    },
+    valid: {
+        url: "https://api.saucedemo.example/v1/orders/ORD-104",
+        status: 200,
+        contentType: "application/json",
+        schema: JSON.stringify({
+            orderId: "string",
+            status: "string",
+            total: "number",
+            "customer.postalCode": "string",
+            items: "array"
+        }, null, 2),
+        sample: JSON.stringify({
+            orderId: "ORD-104",
+            status: "CONFIRMED",
+            total: 32.39,
+            customer: { firstName: "Sarah", postalCode: "90210" },
+            items: [{ sku: "backpack", qty: 1 }]
+        }, null, 2)
+    },
+    drift: {
+        url: "https://api.saucedemo.example/v1/orders/ORD-104",
+        status: 200,
+        contentType: "application/json",
+        schema: JSON.stringify({
+            orderId: "string",
+            status: "string",
+            total: "number",
+            "customer.postalCode": "string",
+            items: "array"
+        }, null, 2),
+        sample: JSON.stringify({
+            orderId: 104,
+            status: "CONFIRMED",
+            total: "$32.39",
+            customer: { firstName: "Sarah" }
+        }, null, 2)
+    }
+};
+
+async function runApiContractValidation() {
+    const btn = $("ct-validate-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Validating..."; }
+    try {
+        const schemaObj = JSON.parse($("ct-schema-input").value || "{}");
+        const res = await fetchJson("/api/contracts/validate", {
+            method: "POST",
+            body: JSON.stringify({
+                endpointUrl: $("ct-url-input").value.trim(),
+                expectedStatus: Number($("ct-status-input").value) || 200,
+                expectedContentType: $("ct-contenttype-input").value.trim(),
+                requiredFields: schemaObj,
+                sampleJsonOverride: $("ct-sample-input").value.trim()
+            })
+        });
+        const pill = $("ct-verdict-pill");
+        if (pill) {
+            pill.textContent = res.verdict;
+            pill.className = "pill " + (res.driftChecks === 0 ? "pill-green" : "pill-red");
+        }
+        if ($("ct-summary-box")) { $("ct-summary-box").textContent = res.summary; }
+        const wrap = $("ct-results-table");
+        if (wrap) {
+            const rows = (res.checks || []).map(c => `
+                <tr>
+                    <td><span class="pill ${c.status === "MATCH" ? "pill-green" : "pill-red"}">${escapeHtml(c.status)}</span></td>
+                    <td><code>${escapeHtml(c.field)}</code></td>
+                    <td>${escapeHtml(c.expected)}</td>
+                    <td>${escapeHtml(c.actual)}</td>
+                    <td>${escapeHtml(c.detail)}</td>
+                </tr>
+            `).join("");
+            wrap.innerHTML = `<table class="data-table">
+                <thead><tr><th>Status</th><th>Field / Header</th><th>Expected</th><th>Actual</th><th>Detail</th></tr></thead>
+                <tbody>${rows}</tbody></table>`;
+        }
+    } catch (err) {
+        showToast("Contract check error: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Validate API Contract"; }
+    }
+}
+
+/* === EXPLORATORY TESTING CHARTER & NOTEBOOK === */
+async function loadExploratorySession() {
+    try {
+        const session = await fetchJson("/api/exploratory");
+        renderExploratorySession(session);
+    } catch {
+        // Ignore.
+    }
+}
+
+function renderExploratorySession(session) {
+    if (!session) { return; }
+    if ($("exp-title-input") && !$("exp-title-input").value) { $("exp-title-input").value = session.title || ""; }
+    if ($("exp-mission-input") && !$("exp-mission-input").value) { $("exp-mission-input").value = session.mission || ""; }
+    if ($("exp-tester-input") && session.testerName) { $("exp-tester-input").value = session.testerName; }
+    const listEl = $("exp-notes-list");
+    if (!listEl) { return; }
+    const notes = session.notes || [];
+    if (!notes.length) {
+        listEl.innerHTML = `<div class="empty-state">No exploratory notes yet. Log a BUG, RISK, UX, or QUESTION observation above!</div>`;
+        return;
+    }
+    listEl.innerHTML = notes.map(n => {
+        const cls = n.category === "BUG" ? "pill-red"
+            : (n.category === "RISK" ? "pill-amber" : "pill-indigo");
+        return `
+            <div class="rec-action-row" style="grid-template-columns:80px 1fr auto;">
+                <span class="pill ${cls}">${escapeHtml(n.category)}</span>
+                <div>
+                    <div><strong>${escapeHtml(n.area)}</strong> — ${escapeHtml(n.note)}</div>
+                    <div class="feature-meta" style="margin:0;">${escapeHtml(n.timestamp)}</div>
+                </div>
+                <button type="button" class="chip exp-del-note" data-note-id="${escapeHtml(n.id)}">&times;</button>
+            </div>
+        `;
+    }).join("");
+    listEl.querySelectorAll(".exp-del-note").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const updated = await fetchJson("/api/exploratory", {
+                method: "POST",
+                body: JSON.stringify({ action: "delete", noteId: btn.dataset.noteId })
+            });
+            renderExploratorySession(updated);
+        });
+    });
+}
+
+function toggleExploratoryTimer() {
+    const btn = $("exp-timer-toggle-btn");
+    if (expCountdownTimer) {
+        clearInterval(expCountdownTimer);
+        expCountdownTimer = null;
+        if (btn) { btn.textContent = "Resume Timer"; }
+        return;
+    }
+    if (btn) { btn.textContent = "Pause Timer"; }
+    expCountdownTimer = setInterval(() => {
+        if (expRemainingSecs > 0) {
+            expRemainingSecs--;
+            if ($("exp-timer-pill")) {
+                $("exp-timer-pill").textContent = formatDuration(expRemainingSecs);
+            }
+        } else {
+            clearInterval(expCountdownTimer);
+            expCountdownTimer = null;
+            showToast("Exploratory charter timebox complete! Convert your notes to Gherkin & tickets.");
+        }
+    }, 1000);
+}
+
+/* === EXECUTIVE GO / NO-GO RELEASE WALLBOARD === */
+function openWallboard() {
+    const backdrop = $("wallboard-backdrop");
+    if (!backdrop) { return; }
+    backdrop.classList.remove("hidden");
+    refreshWallboard();
+    if (wallboardTimer) { clearInterval(wallboardTimer); }
+    wallboardTimer = setInterval(() => {
+        if ($("wb-autorefresh-cb") && $("wb-autorefresh-cb").checked) {
+            refreshWallboard();
+        }
+    }, 10000);
+}
+
+function closeWallboard() {
+    if (wallboardTimer) {
+        clearInterval(wallboardTimer);
+        wallboardTimer = null;
+    }
+    if ($("wallboard-backdrop")) {
+        $("wallboard-backdrop").classList.add("hidden");
+    }
+    if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+    }
+}
+
+async function refreshWallboard() {
+    try {
+        const wb = await fetchJson("/api/wallboard");
+        const hero = $("wb-hero-banner");
+        if (hero) {
+            hero.className = "wb-hero " + (wb.decision === "GO FOR RELEASE"
+                ? "wb-go" : (wb.decision === "CONDITIONAL GO" ? "wb-cond" : "wb-nogo"));
+        }
+        if ($("wb-decision-text")) { $("wb-decision-text").textContent = wb.decision; }
+        if ($("wb-headline-text")) { $("wb-headline-text").textContent = wb.headline; }
+        if ($("wb-score-val")) { $("wb-score-val").textContent = wb.readinessScore; }
+        if ($("wb-env-subtitle")) {
+            $("wb-env-subtitle").textContent = `Environment: ${wb.environmentName} (${wb.environmentUrl})`;
+        }
+        if ($("wb-footer-meta")) {
+            $("wb-footer-meta").textContent = `Last updated: ${wb.updatedAt}`;
+        }
+        const grid = $("wb-signals-grid");
+        if (grid) {
+            grid.innerHTML = (wb.signals || []).map(s => {
+                const sigCls = s.status === "GREEN" ? "wb-sig-green"
+                    : (s.status === "AMBER" ? "wb-sig-amber" : "wb-sig-red");
+                const pillCls = s.status === "GREEN" ? "pill-green"
+                    : (s.status === "AMBER" ? "pill-amber" : "pill-red");
+                return `
+                    <div class="wb-card ${sigCls}">
+                        <div class="wb-card-top">
+                            <strong>${escapeHtml(s.title)}</strong>
+                            <span class="pill ${pillCls}">${escapeHtml(s.status)}</span>
+                        </div>
+                        <div class="wb-card-val">${escapeHtml(s.value)}</div>
+                        <div class="feature-meta" style="margin:0;">${escapeHtml(s.detail)}</div>
+                    </div>
+                `;
+            }).join("");
+        }
+    } catch (err) {
+        showToast("Wallboard refresh error: " + err.message, true);
+    }
+}
+
 function escapeHtml(value) {
     return String(value ?? "")
         .replace(/&/g, "&amp;")
@@ -2862,7 +3241,12 @@ function bindEvents() {
         });
     }
     document.querySelectorAll(".rep-subtab-btn").forEach(btn => {
-        btn.addEventListener("click", () => switchReportingView(btn.dataset.repView));
+        btn.addEventListener("click", () => {
+            switchReportingView(btn.dataset.repView);
+            if (btn.dataset.repView === "rtm") {
+                loadRtmMatrix();
+            }
+        });
     });
     document.querySelectorAll("#rep-status-filter .seg-btn").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -3002,8 +3386,114 @@ function bindEvents() {
     document.addEventListener("keydown", e => {
         if (e.key === "Escape") {
             closeSelfTestModal();
+            closeWallboard();
         }
     });
+    if ($("wallboard-open-btn")) { $("wallboard-open-btn").addEventListener("click", openWallboard); }
+    if ($("wb-close-btn")) { $("wb-close-btn").addEventListener("click", closeWallboard); }
+    if ($("wb-refresh-btn")) { $("wb-refresh-btn").addEventListener("click", refreshWallboard); }
+    if ($("wb-fullscreen-btn")) {
+        $("wb-fullscreen-btn").addEventListener("click", () => {
+            const el = $("wallboard-backdrop");
+            if (el && !document.fullscreenElement) {
+                el.requestFullscreen().catch(() => {});
+            } else if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+            }
+        });
+    }
+    if ($("rtm-refresh-btn")) { $("rtm-refresh-btn").addEventListener("click", loadRtmMatrix); }
+    if ($("rtm-search-input")) {
+        $("rtm-search-input").addEventListener("input", () => renderRtmMatrix(rtmCache));
+    }
+    if ($("tqa-refresh-btn")) { $("tqa-refresh-btn").addEventListener("click", loadTestQualityAudit); }
+    document.querySelectorAll(".contract-preset").forEach(chip => {
+        chip.addEventListener("click", () => {
+            const p = CONTRACT_PRESETS[chip.dataset.preset];
+            if (!p) { return; }
+            $("ct-url-input").value = p.url;
+            $("ct-status-input").value = p.status;
+            $("ct-contenttype-input").value = p.contentType;
+            $("ct-schema-input").value = p.schema;
+            $("ct-sample-input").value = p.sample;
+            runApiContractValidation();
+        });
+    });
+    if ($("ct-validate-btn")) { $("ct-validate-btn").addEventListener("click", runApiContractValidation); }
+    if ($("exp-start-btn")) {
+        $("exp-start-btn").addEventListener("click", async () => {
+            const session = await fetchJson("/api/exploratory", {
+                method: "POST",
+                body: JSON.stringify({
+                    action: "start",
+                    title: $("exp-title-input").value.trim(),
+                    mission: $("exp-mission-input").value.trim(),
+                    testerName: $("exp-tester-input").value.trim(),
+                    durationMinutes: 15
+                })
+            });
+            expRemainingSecs = (session.durationMinutes || 15) * 60;
+            if ($("exp-timer-pill")) { $("exp-timer-pill").textContent = formatDuration(expRemainingSecs); }
+            renderExploratorySession(session);
+            showToast("Started exploratory charter " + session.sessionId);
+        });
+    }
+    if ($("exp-timer-toggle-btn")) { $("exp-timer-toggle-btn").addEventListener("click", toggleExploratoryTimer); }
+    if ($("exp-add-note-btn")) {
+        $("exp-add-note-btn").addEventListener("click", async () => {
+            try {
+                const session = await fetchJson("/api/exploratory", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        action: "add",
+                        category: $("exp-note-cat").value,
+                        area: $("exp-note-area").value.trim(),
+                        note: $("exp-note-text").value.trim()
+                    })
+                });
+                $("exp-note-text").value = "";
+                renderExploratorySession(session);
+                showToast("Logged exploratory observation!");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("exp-convert-btn")) {
+        $("exp-convert-btn").addEventListener("click", async () => {
+            const out = await fetchJson("/api/exploratory", {
+                method: "POST",
+                body: JSON.stringify({ action: "convert" })
+            });
+            $("exp-gherkin-out").value = out.gherkinFeature || "";
+            $("exp-tickets-out").value = out.bugTicketsMarkdown || "";
+            showToast(`Converted to ${out.scenarioCount} Gherkin scenario(s) & ${out.bugCount} bug ticket(s)!`);
+        });
+    }
+    if ($("exp-copy-tickets-btn")) {
+        $("exp-copy-tickets-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText($("exp-tickets-out").value);
+            showToast("Copied bug tickets Markdown!");
+        });
+    }
+    if ($("exp-save-feature-btn")) {
+        $("exp-save-feature-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/features/save", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        capability: "shopping",
+                        filename: "exploratory_charter.feature",
+                        content: $("exp-gherkin-out").value
+                    })
+                });
+                showToast("Saved exploratory feature: " + res.path);
+                loadWorkspace();
+            } catch (err) {
+                showToast("Save failed: " + err.message, true);
+            }
+        });
+    }
     if ($("demo-tour-btn")) {
         $("demo-tour-btn").addEventListener("click", () => {
             if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
