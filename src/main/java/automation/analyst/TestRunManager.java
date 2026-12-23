@@ -902,7 +902,7 @@ public final class TestRunManager {
             case "cypress-js" -> "JavaScript • Cypress";
             case "pytest-playwright" -> "Python • Pytest + Playwright";
             case "karate-api" -> "Karate DSL • API";
-            default -> "Java • BDD Screenplay";
+            default -> "Java • BDD";
         };
     }
 
@@ -1219,20 +1219,33 @@ public final class TestRunManager {
                 return;
             }
 
-            // Phase 3: Merge per-worker healing telemetry + Aggregate unified Serenity reports
+            // Phase 3: Merge per-worker healing telemetry + Publish Unified Aegis Reports
             mergeWorkerHealingReports();
 
             synchronized (this) {
-                phase = "Generating Unified Serenity & Summary Reports";
-                progressPercent = 88;
+                phase = "Generating Unified Aegis Interactive & Executive Reports";
+                progressPercent = 90;
                 estimatedRemainingSeconds = 0L;
             }
+            notifyListeners();
 
-            List<StageSummary> stages = scanner.scanSprintStages();
-            List<String> reportCmd = buildSerenityReportCommand(request, stages);
-            int reportCode = runSimpleProcess(reportCmd, "[SERENITY]");
+            SerenityRunSummary javaRaw = scanner.scanSerenityOutcomes();
+            List<FilmstripService.ScenarioFilmstrip> javaStrips = new FilmstripService(projectRoot).scanFilmstrips();
+            SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishJavaBddReport(
+                    projectRoot, activeBaseUrl, javaRaw, javaStrips);
+            if (unified.total() > 0) {
+                expectedScenarios = unified.total();
+                completedScenarios = unified.total();
+                passedScenarios = unified.passed();
+                failedScenarios = unified.failed() + unified.broken();
+                pendingScenarios = unified.pending();
+            }
+            scalingTimeline.add("[" + formatElapsedStamp() + "] Published Unified Aegis Reports: "
+                    + unified.passed() + "/" + unified.total() + " passed ("
+                    + workerStates.size() + " Analyst(s), " + clonesSpawned + " clone(s))");
+            appendLog("[AEGIS] Unified Interactive Report & Executive Summary published -> /reports/index.html");
 
-            int finalCode = (reportCode == 0 && failedScenarios == 0 && workerProcessFailures.get() == 0) ? 0 : 1;
+            int finalCode = (failedScenarios == 0 && workerProcessFailures.get() == 0) ? 0 : 1;
             recordRunHistory(request);
             completeRun(finalCode);
         } catch (IOException | InterruptedException e) {

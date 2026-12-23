@@ -128,6 +128,55 @@ public final class UnifiedHtmlReportGenerator {
         return runSummary;
     }
 
+    public static SerenityRunSummary publishJavaBddReport(
+            Path projectRoot,
+            String targetUrl,
+            SerenityRunSummary javaSummary,
+            List<ScenarioFilmstrip> filmstrips) throws IOException {
+        Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/serenity");
+        Files.createDirectories(reportDir);
+
+        List<FeatureSummary> workspaceFeatures = new WorkspaceScanner(projectRoot).scanFeatures();
+        List<ScenarioSpec> specs = extractAllScenarioSpecs(workspaceFeatures);
+        String url = (targetUrl == null || targetUrl.isBlank()) ? "https://www.saucedemo.com" : targetUrl.trim();
+        String executedAt = Instant.now().toString();
+
+        List<OutcomeSummary> outcomes = javaSummary == null || javaSummary.outcomes() == null
+                ? List.of() : javaSummary.outcomes();
+        int passed = javaSummary == null ? 0 : javaSummary.passed();
+        int failed = javaSummary == null ? 0 : javaSummary.failed();
+        int broken = javaSummary == null ? 0 : javaSummary.broken();
+        int pending = javaSummary == null ? 0 : javaSummary.pending();
+        int total = passed + failed + broken + pending;
+
+        double totalSec = outcomes.stream().mapToLong(OutcomeSummary::durationMs).sum() / 1000.0;
+        int pct = total > 0 ? (int) Math.round((passed * 100.0) / total) : 0;
+        ImportedReportSummary synth = new ImportedReportSummary(
+                executedAt, "Java BDD", "Java • BDD", total, passed, failed + broken, pending,
+                pct, totalSec, passed + "/" + total + " passed (" + pct + "%)", List.of());
+
+        SerenityRunSummary unified = new SerenityRunSummary(
+                total, passed, failed, broken, pending, true, true,
+                outcomes, "Java • BDD", url, executedAt);
+
+        Files.writeString(
+                reportDir.resolve(POLYGLOT_SUMMARY_JSON),
+                GSON.toJson(unified),
+                StandardCharsets.UTF_8
+        );
+        Files.writeString(
+                reportDir.resolve("index.html"),
+                renderInteractiveHtml("Java • BDD", url, synth, unified, specs, filmstrips),
+                StandardCharsets.UTF_8
+        );
+        Files.writeString(
+                reportDir.resolve("serenity-summary.html"),
+                renderExecutiveSummaryHtml("Java • BDD", url, synth, unified, specs),
+                StandardCharsets.UTF_8
+        );
+        return unified;
+    }
+
     private static String renderInteractiveHtml(
             String engineLabel,
             String targetUrl,

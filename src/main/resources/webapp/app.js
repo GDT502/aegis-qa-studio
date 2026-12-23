@@ -4601,7 +4601,7 @@ function bindEvents() {
     if ($("rec-copy-java-btn")) {
         $("rec-copy-java-btn").addEventListener("click", async () => {
             await navigator.clipboard.writeText($("rec-java-output").value);
-            showToast("Copied Screenplay Targets Java!");
+            showToast("Copied Java BDD Page Objects!");
         });
     }
     if ($("rec-save-feature-btn")) {
@@ -4801,7 +4801,7 @@ function bindEvents() {
             const content = $("rec-java-output") ? $("rec-java-output").value : "";
             if (fw === "java-screenplay") {
                 await navigator.clipboard.writeText(content);
-                showToast("Copied Java Screenplay Targets (switch to Playwright/Cypress/Pytest/Karate to save spec directly)");
+                showToast("Copied Java BDD Page Objects (switch to Playwright/Cypress/Pytest/Karate to save spec directly)");
                 return;
             }
             try {

@@ -245,5 +245,13 @@ class UniversalAutopilotTest {
         String summaryHtml = Files.readString(tempRoot.resolve("target/site/serenity/serenity-summary.html"));
         assertTrue(summaryHtml.contains("AUTH-201-AC1"));
         assertTrue(summaryHtml.contains("Print / Save PDF"));
+
+        // Verify Java BDD also publishes the exact same unified Aegis Interactive & Executive Report
+        UnifiedHtmlReportGenerator.publishJavaBddReport(
+                tempRoot, "https://www.saucedemo.com", run, List.of());
+        String javaInteractive = Files.readString(tempRoot.resolve("target/site/serenity/index.html"));
+        assertTrue(javaInteractive.contains("Aegis QA Interactive Test Report"));
+        assertTrue(javaInteractive.contains("Java • BDD"));
+        assertTrue(javaInteractive.contains("printFullReport()"));
     }
 }
