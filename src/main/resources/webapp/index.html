@@ -408,22 +408,33 @@ Acceptance Criteria:
 
             <!-- TAB 3: TEST RUNNER & REPORTS -->
             <section id="tab-runner" class="tab-panel">
+                <div class="card rep-header-card">
+                    <div class="card-header" style="margin-bottom:0;">
+                        <div class="segmented subtab-strip" id="runner-subtab-bar">
+                            <button type="button" class="seg-btn runner-subtab-btn active" data-runner-view="java">Java BDD Suite</button>
+                            <button type="button" class="seg-btn runner-subtab-btn" data-runner-view="polyglot">Polyglot Engines (TS • Cypress • Pytest • Karate)</button>
+                        </div>
+                        <div class="report-links">
+                            <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
+                                Reporting Hub &rarr;
+                            </button>
+                            <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
+                                Full Report &#8599;
+                            </a>
+                            <a id="link-summary-report" href="/reports/serenity-summary.html" target="_blank" class="btn btn-secondary btn-sm">
+                                Summary &#8599;
+                            </a>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RUNNER SUB-VIEW 1: JAVA BDD SUITE + SPRINT WORKFLOW STAGES -->
+                <div id="runner-view-java" class="runner-subview">
                 <div class="card">
                     <div class="card-header">
                         <div>
                             <h2>Sprint Workflow Stages — Business Overview</h2>
                             <p class="subtitle">Shows which sprint stories are shipped, ready in QA, or still in Dev during every run</p>
-                        </div>
-                        <div class="report-links">
-                            <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
-                                Open Reporting Hub &rarr;
-                            </button>
-                            <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
-                                Interactive Report &#8599;
-                            </a>
-                            <a id="link-summary-report" href="/reports/serenity-summary.html" target="_blank" class="btn btn-secondary btn-sm">
-                                Single-Page Summary &#8599;
-                            </a>
                         </div>
                     </div>
                     <div id="sprint-stage-board" class="stage-board"></div>
@@ -584,8 +595,10 @@ Acceptance Criteria:
 
                     <pre id="run-console" class="console-output">Click "Run Suite" to execute automated tests and stream live logs here.</pre>
                 </div>
+                </div>
 
-                <!-- POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER -->
+                <!-- RUNNER SUB-VIEW 2: POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER -->
+                <div id="runner-view-polyglot" class="runner-subview hidden">
                 <div id="polyglot-runner-card" class="card">
                     <div class="card-header">
                         <div>
@@ -617,6 +630,7 @@ Acceptance Criteria:
                         Select an engine card above (Karate DSL is ready immediately; Playwright TS, Cypress JS &amp; Pytest offer 1-click runtime install).
                     </div>
                     <pre id="poly-console" class="console-output" style="max-height:220px;">Polyglot execution logs will stream here...</pre>
+                </div>
                 </div>
             </section>
 
@@ -978,11 +992,11 @@ STORY-302: As a shopper..."></textarea>
                             <div class="segmented subtab-strip" id="reporting-subtabs">
                                 <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">Dashboard</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Interactive Report</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Executive Summary</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Full Report</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Summary</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Filmstrip</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Sign-Off</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="importer">Universal Importer</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="importer">Import XML/JSON</button>
                             </div>
                         </div>
                         <div class="header-controls">

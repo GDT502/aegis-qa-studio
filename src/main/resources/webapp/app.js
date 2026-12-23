@@ -1380,6 +1380,10 @@ function initCommandPalette() {
         { label: "Go to Story-to-Gherkin & Gaps", sub: "Tab 1", run: () => switchTab("workbench") },
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
         { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
+        { label: "Go to Polyglot Engine Runner (Playwright TS / Cypress / Pytest / Karate)", sub: "Runner", run: () => {
+            switchTab("runner");
+            switchRunnerView("polyglot");
+        } },
         { label: "Go to Live Node Canvas", sub: "Tab 4", run: () => switchTab("canvas") },
         { label: "Go to Test Data Graph (Upstream & Downstream Lineage)", sub: "Data", run: () => switchTab("testdata") },
         { label: "Generate Fresh Synthetic Test Data Graph", sub: "Data", run: () => {
@@ -2891,6 +2895,18 @@ function renderCloudBlueprints(pack) {
 }
 
 /* === POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER === */
+function switchRunnerView(viewKey) {
+    document.querySelectorAll(".runner-subtab-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.runnerView === viewKey);
+    });
+    document.querySelectorAll(".runner-subview").forEach(panel => {
+        panel.classList.toggle("hidden", panel.id !== "runner-view-" + viewKey);
+    });
+    if (viewKey === "polyglot") {
+        loadPolyglotStatus();
+    }
+}
+
 async function loadPolyglotStatus() {
     try {
         polyglotStatusCache = await fetchJson("/api/polyglot/status");
@@ -2960,7 +2976,10 @@ function renderPolyglotRunner(status) {
             $("poly-install-btn").disabled = !!status.running;
             $("poly-install-btn").textContent = `Install ${active.language} Runtime`;
         }
-        if ($("poly-run-btn")) {
+        document.querySelectorAll(".runner-subtab-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchRunnerView(btn.dataset.runnerView));
+    });
+    if ($("poly-run-btn")) {
             $("poly-run-btn").disabled = !!status.running;
             $("poly-run-btn").textContent = `Run ${active.label}`;
         }
@@ -4030,6 +4049,9 @@ function bindEvents() {
             }
         });
     }
+    document.querySelectorAll(".runner-subtab-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchRunnerView(btn.dataset.runnerView));
+    });
     if ($("poly-run-btn")) {
         $("poly-run-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/run"));
     }
