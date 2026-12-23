@@ -1483,7 +1483,7 @@ function applyTheme(theme) {
     const lbl = $("theme-toggle-label");
     const icon = $("theme-toggle-icon");
     if (lbl) {
-        lbl.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
+        lbl.textContent = theme === "dark" ? "Light" : "Dark";
     }
     if (icon) {
         icon.innerHTML = theme === "dark" ? "&#9788;" : "&#9790;";
@@ -1577,9 +1577,10 @@ function initCommandPalette() {
             switchTab("labs");
             switchLabsView("exploratory");
         } },
+        { label: "Go to Dashboard Home (Self-Test, Presets, Reset & Playground)", sub: "Home", run: () => showStartupSelfTestDashboard() },
         { label: "Open QA Training Playground (Practice App, Bug Drills & Missions)", sub: "Training", run: () => switchTab("playground") },
         { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
-        { label: "Start Guided Stakeholder Demo Tour (10 Stops)", sub: "Demo", run: () => {
+        { label: "Start Guided Stakeholder Demo Tour (11 Stops)", sub: "Demo", run: () => {
             if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
         } },
         { label: "Run OWASP Security Audit Scan", sub: "Security", run: () => {
@@ -3978,10 +3979,14 @@ async function executeAutopilotBatch(selected, opts) {
 }
 
 function bindEvents() {
+    if ($("nav-home-dashboard")) {
+        $("nav-home-dashboard").addEventListener("click", () => showStartupSelfTestDashboard());
+    }
     document.querySelectorAll(".tab").forEach(tab => {
         tab.addEventListener("click", () => {
             const layout = document.querySelector(".studio-layout");
             if (layout) { layout.classList.remove("selftest-focus-mode"); }
+            if ($("nav-home-dashboard")) { $("nav-home-dashboard").classList.remove("active"); }
             document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
             document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
             tab.classList.add("active");
@@ -5376,10 +5381,16 @@ function showStartupSelfTestDashboard() {
     if (layout) { layout.classList.add("selftest-focus-mode"); }
     document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    if ($("nav-home-dashboard")) { $("nav-home-dashboard").classList.add("active"); }
     if ($("tab-selftest")) { $("tab-selftest").classList.add("active"); }
     renderDashboardPresets();
     refreshDashboardResetCard();
     loadPlaygroundState();
+    if ($("std-kpi-row") && !$("std-kpi-row").children.length) {
+        fetchJson("/api/self-test/run", { method: "POST" })
+            .then(report => renderStartupSelfTestDashboard(report, [report.summary], null))
+            .catch(() => {});
+    }
 }
 
 /* === QA TRAINING PLAYGROUND === */

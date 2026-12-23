@@ -22,6 +22,13 @@
         </div>
 
         <nav class="sidebar-nav" role="tablist">
+            <button id="nav-home-dashboard" class="nav-item" type="button" title="Dashboard Home — Self-Test, Presets, Reset &amp; Playground">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                </span>
+                <span class="nav-label">Dashboard Home</span>
+            </button>
+
             <div class="nav-section-label">Design</div>
             <button class="nav-item tab active" data-tab="workbench" role="tab" data-title="Story-to-Gherkin & Gaps">
                 <span class="nav-icon" aria-hidden="true">
@@ -117,22 +124,24 @@
                 <span class="nav-label">Studio Self-Test</span>
                 <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">QA</span>
             </button>
-            <button id="cmd-palette-trigger" type="button" class="sidebar-action">
-                <span class="nav-label">Quick Commands</span>
-                <kbd class="kbd">&#8984;K</kbd>
-            </button>
-            <button id="theme-toggle-btn" type="button" class="sidebar-action">
-                <span id="theme-toggle-label" class="nav-label">Light Mode</span>
-                <span id="theme-toggle-icon" aria-hidden="true">&#9788;</span>
-            </button>
-            <button id="sidebar-reset-btn" type="button" class="sidebar-action" title="Flush features, step definitions & reports">
-                <span class="nav-label">Reset Workspace</span>
-                <span class="nav-badge nav-badge-amber">NEW</span>
-            </button>
-            <button id="sidebar-logout-btn" type="button" class="sidebar-action" title="Sign out of Aegis QA Studio">
-                <span class="nav-label">Sign Out</span>
-                <span id="sidebar-user-badge" class="nav-badge">admin</span>
-            </button>
+            <div class="sidebar-footer-grid">
+                <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Open Quick Command Palette (Cmd+K)">
+                    <span class="nav-label">Commands</span>
+                    <kbd class="kbd">&#8984;K</kbd>
+                </button>
+                <button id="theme-toggle-btn" type="button" class="sidebar-action sidebar-action-compact" title="Switch Dark / Light Theme">
+                    <span id="theme-toggle-label" class="nav-label">Light</span>
+                    <span id="theme-toggle-icon" aria-hidden="true">&#9788;</span>
+                </button>
+                <button id="sidebar-reset-btn" type="button" class="sidebar-action sidebar-action-compact" title="Flush features, step definitions &amp; reports">
+                    <span class="nav-label">Reset</span>
+                    <span class="nav-badge nav-badge-amber">&#8634;</span>
+                </button>
+                <button id="sidebar-logout-btn" type="button" class="sidebar-action sidebar-action-compact" title="Sign out of Aegis QA Studio">
+                    <span class="nav-label">Sign Out</span>
+                    <span id="sidebar-user-badge" class="nav-badge">admin</span>
+                </button>
+            </div>
         </div>
     </aside>
 
@@ -2015,39 +2024,39 @@ STORY-302: As a shopper..."></textarea>
                         <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
                     </div>
 
-                    <!-- TRAINING PLAYGROUND QUICK LAUNCH CARD -->
-                    <div id="std-playground-card" class="card std-pg-banner" style="margin-top:14px;">
-                        <div class="card-header" style="margin-bottom:0;">
+                    <!-- QUICK ACTIONS ROW: TRAINING PLAYGROUND + WORKSPACE RESET SIDE-BY-SIDE -->
+                    <div class="std-quick-grid" style="margin-top:14px;">
+                        <div id="std-playground-card" class="card std-pg-banner std-quick-card">
                             <div>
-                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                                    <h2 style="margin:0; font-size:16px;">QA Training Playground &amp; Practice Sandbox</h2>
+                                <div class="card-header" style="margin-bottom:6px;">
+                                    <h2 style="margin:0; font-size:16px;">QA Training Playground</h2>
                                     <span id="std-pg-progress-pill" class="pill pill-indigo">0 / 6 Missions</span>
                                 </div>
-                                <p class="feature-meta" style="margin:4px 0 0;">
+                                <p class="feature-meta" style="margin:0 0 12px;">
                                     Hands-on offline practice store &amp; REST API with 5 live bug-injection switches, 6 guided missions, and a 4-language syntax translator.
                                 </p>
                             </div>
                             <div class="header-controls">
                                 <a id="std-pg-open-app-link" href="/playground" target="_blank" class="btn btn-secondary btn-sm">Practice App &#8599;</a>
-                                <button id="std-pg-launch-btn" type="button" class="btn btn-success btn-sm">Launch Training Playground &rarr;</button>
+                                <button id="std-pg-launch-btn" type="button" class="btn btn-success btn-sm">Launch Playground &rarr;</button>
                             </div>
                         </div>
-                    </div>
 
-                    <!-- WORKSPACE QUICK RESET & BACKUP CONTROLS -->
-                    <div id="std-reset-card" class="card" style="margin-top:14px;">
-                        <div class="card-header" style="margin-bottom:8px;">
+                        <div id="std-reset-card" class="card std-quick-card">
                             <div>
-                                <h2 style="margin:0; font-size:16px;">Workspace Reset &amp; Clean-Slate Setup</h2>
-                                <p id="std-reset-meta" class="feature-meta" style="margin:3px 0 0;">Loading workspace feature &amp; step counts...</p>
+                                <div class="card-header" style="margin-bottom:6px;">
+                                    <h2 style="margin:0; font-size:16px;">Workspace Reset &amp; Clean-Slate</h2>
+                                    <span class="pill pill-muted">Auto-Backup</span>
+                                </div>
+                                <p id="std-reset-meta" class="feature-meta" style="margin:0 0 6px;">Loading workspace feature &amp; step counts...</p>
+                                <div id="std-backup-note" class="feature-meta" style="margin:0 0 12px;">Automatic backup is saved before any flush or clean-slate reset so you can undo in 1 click.</div>
                             </div>
                             <div class="header-controls">
-                                <button id="std-flush-generated-btn" type="button" class="btn btn-secondary btn-sm">Flush Generated Tests</button>
-                                <button id="std-cleanslate-btn" type="button" class="btn btn-danger btn-sm">Full Clean-Slate Reset</button>
-                                <button id="std-restore-backup-btn" type="button" class="btn btn-success btn-sm" disabled>Restore Last Backup</button>
+                                <button id="std-flush-generated-btn" type="button" class="btn btn-secondary btn-sm">Flush Generated</button>
+                                <button id="std-cleanslate-btn" type="button" class="btn btn-danger btn-sm">Clean-Slate Reset</button>
+                                <button id="std-restore-backup-btn" type="button" class="btn btn-success btn-sm" disabled>Restore Backup</button>
                             </div>
                         </div>
-                        <div id="std-backup-note" class="feature-meta" style="margin:0;">Automatic backup is saved before any flush or clean-slate reset so you can undo in 1 click.</div>
                     </div>
 
                     <!-- QA CONFIGURATION PRESETS -->

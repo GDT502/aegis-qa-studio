@@ -6,7 +6,7 @@
             title: "Welcome to Aegis QA Studio",
             tab: "workbench",
             selector: ".topbar",
-            badge: "Stop 1 of 10 • Overview",
+            badge: "Stop 1 of 11 • Overview",
             body: "Welcome to Aegis QA Studio — your Autonomous Quality Command Center. The top bar gives you live workspace KPIs, multi-environment switching, Executive Wallboard, AI status, and the slide-out AI QA Copilot.",
             talkingPoint: "Talking Point: Everything runs 100% locally at $0 with optional Gemini Free Tier AI."
         },
@@ -14,7 +14,7 @@
             title: "Story-to-Gherkin Workbench & Sprint Stages",
             tab: "workbench",
             selector: "#story-form",
-            badge: "Stop 2 of 10 • Shift-Left BDD",
+            badge: "Stop 2 of 11 • Shift-Left BDD",
             body: "Paste any Jira story or Acceptance Criteria. The AI Test Analyst spots coverage gaps, drafts a Dev Testability Contract (data-test hooks), and separates Stage 1 (@pending In-Dev) from Stage 2 (@ready-for-qa live tests).",
             talkingPoint: "Talking Point: Agile teams write BDD specs before code is built without breaking CI."
         },
@@ -22,15 +22,15 @@
             title: "Coverage Explorer & Duplicate-Free Glue",
             tab: "coverage",
             selector: "#tab-coverage",
-            badge: "Stop 3 of 10 • Living Inventory",
+            badge: "Stop 3 of 11 • Living Inventory",
             body: "Inspect every Cucumber feature file and searchable step definition across the repo. Built-in parameterized deduplication guarantees zero ambiguous {int}/{string} step collisions.",
-            talkingPoint: "Talking Point: New stories automatically reuse existing Screenplay steps first."
+            talkingPoint: "Talking Point: New stories automatically reuse existing BDD step definitions first."
         },
         {
             title: "Elastic Multi-Analyst Runner & Live Cloning",
             tab: "runner",
             selector: "#tab-runner",
-            badge: "Stop 4 of 10 • Elastic Scaling",
+            badge: "Stop 4 of 11 • Elastic Scaling",
             body: "Start with 1 Test Analyst and let the Runtime Autoscaler dynamically clone Analyst 2 mid-run if scenarios take too long — or click + Clone Analyst Now to watch work-stealing kick in immediately.",
             talkingPoint: "Talking Point: Cuts regression time in half using live work-stealing queues."
         },
@@ -38,7 +38,7 @@
             title: "Live Floating Node Canvas",
             tab: "canvas",
             selector: "#tab-canvas",
-            badge: "Stop 5 of 10 • Visual Architecture",
+            badge: "Stop 5 of 11 • Visual Architecture",
             body: "Drag, zoom, resize, and inspect your entire test suite as floating connected nodes with animated Bezier data flows, an interactive mini-map, inline feature editing, and SVG/PNG export.",
             talkingPoint: "Talking Point: Stakeholders can literally see Test Analysts claiming batches live."
         },
@@ -46,7 +46,7 @@
             title: "Synthetic Test Data — Upstream & Downstream Lineage",
             tab: "testdata",
             selector: "#tab-testdata",
-            badge: "Stop 6 of 10 • Data Engineering",
+            badge: "Stop 6 of 11 • Data Engineering",
             body: "Generate realistic + fuzz synthetic users, carts, and checkout personas, trace their Upstream → Core Data → Downstream test impact, and click Save & Run Tests to execute data-driven scenarios live.",
             talkingPoint: "Talking Point: Synthetic test data isn't just visual — it powers live Cucumber tests."
         },
@@ -54,7 +54,7 @@
             title: "Self-Healing Locators & 1-Click Code Patcher",
             tab: "triage",
             selector: "#tab-triage",
-            badge: "Stop 7 of 10 • Resilience",
+            badge: "Stop 7 of 11 • Resilience",
             body: "When UI selectors break, heuristic + Gemini AI self-healing recovers the run automatically — and the 1-Click Code Patcher previews and updates your Java locator source code safely.",
             talkingPoint: "Talking Point: Turns flaky locator failures into 1-click self-remediating PR fixes."
         },
@@ -62,7 +62,7 @@
             title: "Performance Observability & Unified Reporting Hub",
             tab: "reporting",
             selector: "#tab-reporting",
-            badge: "Stop 8 of 10 • Observability",
+            badge: "Stop 8 of 11 • Observability",
             body: "Monitor live JVM CPU/Heap/Threads + HTTP load probes under Performance, and view In-House Pass-Rate Donuts, RTM Audit Exports, Sprint Stage breakdowns, embedded Interactive & Executive Summary reports, Filmstrip Replay & AI Sign-Off under Reporting.",
             talkingPoint: "Talking Point: Executives get 1-click Slack/Markdown sign-off, RTM compliance CSV/HTML, and interactive test docs."
         },
@@ -70,15 +70,23 @@
             title: "QA Labs: Click-to-Gherkin, Chaos Proxy, OWASP & CI Pack",
             tab: "labs",
             selector: "#tab-labs",
-            badge: "Stop 9 of 10 • QA Superpowers",
-            body: "Record real browser clicks straight into Gherkin + Screenplay Targets, inject live latency/503/offline faults via the Chaos Proxy, run an OWASP Security Header audit, and inspect your ready-to-ship Docker + GitHub Actions CI Pack.",
+            badge: "Stop 9 of 11 • QA Superpowers",
+            body: "Record real browser clicks straight into Gherkin + Page Object Targets, inject live latency/503/offline faults via the Chaos Proxy, run an OWASP Security Header audit, and inspect your ready-to-ship Docker + GitHub Actions CI Pack.",
             talkingPoint: "Talking Point: Functional, resilience, security, and CI/CD gates all in one Studio."
+        },
+        {
+            title: "QA Training Playground & Bug Injection Lab",
+            tab: "playground",
+            selector: "#tab-playground",
+            badge: "Stop 10 of 11 • Hands-On Training",
+            body: "Practice on the built-in offline Aegis Training Store & REST API with 5 live bug-injection switches, 6 guided missions (Beginner to Advanced), and a side-by-side 4-language automation syntax translator.",
+            talkingPoint: "Talking Point: Onboard new QA engineers safely with zero external dependencies."
         },
         {
             title: "Aegis Studio Self-Test Analyst & Executive Wallboard",
             tab: "labs",
             selector: "#self-test-trigger-btn",
-            badge: "Stop 10 of 10 • Meta-QA",
+            badge: "Stop 11 of 11 • Meta-QA",
             body: "Click Studio Self-Test in the bottom-left sidebar to watch Aegis stream 22 live health checks across UI wiring, BDD glue, HTTP endpoints, RTM, security & CI pack — also enforced automatically on every build!",
             talkingPoint: "Talking Point: The Studio even QA-tests itself automatically on every build."
         }

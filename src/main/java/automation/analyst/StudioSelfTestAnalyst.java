@@ -264,7 +264,8 @@ public final class StudioSelfTestAnalyst {
             WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
             List<FeatureSummary> features = snapshot.features();
             if (features.isEmpty()) {
-                return CheckOutcome.fail("No .feature files found under src/test/resources/features.");
+                return CheckOutcome.warn(
+                        "Clean-slate workspace (0 features) — ready to import or run Playground missions.");
             }
             List<String> empty = features.stream()
                     .filter(f -> f.scenarios().isEmpty())
@@ -282,7 +283,8 @@ public final class StudioSelfTestAnalyst {
             WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
             List<StepPattern> steps = snapshot.stepPatterns();
             if (steps.isEmpty()) {
-                return CheckOutcome.fail("No Cucumber step definitions discovered.");
+                return CheckOutcome.warn(
+                        "Clean-slate workspace (0 step files) — step definitions will be generated on demand.");
             }
             List<String> conflicts = new ArrayList<>();
             for (int i = 0; i < steps.size(); i++) {
@@ -306,9 +308,15 @@ public final class StudioSelfTestAnalyst {
             WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
             int stageCount = snapshot.sprintStages().size();
             int queueBatches = scanner.buildExecutionQueue("", false).size();
-            if (stageCount < 4 || queueBatches == 0) {
-                return CheckOutcome.fail("Expected 4 sprint stages and runnable batches; got stages="
-                        + stageCount + ", batches=" + queueBatches);
+            if (stageCount < 4) {
+                return CheckOutcome.fail("Expected 4 sprint stages; got stages=" + stageCount);
+            }
+            if (queueBatches == 0 && snapshot.features().isEmpty()) {
+                return CheckOutcome.warn("4 Sprint Stages ready; clean-slate queue has 0 pending batches.");
+            }
+            if (queueBatches == 0) {
+                return CheckOutcome.fail("Expected runnable batches; got stages="
+                        + stageCount + ", batches=0");
             }
             return CheckOutcome.pass("4 Sprint Stages active; " + queueBatches
                     + " runnable execution batches queued.");
@@ -360,11 +368,18 @@ public final class StudioSelfTestAnalyst {
 
         tasks.add(new CheckTask(
                 "Analysts & Autoscaling", "Git Diff Impact Analysis & Synthetic Edge Data", () -> {
+            WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
             ImpactAnalysisResult impact = impactAnalyzer.analyze(
                     "+++ b/src/test/java/automation/ui/CheckoutPage.java");
             EdgeCaseDataset ds = TestDataGenerator.generate("password login", "auto");
-            if (impact.impactedFeatures().isEmpty() || !ds.gherkinOutlineSnippet().contains("Examples:")) {
-                return CheckOutcome.fail("Impact Analyzer or TestDataGenerator failed self-check.");
+            if (!ds.gherkinOutlineSnippet().contains("Examples:")) {
+                return CheckOutcome.fail("TestDataGenerator failed self-check.");
+            }
+            if (impact.impactedFeatures().isEmpty() && snapshot.features().isEmpty()) {
+                return CheckOutcome.warn("Synthetic edge-case generator ready; clean-slate workspace has 0 features.");
+            }
+            if (impact.impactedFeatures().isEmpty()) {
+                return CheckOutcome.fail("Impact Analyzer failed self-check.");
             }
             return CheckOutcome.pass("Mapped CheckoutPage -> " + impact.impactedFeatures().size()
                     + " feature(s); synthetic edge-case table ready.");
@@ -461,8 +476,14 @@ public final class StudioSelfTestAnalyst {
                     "self://order", 200, 200, "application/json", "application/json", 1L,
                     java.util.Map.of("orderId", "string", "total", "number"),
                     "{\"orderId\":\"ORD-1\",\"total\":29.99}");
-            if (rtm.totalRequirements() == 0 || quality.featuresAnalyzed() == 0 || contract.driftChecks() > 0) {
-                return CheckOutcome.fail("Enterprise RTM/Mutation/Contract self-check failed.");
+            if (contract.driftChecks() > 0) {
+                return CheckOutcome.fail("API Contract validator self-check failed.");
+            }
+            if (snapshot.features().isEmpty()) {
+                return CheckOutcome.warn("API Contract validator healthy; clean-slate RTM & auditor awaiting tests.");
+            }
+            if (rtm.totalRequirements() == 0 || quality.featuresAnalyzed() == 0) {
+                return CheckOutcome.fail("Enterprise RTM/Mutation self-check failed.");
             }
             return CheckOutcome.pass("RTM (" + rtm.totalRequirements() + " reqs), Mutation Grade "
                     + quality.grade() + " & API Contract validator healthy.");
@@ -512,9 +533,10 @@ public final class StudioSelfTestAnalyst {
                             "/perf-dashboard.js", "/testdata-graph.js", "/demo-tour.js"))));
 
             tasks.add(new CheckTask(
-                    "Live Studio HTTP Probes", "Workspace, Insights, Schedules & Env APIs live", () ->
+                    "Live Studio HTTP Probes", "Workspace, Insights, Playground & Env APIs live", () ->
                     probeEndpoints(livePort, List.of(
-                            "/api/workspace", "/api/insights", "/api/environments", "/api/schedules"))));
+                            "/api/workspace", "/api/insights", "/api/environments",
+                            "/api/schedules", "/playground", "/api/playground/state"))));
 
             tasks.add(new CheckTask(
                     "Live Studio HTTP Probes", "Performance, Test Data, RTM & QA Labs APIs live", () ->
