@@ -112,4 +112,32 @@ class WorkspaceScannerTest {
         assertTrue(smokeBatches.stream().allMatch(b -> !b.featureTargets().isEmpty()));
         assertTrue(smokeBatches.stream().allMatch(b -> b.featureTargets().get(0).contains(".feature:")));
     }
+
+    @Test
+    void countsDataTableExampleRowsAccuratelyInSerenityOutcomes(@TempDir Path tempDir) throws IOException {
+        Path serenityDir = tempDir.resolve("target/site/serenity");
+        Files.createDirectories(serenityDir);
+        Files.writeString(serenityDir.resolve("outline.json"), """
+                {
+                  "title": "Invalid credentials display error",
+                  "result": "SUCCESS",
+                  "duration": 2000,
+                  "tags": [{ "name": "Shipped_Regression", "type": "stage" }],
+                  "dataTable": {
+                    "rows": [
+                      { "values": ["a"] },
+                      { "values": ["b"] },
+                      { "values": ["c"] },
+                      { "values": ["d"] },
+                      { "values": ["e"] }
+                    ]
+                  }
+                }
+                """);
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        AnalystModels.SerenityRunSummary summary = scanner.scanSerenityOutcomes();
+        assertEquals(5, summary.total());
+        assertEquals(5, summary.passed());
+    }
 }

@@ -73,6 +73,15 @@ class TestAnalystAppTest {
             assertEquals(200, tdApiRes.statusCode());
             assertTrue(tdApiRes.body().contains("UPSTREAM"));
             assertTrue(tdApiRes.body().contains("DOWNSTREAM"));
+
+            HttpResponse<String> selfTestRes = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/self-test/run")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, selfTestRes.statusCode());
+            assertTrue(selfTestRes.body().contains("totalChecks"));
+            assertTrue(selfTestRes.body().contains("\"failed\": 0"));
         } finally {
             app.stop();
         }

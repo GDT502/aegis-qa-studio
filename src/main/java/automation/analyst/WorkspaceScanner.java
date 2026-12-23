@@ -282,10 +282,11 @@ public final class WorkspaceScanner {
         int pending = 0;
         for (OutcomeSummary outcome : run.outcomes()) {
             if (stageKey.equals(classifyTagsToStage(outcome.tags()))) {
+                int weight = Math.max(1, outcome.exampleCount());
                 switch (outcome.result()) {
-                    case "SUCCESS" -> passed++;
-                    case "FAILURE", "ERROR", "COMPROMISED" -> failed++;
-                    default -> pending++;
+                    case "SUCCESS" -> passed += weight;
+                    case "FAILURE", "ERROR", "COMPROMISED" -> failed += weight;
+                    default -> pending += weight;
                 }
             }
         }
@@ -293,14 +294,16 @@ public final class WorkspaceScanner {
     }
 
     private static String classifyTagsToStage(List<String> tags) {
-        boolean isPending = false;
+        boolean hasExplicitPending = false;
+        boolean hasInDevStage = false;
         boolean isReady = false;
         boolean isHealing = false;
         for (String tag : tags) {
             String lower = tag.toLowerCase(Locale.ROOT);
-            if (lower.equals("@pending") || lower.equals("@wip")
-                    || lower.contains("in_dev") || lower.contains("in dev")) {
-                isPending = true;
+            if (lower.equals("@pending") || lower.equals("@wip")) {
+                hasExplicitPending = true;
+            } else if (lower.contains("in_dev") || lower.contains("in dev")) {
+                hasInDevStage = true;
             } else if (lower.equals("@self-healing") || lower.contains("self_healing")
                     || lower.contains("self healing")) {
                 isHealing = true;
@@ -309,7 +312,7 @@ public final class WorkspaceScanner {
                 isReady = true;
             }
         }
-        if (isPending) {
+        if (hasExplicitPending) {
             return "in_dev";
         }
         if (isHealing) {
@@ -317,6 +320,9 @@ public final class WorkspaceScanner {
         }
         if (isReady) {
             return "ready_in_qa";
+        }
+        if (hasInDevStage) {
+            return "in_dev";
         }
         return "shipped";
     }
@@ -461,11 +467,12 @@ public final class WorkspaceScanner {
                 OutcomeSummary outcome = parseSerenityOutcome(jsonFile);
                 if (outcome != null) {
                     outcomes.add(outcome);
+                    int weight = Math.max(1, outcome.exampleCount());
                     switch (outcome.result()) {
-                        case "SUCCESS" -> passed++;
-                        case "FAILURE" -> failed++;
-                        case "ERROR", "COMPROMISED" -> broken++;
-                        default -> pending++;
+                        case "SUCCESS" -> passed += weight;
+                        case "FAILURE" -> failed += weight;
+                        case "ERROR", "COMPROMISED" -> broken += weight;
+                        default -> pending += weight;
                     }
                 }
             }
@@ -473,8 +480,9 @@ public final class WorkspaceScanner {
             return new SerenityRunSummary(0, 0, 0, 0, 0, interactiveAvailable, summaryAvailable, List.of());
         }
 
+        int totalCount = passed + failed + broken + pending;
         return new SerenityRunSummary(
-                outcomes.size(),
+                totalCount,
                 passed,
                 failed,
                 broken,
@@ -658,7 +666,18 @@ public final class WorkspaceScanner {
                     }
                 }
             }
-            return new OutcomeSummary(name, featureName, result, duration, errorMessage, outcomeTags);
+            int exampleCount = 1;
+            if (obj.has("dataTable") && obj.get("dataTable").isJsonObject()) {
+                JsonObject dt = obj.getAsJsonObject("dataTable");
+                if (dt.has("rows") && dt.get("rows").isJsonArray()) {
+                    int rowCount = dt.getAsJsonArray("rows").size();
+                    if (rowCount > 0) {
+                        exampleCount = rowCount;
+                    }
+                }
+            }
+            return new OutcomeSummary(
+                    name, featureName, result, duration, errorMessage, outcomeTags, exampleCount);
         } catch (IOException | JsonParseException | IllegalStateException e) {
             return null;
         }

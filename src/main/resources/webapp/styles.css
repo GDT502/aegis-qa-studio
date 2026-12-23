@@ -1793,6 +1793,97 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     margin: 4px 0 8px;
 }
 
+/* === SERENITY STUDIO SELF-TEST ANALYST MODAL === */
+.st-modal {
+    width: min(860px, 94vw);
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+}
+
+.st-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 18px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+}
+
+.st-meta-bar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 18px 4px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.st-results-scroll {
+    padding: 10px 18px 18px;
+    overflow-y: auto;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.st-suite-group {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-soft);
+    overflow: hidden;
+}
+
+.st-suite-title {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-soft);
+}
+
+.st-check-row {
+    display: grid;
+    grid-template-columns: 64px 1fr auto;
+    gap: 10px;
+    align-items: start;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.st-check-row:last-child {
+    border-bottom: none;
+}
+
+.st-check-name {
+    font-weight: 600;
+    color: var(--text);
+}
+
+.st-check-detail {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 2px;
+    word-break: break-word;
+}
+
+.st-check-ms {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
 @media (max-width: 960px) {
     .sidebar { width: 64px; flex-basis: 64px; }
     .sidebar .brand-text, .sidebar .nav-label, .sidebar .nav-badge, .sidebar .kbd { display: none; }

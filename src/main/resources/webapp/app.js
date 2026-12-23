@@ -65,6 +65,7 @@ let latestBacklogItems = [];
 let latestImpactResult = null;
 let latestInsightsData = null;
 let envState = null;
+let latestSelfTestReport = null;
 let repStatusFilter = "ALL";
 let filmstripScenarios = [];
 let activeFilmstrip = null;
@@ -1374,6 +1375,7 @@ function initCommandPalette() {
             const cur = document.documentElement.getAttribute("data-theme") || "dark";
             applyTheme(cur === "dark" ? "light" : "dark");
         } },
+        { label: "Run Serenity Studio Self-Test Analyst (Full Health Audit)", sub: "Self-Test", run: () => openSelfTestModal(true) },
         { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
         { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
         { label: "Copy Markdown QA Sign-Off Report", sub: "Export", run: () => handleCopyExport("markdown") },
@@ -1741,22 +1743,28 @@ function renderReportingHub() {
         `;
     }
 
-    // 2. Sprint Stage Bars
+    // 2. Sprint Stage Bars (filled by % passed per stage, not relative bucket size!)
     const stageBars = $("rep-stage-bars");
     if (stageBars) {
         const stages = workspaceData.sprintStages || [];
-        const maxStage = Math.max(1, ...stages.map(s => s.totalScenarios || 0));
         const colors = { in_dev: "#f59e0b", ready_in_qa: "#6366f1", shipped: "#10b981", self_healing: "#06b6d4" };
         stageBars.innerHTML = stages.map(s => {
-            const w = Math.max(4, Math.round(((s.totalScenarios || 0) / maxStage) * 100));
+            const totalScen = s.totalScenarios || 0;
+            const passCount = s.latestPassed || 0;
+            const failCount = s.latestFailed || 0;
+            const passPct = totalScen > 0 ? Math.min(100, Math.round((passCount / totalScen) * 100)) : 0;
+            const barColor = failCount > 0 ? "#ef4444" : (colors[s.key] || "#6366f1");
+            const summaryText = s.key === "in_dev" && passCount === 0 && failCount === 0
+                ? `${totalScen} in backlog (excluded by default)`
+                : `${passCount} / ${totalScen} passed (${passPct}%)${failCount ? ` • ${failCount} failed` : ""}`;
             return `
                 <div class="rep-stage-row">
                     <div class="rep-stage-row-top">
                         <span><strong>${escapeHtml(s.label)}</strong></span>
-                        <span>${s.totalScenarios} total &bull; ${s.latestPassed} pass${s.latestFailed ? ` &bull; ${s.latestFailed} fail` : ""}</span>
+                        <span>${summaryText}</span>
                     </div>
                     <div class="gf-bar-track">
-                        <div class="gf-bar-fill" style="width:${w}%; background:${colors[s.key] || "#6366f1"};"></div>
+                        <div class="gf-bar-fill" style="width:${passPct}%; background:${barColor};"></div>
                     </div>
                 </div>
             `;
@@ -1931,6 +1939,154 @@ async function sendCopilotQuestion(questionText) {
         pendingBubble.textContent = "Copilot error: " + err.message;
     }
     feed.scrollTop = feed.scrollHeight;
+}
+
+function openSelfTestModal(autoRun = true) {
+    const backdrop = $("self-test-backdrop");
+    if (!backdrop) {
+        return;
+    }
+    backdrop.classList.remove("hidden");
+    if (autoRun) {
+        runStudioSelfTest();
+    }
+}
+
+function closeSelfTestModal() {
+    if ($("self-test-backdrop")) {
+        $("self-test-backdrop").classList.add("hidden");
+    }
+}
+
+async function runStudioSelfTest() {
+    const btn = $("st-rerun-btn");
+    const verdict = $("st-verdict-pill");
+    const summaryEl = $("st-summary");
+    const container = $("st-results-container");
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Auditing Studio...";
+    }
+    if (verdict) {
+        verdict.textContent = "RUNNING...";
+        verdict.className = "pill pill-indigo";
+    }
+    if (summaryEl) {
+        summaryEl.textContent = "Serenity Studio Self-Test Analyst is auditing UI wiring, BDD glue, autoscaling, data lineage, telemetry & reports...";
+    }
+    if (container) {
+        container.innerHTML = `<div class="empty-state">Running 16 automated health checks across all 5 suites...</div>`;
+    }
+    try {
+        const report = await fetchJson("/api/self-test/run", { method: "POST" });
+        latestSelfTestReport = report;
+        renderSelfTestReport(report);
+    } catch (err) {
+        if (verdict) {
+            verdict.textContent = "ERROR";
+            verdict.className = "pill pill-red";
+        }
+        if (summaryEl) {
+            summaryEl.textContent = "Self-Test request failed: " + err.message;
+        }
+        showToast("Self-Test failed: " + err.message, true);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Re-run Self-Test";
+        }
+    }
+}
+
+function renderSelfTestReport(report) {
+    const verdict = $("st-verdict-pill");
+    const summaryEl = $("st-summary");
+    const metaBar = $("st-meta-bar");
+    const container = $("st-results-container");
+    const sideBadge = $("sidebar-selftest-badge");
+
+    if (verdict) {
+        verdict.textContent = report.overallVerdict;
+        verdict.className = "pill " + (report.failed > 0
+            ? "pill-red" : (report.warnings > 0 ? "pill-amber" : "pill-green"));
+    }
+    if (sideBadge) {
+        sideBadge.textContent = report.failed > 0
+            ? `${report.failed} ERR` : `${report.passed}/${report.totalChecks}`;
+        sideBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+    }
+    if (summaryEl) {
+        summaryEl.textContent = report.summary;
+    }
+    if (metaBar) {
+        metaBar.innerHTML = `
+            <span class="pill pill-green">${report.passed} Passed</span>
+            <span class="pill pill-amber">${report.warnings} Warning(s)</span>
+            <span class="pill ${report.failed > 0 ? "pill-red" : "pill-muted"}">${report.failed} Failed</span>
+            <span>Duration: <strong>${report.totalDurationMs} ms</strong></span>
+            <span>Audited: <strong>${escapeHtml(report.runAt)}</strong></span>
+        `;
+    }
+    if (!container) {
+        return;
+    }
+
+    const suites = new Map();
+    for (const check of (report.checks || [])) {
+        if (!suites.has(check.suite)) {
+            suites.set(check.suite, []);
+        }
+        suites.get(check.suite).push(check);
+    }
+
+    let html = "";
+    for (const [suiteName, items] of suites.entries()) {
+        const sPass = items.filter(i => i.status === "PASS").length;
+        const sFail = items.filter(i => i.status === "FAIL").length;
+        const rowsHtml = items.map(item => {
+            const pillClass = item.status === "PASS"
+                ? "pill-green" : (item.status === "WARN" ? "pill-amber" : "pill-red");
+            return `
+                <div class="st-check-row">
+                    <span class="pill ${pillClass}">${escapeHtml(item.status)}</span>
+                    <div>
+                        <div class="st-check-name">${escapeHtml(item.name)}</div>
+                        <div class="st-check-detail">${escapeHtml(item.detail)}</div>
+                    </div>
+                    <span class="st-check-ms">${item.durationMs} ms</span>
+                </div>
+            `;
+        }).join("");
+        html += `
+            <div class="st-suite-group">
+                <div class="st-suite-title">
+                    <span>${escapeHtml(suiteName)}</span>
+                    <span>${sPass}/${items.length} passed${sFail > 0 ? ` • ${sFail} failed` : ""}</span>
+                </div>
+                ${rowsHtml}
+            </div>
+        `;
+    }
+    container.innerHTML = html;
+}
+
+async function copySelfTestReport() {
+    if (!latestSelfTestReport) {
+        showToast("Run Self-Test first before copying", true);
+        return;
+    }
+    const r = latestSelfTestReport;
+    const lines = [
+        `# Serenity Studio Self-Test Analyst Report`,
+        `**Verdict:** ${r.overallVerdict} (${r.passed} passed, ${r.warnings} warning(s), ${r.failed} failed in ${r.totalDurationMs} ms)`,
+        `**Timestamp:** ${r.runAt}`,
+        ""
+    ];
+    for (const c of (r.checks || [])) {
+        lines.push(`- [${c.status}] **${c.suite} — ${c.name}** (${c.durationMs} ms): ${c.detail}`);
+    }
+    await navigator.clipboard.writeText(lines.join("\n"));
+    showToast("Copied Self-Test Health Report to clipboard");
 }
 
 function escapeHtml(value) {
@@ -2304,6 +2460,30 @@ function bindEvents() {
     }
     document.querySelectorAll(".copilot-quick").forEach(btn => {
         btn.addEventListener("click", () => sendCopilotQuestion(btn.dataset.q));
+    });
+    if ($("self-test-trigger-btn")) {
+        $("self-test-trigger-btn").addEventListener("click", () => openSelfTestModal(true));
+    }
+    if ($("st-rerun-btn")) {
+        $("st-rerun-btn").addEventListener("click", () => runStudioSelfTest());
+    }
+    if ($("st-copy-btn")) {
+        $("st-copy-btn").addEventListener("click", copySelfTestReport);
+    }
+    if ($("st-close-btn")) {
+        $("st-close-btn").addEventListener("click", closeSelfTestModal);
+    }
+    if ($("self-test-backdrop")) {
+        $("self-test-backdrop").addEventListener("click", e => {
+            if (e.target === $("self-test-backdrop")) {
+                closeSelfTestModal();
+            }
+        });
+    }
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape") {
+            closeSelfTestModal();
+        }
     });
     $("generate-triage-btn").addEventListener("click", handleGenerateTriage);
 }

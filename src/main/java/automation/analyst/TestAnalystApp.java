@@ -21,6 +21,7 @@ import automation.analyst.QualityGateService.QualitySnapshot;
 import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunScheduler.ScheduleEntry;
 import automation.analyst.StakeholderExporter.ExportSummary;
+import automation.analyst.StudioSelfTestAnalyst.SelfTestReport;
 import automation.analyst.TestDataGenerator.EdgeCaseDataset;
 import automation.analyst.TestDataGraphService.DataGraphResponse;
 import automation.analyst.TestRunManager.RunRequest;
@@ -69,6 +70,7 @@ public final class TestAnalystApp {
     private final EnvironmentProfileStore environmentStore;
     private final QaCopilotService copilotService;
     private final TestDataGraphService testDataGraphService;
+    private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
     public TestAnalystApp(Path projectRoot) {
@@ -89,6 +91,20 @@ public final class TestAnalystApp {
         this.environmentStore = new EnvironmentProfileStore(this.projectRoot);
         this.copilotService = new QaCopilotService(this.analystClient);
         this.testDataGraphService = new TestDataGraphService(this.projectRoot);
+        this.selfTestAnalyst = new StudioSelfTestAnalyst(
+                this.projectRoot,
+                this.scanner,
+                this.analystClient,
+                this.orchestrator,
+                this.locatorPatcher,
+                this.impactAnalyzer,
+                this.performanceMonitor,
+                this.environmentStore,
+                this.copilotService,
+                this.testDataGraphService,
+                this.qualityGateService,
+                this.runManager.historyStore()
+        );
         EnvironmentProfile active = this.environmentStore.activeProfile();
         this.runManager.setActiveEnvironment(active.name(), active.baseUrl());
     }
@@ -140,6 +156,7 @@ public final class TestAnalystApp {
         server.createContext("/api/testdata/graph", this::handleTestDataGraph);
         server.createContext("/api/testdata/generate", this::handleTestDataGenerate);
         server.createContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
+        server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/reports", this::handleSerenityReports);
         server.createContext("/", this::handleStaticWebApp);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -641,6 +658,16 @@ public final class TestAnalystApp {
         }
         byte[] bytes = Files.readAllBytes(file);
         sendBytes(exchange, 200, contentTypeFor(file.getFileName().toString()), bytes);
+    }
+
+    private void handleSelfTest(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
+            sendJson(exchange, 405, Map.of("error", "Method not allowed"));
+            return;
+        }
+        SelfTestReport report = selfTestAnalyst.runFullSelfTest();
+        sendJson(exchange, 200, report);
     }
 
     private void handleStaticWebApp(HttpExchange exchange) throws IOException {

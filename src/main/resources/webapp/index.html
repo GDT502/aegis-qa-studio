@@ -95,6 +95,10 @@
         </nav>
 
         <div class="sidebar-footer">
+            <button id="self-test-trigger-btn" type="button" class="sidebar-action" title="Run Serenity Studio Self-Test Analyst">
+                <span class="nav-label">Studio Self-Test</span>
+                <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">QA</span>
+            </button>
             <button id="cmd-palette-trigger" type="button" class="sidebar-action">
                 <span class="nav-label">Quick Commands</span>
                 <kbd class="kbd">&#8984;K</kbd>
@@ -1220,6 +1224,29 @@ STORY-302: As a shopper..."></textarea>
         <button id="copilot-send-btn" type="submit" class="btn btn-primary btn-sm">Ask</button>
     </form>
 </aside>
+
+<!-- SERENITY STUDIO SELF-TEST ANALYST MODAL -->
+<div id="self-test-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal st-modal" role="dialog" aria-label="Serenity Studio Self-Test Analyst">
+        <div class="st-header">
+            <div>
+                <h2 style="margin:0; font-size:17px;">Serenity Studio Self-Test Analyst</h2>
+                <p class="subtitle" style="margin:2px 0 0;">Automated meta-QA health check across UI, BDD glue, autoscaling, data lineage, telemetry &amp; reports</p>
+            </div>
+            <div class="header-controls">
+                <span id="st-verdict-pill" class="pill pill-muted">Ready</span>
+                <button id="st-rerun-btn" type="button" class="btn btn-primary btn-sm">Re-run Self-Test</button>
+                <button id="st-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Report</button>
+                <button id="st-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
+            </div>
+        </div>
+        <div id="st-summary" class="summary-box" style="margin:10px 18px 0;">
+            Click Re-run Self-Test to audit all Serenity Studio systems.
+        </div>
+        <div id="st-meta-bar" class="st-meta-bar"></div>
+        <div id="st-results-container" class="st-results-scroll"></div>
+    </div>
+</div>
 
 <!-- CMD+K COMMAND PALETTE MODAL -->
 <div id="cmd-palette-backdrop" class="cmd-backdrop hidden">

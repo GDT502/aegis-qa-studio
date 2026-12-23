@@ -25,7 +25,8 @@ public final class AnalystModels {
             String result,
             long durationMs,
             String errorMessage,
-            List<String> tags) {
+            List<String> tags,
+            int exampleCount) {
 
         public OutcomeSummary(
                 String name,
@@ -33,7 +34,17 @@ public final class AnalystModels {
                 String result,
                 long durationMs,
                 String errorMessage) {
-            this(name, featureName, result, durationMs, errorMessage, List.of());
+            this(name, featureName, result, durationMs, errorMessage, List.of(), 1);
+        }
+
+        public OutcomeSummary(
+                String name,
+                String featureName,
+                String result,
+                long durationMs,
+                String errorMessage,
+                List<String> tags) {
+            this(name, featureName, result, durationMs, errorMessage, tags, 1);
         }
     }
 
