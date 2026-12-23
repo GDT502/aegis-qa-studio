@@ -3879,7 +3879,20 @@ function bindEvents() {
         });
     }
     if ($("rep-print-btn")) {
-        $("rep-print-btn").addEventListener("click", () => window.print());
+        $("rep-print-btn").addEventListener("click", () => {
+            const fullView = $("rep-view-serenity-full");
+            const sumView = $("rep-view-serenity-summary");
+            if (fullView && !fullView.classList.contains("hidden") && $("full-report-iframe")?.contentWindow) {
+                const win = $("full-report-iframe").contentWindow;
+                if (typeof win.printFullReport === "function") { win.printFullReport(); } else { win.print(); }
+                return;
+            }
+            if (sumView && !sumView.classList.contains("hidden") && $("summary-report-iframe")?.contentWindow) {
+                $("summary-report-iframe").contentWindow.print();
+                return;
+            }
+            window.print();
+        });
     }
     if ($("env-profile-select")) {
         $("env-profile-select").addEventListener("change", async e => {

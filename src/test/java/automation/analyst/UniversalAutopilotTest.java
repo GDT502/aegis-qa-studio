@@ -235,5 +235,15 @@ class UniversalAutopilotTest {
         List<FailureDiagnosis> diags = new FailureDebugger(tempRoot).inspectLatestFailures();
         assertEquals(1, diags.size());
         assertTrue(diags.get(0).errorMessage().contains("AssertionError"));
+
+        String interactiveHtml = Files.readString(tempRoot.resolve("target/site/serenity/index.html"));
+        assertTrue(interactiveHtml.contains("AUTH-201-AC1"));
+        assertTrue(interactiveHtml.contains("Cucumber / Gherkin Specification"));
+        assertTrue(interactiveHtml.contains("printFullReport()"));
+        assertTrue(interactiveHtml.contains("@media print"));
+
+        String summaryHtml = Files.readString(tempRoot.resolve("target/site/serenity/serenity-summary.html"));
+        assertTrue(summaryHtml.contains("AUTH-201-AC1"));
+        assertTrue(summaryHtml.contains("Print / Save PDF"));
     }
 }
