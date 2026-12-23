@@ -2538,3 +2538,51 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     border-bottom: none;
 }
 
+.preset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 12px;
+}
+
+.preset-card {
+    background: var(--bg-soft, #0f172a);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.preset-card:hover {
+    border-color: #6366f1;
+    transform: translateY(-1px);
+}
+
+.preset-card.active {
+    border-color: #22c55e;
+    box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.35);
+}
+
+.preset-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.preset-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.preset-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+

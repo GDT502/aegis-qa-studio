@@ -4865,6 +4865,207 @@ function bindEvents() {
     if ($("std-enter-workbench-btn")) {
         $("std-enter-workbench-btn").addEventListener("click", () => switchTab("workbench"));
     }
+    if ($("std-flush-generated-btn")) {
+        $("std-flush-generated-btn").addEventListener("click", () => executeWorkspaceReset("generated-only"));
+    }
+    if ($("std-cleanslate-btn")) {
+        $("std-cleanslate-btn").addEventListener("click", () => openResetWorkspaceModal());
+    }
+    if ($("std-restore-backup-btn")) {
+        $("std-restore-backup-btn").addEventListener("click", () => executeWorkspaceReset("restore"));
+    }
+}
+
+/* === QA CONFIGURATION PRESETS === */
+const QA_PRESETS = [
+    {
+        id: "ci-smoke",
+        name: "Fast CI Smoke Gate",
+        badge: "PR Merge Gate",
+        description: "Ultra-fast parallel smoke check for every Pull Request using Playwright TS and 4 parallel Elastic Analyst clones.",
+        engine: "playwright-ts",
+        analystMode: "4",
+        maxAnalysts: 4,
+        tags: "@smoke",
+        viewport: "desktop",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "runner"
+    },
+    {
+        id: "full-regression",
+        name: "Full Release Regression",
+        badge: "Pre-Release",
+        description: "Complete functional regression across all active scenarios with SLA-based Auto-Cloning (1 to 4 Analysts) and self-healing.",
+        engine: "playwright-ts",
+        analystMode: "runtime-auto",
+        maxAnalysts: 4,
+        tags: "",
+        viewport: "desktop",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "runner"
+    },
+    {
+        id: "api-microservices",
+        name: "API & Contract Gate",
+        badge: "Backend / REST",
+        description: "Runs Karate DSL API status, schema, and latency checks across 3 parallel Analyst clones.",
+        engine: "karate-api",
+        analystMode: "3",
+        maxAnalysts: 3,
+        tags: "@api",
+        viewport: "desktop",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "runner"
+    },
+    {
+        id: "frontend-cypress",
+        name: "Frontend E2E & Filmstrip (Cypress)",
+        badge: "UI Team",
+        description: "JavaScript Cypress runner with 2 parallel clones and step-by-step browser screenshot Filmstrip capture.",
+        engine: "cypress-js",
+        analystMode: "2",
+        maxAnalysts: 3,
+        tags: "",
+        viewport: "desktop",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "runner"
+    },
+    {
+        id: "shift-left-sprint",
+        name: "Shift-Left Sprint Import",
+        badge: "Excel / Jira",
+        description: "Opens Story-to-Gherkin with the Excel/Jira Importer ready to validate new sprint ACs and Autopilot on Pytest Python.",
+        engine: "pytest-playwright",
+        analystMode: "runtime-auto",
+        maxAnalysts: 3,
+        tags: "",
+        viewport: "desktop",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "workbench",
+        openImportDrawer: true
+    },
+    {
+        id: "mobile-quality",
+        name: "Mobile, WCAG & Visual Audit",
+        badge: "NFR & Quality",
+        description: "Responsive Mobile viewport (390x844) with @quality WCAG accessibility and visual regression gates across 2 clones.",
+        engine: "playwright-ts",
+        analystMode: "2",
+        maxAnalysts: 3,
+        tags: "@quality",
+        viewport: "mobile",
+        healing: "heuristic-first",
+        headless: true,
+        targetTab: "runner"
+    }
+];
+
+function renderDashboardPresets() {
+    const grid = $("std-presets-grid");
+    if (!grid) { return; }
+    const activeId = localStorage.getItem("aegis_active_preset") || "";
+    const activePreset = QA_PRESETS.find(p => p.id === activeId);
+    if ($("std-active-preset-pill")) {
+        $("std-active-preset-pill").textContent = activePreset ? `Active: ${activePreset.name}` : "Custom Config";
+    }
+    const engLabels = {
+        "playwright-ts": "Playwright TS",
+        "cypress-js": "Cypress JS",
+        "pytest-playwright": "Pytest Python",
+        "karate-api": "Karate API",
+        "java-bdd": "Java • BDD"
+    };
+    const modeLabels = {
+        "runtime-auto": "Auto-Clone",
+        "1": "1 Analyst",
+        "2": "2 Clones",
+        "3": "3 Clones",
+        "4": "4 Clones"
+    };
+    grid.innerHTML = QA_PRESETS.map(p => {
+        const isActive = p.id === activeId;
+        return `<div class="preset-card ${isActive ? "active" : ""}">
+            <div>
+                <div class="preset-card-top">
+                    <strong>${escapeHtml(p.name)}</strong>
+                    <span class="pill ${isActive ? "pill-green" : "pill-indigo"}">${isActive ? "ACTIVE" : escapeHtml(p.badge)}</span>
+                </div>
+                <p class="feature-meta" style="margin:6px 0 10px;">${escapeHtml(p.description)}</p>
+                <div class="preset-tags">
+                    <span class="pill pill-muted">${escapeHtml(engLabels[p.engine] || p.engine)}</span>
+                    <span class="pill pill-muted">${escapeHtml(modeLabels[p.analystMode] || p.analystMode)}</span>
+                    <span class="pill pill-muted">${escapeHtml(p.viewport)}</span>
+                    <span class="pill pill-muted">${escapeHtml(p.tags || "all runnable")}</span>
+                </div>
+            </div>
+            <div class="preset-actions">
+                <button type="button" class="btn btn-secondary btn-sm preset-apply-btn" data-preset="${p.id}">Apply</button>
+                <button type="button" class="btn btn-primary btn-sm preset-open-btn" data-preset="${p.id}">Apply &amp; Open &rarr;</button>
+            </div>
+        </div>`;
+    }).join("");
+
+    grid.querySelectorAll(".preset-apply-btn").forEach(btn => {
+        btn.addEventListener("click", () => applyQaPreset(btn.dataset.preset, false));
+    });
+    grid.querySelectorAll(".preset-open-btn").forEach(btn => {
+        btn.addEventListener("click", () => applyQaPreset(btn.dataset.preset, true));
+    });
+}
+
+function applyQaPreset(presetId, navigateAfter) {
+    const p = QA_PRESETS.find(item => item.id === presetId);
+    if (!p) { return; }
+    localStorage.setItem("aegis_active_preset", p.id);
+
+    if ($("autopilot-engine-select")) {
+        $("autopilot-engine-select").value = p.engine;
+    }
+    if ($("wb-target-framework")) {
+        $("wb-target-framework").value = engineToCodegenFramework(p.engine);
+    }
+    if ($("run-engine-select")) {
+        $("run-engine-select").value = p.engine;
+        document.querySelectorAll("#run-engine-bar .seg-btn").forEach(b => {
+            b.classList.toggle("active", b.dataset.val === p.engine);
+        });
+        syncUnifiedEngineSelector();
+    }
+    if ($("run-analyst-mode")) {
+        $("run-analyst-mode").value = p.analystMode;
+        document.querySelectorAll('[data-sync-select="run-analyst-mode"] .seg-btn').forEach(b => {
+            b.classList.toggle("active", b.dataset.val === p.analystMode);
+        });
+    }
+    if ($("run-max-analysts")) { $("run-max-analysts").value = String(p.maxAnalysts || 3); }
+    if ($("run-tags")) { $("run-tags").value = p.tags || ""; }
+    if ($("run-viewport")) { $("run-viewport").value = p.viewport || "desktop"; }
+    if ($("run-healing")) { $("run-healing").value = p.healing || "heuristic-first"; }
+    if ($("run-headless")) { $("run-headless").checked = !!p.headless; }
+
+    renderDashboardPresets();
+    showToast(`Applied preset: ${p.name}`);
+
+    if (navigateAfter) {
+        switchTab(p.targetTab || "runner");
+        if (p.openImportDrawer) {
+            openStoryImportDrawer("excel");
+        }
+    }
+}
+
+async function refreshDashboardResetCard() {
+    try {
+        const st = await fetchJson("/api/workspace/reset");
+        renderResetModalStatus(st);
+    } catch {
+        // Non-blocking
+    }
 }
 
 /* === WORKSPACE RESET & RESTORE MODAL === */
@@ -4888,22 +5089,25 @@ function closeResetWorkspaceModal() {
 
 function renderResetModalStatus(st) {
     if (!st) { return; }
-    if ($("reset-status-meta")) {
-        $("reset-status-meta").textContent = `Current workspace: ${st.totalFeatures} feature file(s) `
-            + `(${st.generatedFeatures} generated/imported) • ${st.totalStepFiles} step file(s) `
-            + `(${st.generatedStepFiles} custom)`;
-    }
+    const summaryText = `Current workspace: ${st.totalFeatures} feature file(s) `
+        + `(${st.generatedFeatures} generated/imported) • ${st.totalStepFiles} step file(s) `
+        + `(${st.generatedStepFiles} custom)`;
+    const backupText = st.hasBackup
+        ? `Last auto-backup: ${st.backupCreatedAt} (${st.backupFeatureCount} features, ${st.backupStepCount} step files)`
+        : "No backup created yet — an automatic backup is saved right before every reset.";
+
+    if ($("reset-status-meta")) { $("reset-status-meta").textContent = summaryText; }
+    if ($("std-reset-meta")) { $("std-reset-meta").textContent = summaryText; }
     if ($("reset-generated-btn")) {
         $("reset-generated-btn").textContent = `Flush Generated (${st.generatedFeatures} features)`;
     }
-    if ($("reset-backup-meta")) {
-        $("reset-backup-meta").textContent = st.hasBackup
-            ? `Last auto-backup: ${st.backupCreatedAt} (${st.backupFeatureCount} features, ${st.backupStepCount} step files)`
-            : "No backup created yet — an automatic backup is saved right before every reset.";
+    if ($("std-flush-generated-btn")) {
+        $("std-flush-generated-btn").textContent = `Flush Generated (${st.generatedFeatures})`;
     }
-    if ($("reset-restore-btn")) {
-        $("reset-restore-btn").disabled = !st.hasBackup;
-    }
+    if ($("reset-backup-meta")) { $("reset-backup-meta").textContent = backupText; }
+    if ($("std-backup-note")) { $("std-backup-note").textContent = backupText; }
+    if ($("reset-restore-btn")) { $("reset-restore-btn").disabled = !st.hasBackup; }
+    if ($("std-restore-backup-btn")) { $("std-restore-backup-btn").disabled = !st.hasBackup; }
 }
 
 async function executeWorkspaceReset(action) {
@@ -5138,6 +5342,8 @@ function showStartupSelfTestDashboard() {
     document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
     if ($("tab-selftest")) { $("tab-selftest").classList.add("active"); }
+    renderDashboardPresets();
+    refreshDashboardResetCard();
 }
 
 function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {

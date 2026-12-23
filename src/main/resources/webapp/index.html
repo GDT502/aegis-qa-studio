@@ -1869,6 +1869,34 @@ STORY-302: As a shopper..."></textarea>
                         <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
                     </div>
 
+                    <!-- WORKSPACE QUICK RESET & BACKUP CONTROLS -->
+                    <div id="std-reset-card" class="card" style="margin-top:14px;">
+                        <div class="card-header" style="margin-bottom:8px;">
+                            <div>
+                                <h2 style="margin:0; font-size:16px;">Workspace Reset &amp; Clean-Slate Setup</h2>
+                                <p id="std-reset-meta" class="feature-meta" style="margin:3px 0 0;">Loading workspace feature &amp; step counts...</p>
+                            </div>
+                            <div class="header-controls">
+                                <button id="std-flush-generated-btn" type="button" class="btn btn-secondary btn-sm">Flush Generated Tests</button>
+                                <button id="std-cleanslate-btn" type="button" class="btn btn-danger btn-sm">Full Clean-Slate Reset</button>
+                                <button id="std-restore-backup-btn" type="button" class="btn btn-success btn-sm" disabled>Restore Last Backup</button>
+                            </div>
+                        </div>
+                        <div id="std-backup-note" class="feature-meta" style="margin:0;">Automatic backup is saved before any flush or clean-slate reset so you can undo in 1 click.</div>
+                    </div>
+
+                    <!-- QA CONFIGURATION PRESETS -->
+                    <div id="std-presets-card" class="card" style="margin-top:14px;">
+                        <div class="card-header" style="margin-bottom:10px;">
+                            <div>
+                                <h2 style="margin:0; font-size:16px;">QA Engineering Configuration Presets</h2>
+                                <p class="feature-meta" style="margin:3px 0 0;">1-click team profiles pre-configured for Engine, Elastic Clones, Viewport, Self-Healing &amp; Scope</p>
+                            </div>
+                            <span id="std-active-preset-pill" class="pill pill-indigo">Custom Config</span>
+                        </div>
+                        <div id="std-presets-grid" class="preset-grid"></div>
+                    </div>
+
                     <div id="std-suites-grid" class="std-suites-grid"></div>
 
                     <details class="card" style="margin-top:14px;">
