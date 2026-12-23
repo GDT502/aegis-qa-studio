@@ -1597,7 +1597,7 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     flex: 1;
 }
 
-/* === NEO4J-STYLE FLOATING TEST DATA LINEAGE GRAPH === */
+/* === FLOATING TEST DATA LINEAGE GRAPH === */
 .td-lineage-legend {
     display: flex;
     align-items: center;

@@ -150,7 +150,7 @@ public final class TestDataGraphService {
                 String accId = "data-acc-" + (i + 1);
                 String[] acc = accounts[i];
                 Map<String, Object> props = orderedMap(
-                        "persona", acc[0], "username", acc[1], "passwordMasked", "••••••••",
+                        "persona", acc[0], "username", acc[1], "password", acc[2],
                         "expectedOutcome", acc[3], "role", i == 1 ? "LOCKED" : "ACTIVE");
                 nodes.add(new DataNode(accId, acc[0], ":Account", "DATA", "#818cf8", acc[1], props));
                 rels.add(new DataRelationship("r" + relSeq++, "up-schema", accId, "SYNTHESIZES"));
@@ -251,7 +251,8 @@ public final class TestDataGraphService {
                         "firstName", fn, "lastName", ln, "postalCode", zip,
                         "email", (fn + "." + ln).toLowerCase(Locale.ROOT).replaceAll("[^a-z.]", "") + "@test.qa");
                 Map<String, Object> ordProps = orderedMap(
-                        "orderId", orderCode, "customer", fn + " " + ln, "item", pr[0],
+                        "orderId", orderCode, "firstName", fn, "lastName", ln, "postalCode", zip,
+                        "customer", fn + " " + ln, "item", pr[0],
                         "subtotal", price, "tax", tax, "total", total);
 
                 nodes.add(new DataNode(custId, fn + " " + ln, ":Customer", "DATA",
@@ -415,9 +416,11 @@ public final class TestDataGraphService {
         for (FeatureSummary f : all) {
             String hay = (f.relativePath() + " " + f.capability() + " " + f.featureTitle()).toLowerCase(Locale.ROOT);
             boolean hit = switch (domain) {
-                case "authentication" -> hay.contains("auth") || hay.contains("login") || hay.contains("password");
+                case "authentication" -> hay.contains("auth") || hay.contains("login")
+                        || hay.contains("password") || hay.contains("synthetic_data");
                 case "api" -> hay.contains("api") || hay.contains("microservice");
-                default -> hay.contains("purchase") || hay.contains("catalog") || hay.contains("self_healing");
+                default -> hay.contains("synthetic_data") || hay.contains("purchase")
+                        || hay.contains("catalog") || hay.contains("self_healing");
             };
             if (hit) {
                 matched.add(f);

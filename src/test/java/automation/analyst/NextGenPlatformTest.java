@@ -161,5 +161,12 @@ class NextGenPlatformTest {
         assertEquals("src/test/resources/testdata/checkout_fixture.json", saved.toString().replace('\\', '/'));
         assertTrue(Files.isRegularFile(tempDir.resolve(saved)));
         assertTrue(tempService.listSavedFixtures().contains("checkout_fixture.json"));
+
+        automation.support.SyntheticTestDataLoader.CheckoutFixtureRecord loaded =
+                automation.support.SyntheticTestDataLoader.loadCheckoutRecordFrom(tempDir.resolve(saved));
+        assertTrue(loaded.fromSavedFixture());
+        assertEquals(graph.datasetId(), loaded.datasetId());
+        assertFalse(loaded.customer().firstName().isBlank());
+        assertFalse(loaded.itemName().isBlank());
     }
 }

@@ -1,8 +1,9 @@
-/* Neo4j-Style Floating Upstream & Downstream Synthetic Test Data Graph */
+/* Floating Upstream & Downstream Synthetic Test Data Lineage Graph */
 (function () {
     const state = {
         graph: null,
         positions: {},
+        zoom: 1,
         selectedId: null,
         tierFilter: "ALL",
         floating: true,
@@ -71,7 +72,7 @@
             computeDefaultPositions(true);
             render();
             if (typeof window.showToast === "function") {
-                window.showToast(`Synthesized ${data.nodeCount} Neo4j test data nodes (${data.datasetId})!`);
+                window.showToast(`Synthesized ${data.nodeCount} test data nodes (${data.datasetId})!`);
             }
         } catch (err) {
             if (typeof window.showToast === "function") {
@@ -149,7 +150,15 @@
 
     function render() {
         const layer = $("td-nodes-layer");
+        const stage = $("td-stage");
         if (!layer || !state.graph) { return; }
+
+        if (stage) {
+            stage.style.transform = `scale(${state.zoom})`;
+        }
+        if ($("td-zoom-label")) {
+            $("td-zoom-label").textContent = Math.round(state.zoom * 100) + "%";
+        }
 
         if ($("td-dataset-pill")) {
             $("td-dataset-pill").textContent = `${state.graph.datasetId} • ${state.graph.nodeCount} nodes • ${state.graph.relationshipCount} rels`;
@@ -303,7 +312,7 @@
             <div class="feature-meta" style="margin:2px 0;">Downstream Consumers (${lineage.downstream.size}) &rarr;</div>
             <div class="lineage-chips">${downChips}</div>
 
-            <div class="feature-meta" style="margin:4px 0 2px;">Cypher Lineage Query</div>
+            <div class="feature-meta" style="margin:4px 0 2px;">Lineage Graph Query</div>
             <pre class="code-editor" style="font-size:11px; padding:7px 9px; margin-bottom:8px;">${esc(cypher)}</pre>
 
             <div class="feature-meta" style="margin:2px 0;">Node Properties</div>
@@ -330,8 +339,8 @@
     function onDragMove(e) {
         if (!state.dragging) { return; }
         const d = state.dragging;
-        const nx = Math.max(12, Math.round(d.origX + (e.clientX - d.startX)));
-        const ny = Math.max(40, Math.round(d.origY + (e.clientY - d.startY)));
+        const nx = Math.max(12, Math.round(d.origX + (e.clientX - d.startX) / state.zoom));
+        const ny = Math.max(40, Math.round(d.origY + (e.clientY - d.startY) / state.zoom));
         state.positions[d.node.id] = { x: nx, y: ny };
         d.el.style.left = nx + "px";
         d.el.style.top = ny + "px";
@@ -365,7 +374,7 @@
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720"><rect width="100%" height="100%" fill="#060b16"/>${edgesSvg}${nodesSvg}</svg>`;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-        a.download = `neo4j-testdata-${state.graph.domain}.svg`;
+        a.download = `testdata-lineage-${state.graph.domain}.svg`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -397,13 +406,38 @@
                 render();
             });
         }
+        if ($("td-zoom-in")) {
+            $("td-zoom-in").addEventListener("click", () => {
+                state.zoom = Math.min(1.5, Math.round((state.zoom + 0.1) * 10) / 10);
+                render();
+            });
+        }
+        if ($("td-zoom-out")) {
+            $("td-zoom-out").addEventListener("click", () => {
+                state.zoom = Math.max(0.5, Math.round((state.zoom - 0.1) * 10) / 10);
+                render();
+            });
+        }
+        if ($("td-fit-btn")) {
+            $("td-fit-btn").addEventListener("click", fitToViewport);
+        }
         if ($("td-reset-btn")) {
             $("td-reset-btn").addEventListener("click", () => {
                 state.selectedId = null;
                 state.tierFilter = "ALL";
+                state.zoom = 1;
                 state.positions = {};
                 computeDefaultPositions(true);
                 render();
+            });
+        }
+        if ($("td-toggle-inspector")) {
+            $("td-toggle-inspector").addEventListener("click", () => {
+                const insp = $("td-inspector");
+                const split = $("td-v-splitter");
+                const hidden = insp.classList.toggle("hidden");
+                if (split) { split.classList.toggle("hidden", hidden); }
+                $("td-toggle-inspector").textContent = hidden ? "Show Inspector" : "Hide Inspector";
             });
         }
         if ($("td-export-svg-btn")) {
@@ -414,6 +448,9 @@
                 const card = $("td-card");
                 const expanded = card.classList.toggle("expanded");
                 $("td-expand-btn").textContent = expanded ? "Exit Full View" : "Expand Full View";
+                if (expanded) {
+                    requestAnimationFrame(fitToViewport);
+                }
             });
         }
         if ($("td-copy-gherkin-btn")) {
@@ -422,6 +459,36 @@
                 await navigator.clipboard.writeText(state.graph.gherkinExamples || "");
                 if (typeof window.showToast === "function") {
                     window.showToast("Copied Gherkin Examples table to clipboard!");
+                }
+            });
+        }
+        if ($("td-save-and-run-btn")) {
+            $("td-save-and-run-btn").addEventListener("click", async () => {
+                if (!state.graph) { return; }
+                const res = await fetch("/api/testdata/save-fixture", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        filename: state.graph.domain + "_fixture.json",
+                        content: state.graph.jsonFixture
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    if (typeof window.showToast === "function") {
+                        window.showToast(data.error || "Failed to save fixture", true);
+                    }
+                    return;
+                }
+                state.graph.savedFixtures = data.savedFixtures || [];
+                render();
+                const tag = state.graph.domain === "authentication" ? "@auth-data"
+                    : (state.graph.domain === "api" ? "@api" : "@ecommerce-data");
+                if (typeof window.triggerTagRun === "function") {
+                    window.triggerTagRun(tag);
+                    if (typeof window.showToast === "function") {
+                        window.showToast(`Saved ${data.path} — running live ${tag} tests with your synthesized data!`);
+                    }
                 }
             });
         }
@@ -447,10 +514,11 @@
             });
         }
 
-        // Resizable vertical splitter between Neo4j Canvas and Property Inspector
+        // Resizable splitters, width/height/corner resizers & drag-to-pan (matching Live Node Canvas)
         const vSplit = $("td-v-splitter");
         const inspector = $("td-inspector");
         const workspace = $("td-workspace");
+        const card = $("td-card");
         if (vSplit && inspector && workspace) {
             vSplit.addEventListener("pointerdown", e => {
                 e.preventDefault();
@@ -459,7 +527,11 @@
                 const startW = inspector.offsetWidth;
                 const onMove = ev => {
                     const maxW = Math.max(360, workspace.clientWidth - 320);
-                    inspector.style.width = Math.max(240, Math.min(maxW, startW + (startX - ev.clientX))) + "px";
+                    const nextW = Math.max(220, Math.min(maxW, startW + (startX - ev.clientX)));
+                    inspector.style.width = nextW + "px";
+                    if ($("td-inspector-size")) {
+                        $("td-inspector-size").textContent = nextW + "px";
+                    }
                 };
                 const onUp = () => {
                     vSplit.classList.remove("active");
@@ -470,6 +542,121 @@
                 window.addEventListener("pointerup", onUp);
             });
         }
+
+        const hResize = $("td-h-resizer");
+        if (hResize && workspace) {
+            hResize.addEventListener("pointerdown", e => {
+                e.preventDefault();
+                if (card && card.classList.contains("expanded")) { return; }
+                hResize.classList.add("active");
+                const startY = e.clientY;
+                const startH = workspace.offsetHeight;
+                const onMove = ev => {
+                    workspace.style.height = Math.max(380, Math.min(1400, startH + (ev.clientY - startY))) + "px";
+                };
+                const onUp = () => {
+                    hResize.classList.remove("active");
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+            });
+        }
+
+        const wResize = $("td-w-resizer");
+        if (wResize && card) {
+            wResize.addEventListener("pointerdown", e => {
+                e.preventDefault();
+                if (card.classList.contains("expanded")) { return; }
+                wResize.classList.add("active");
+                const startX = e.clientX;
+                const startW = card.offsetWidth;
+                const onMove = ev => {
+                    const maxW = Math.max(900, window.innerWidth - 24);
+                    card.style.width = Math.max(720, Math.min(maxW, startW + (ev.clientX - startX))) + "px";
+                };
+                const onUp = () => {
+                    wResize.classList.remove("active");
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+            });
+        }
+
+        const cornerResize = $("td-corner-resizer");
+        if (cornerResize && card && workspace) {
+            cornerResize.addEventListener("pointerdown", e => {
+                e.preventDefault();
+                if (card.classList.contains("expanded")) { return; }
+                cornerResize.classList.add("active");
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const startW = card.offsetWidth;
+                const startH = workspace.offsetHeight;
+                const onMove = ev => {
+                    const maxW = Math.max(900, window.innerWidth - 24);
+                    card.style.width = Math.max(720, Math.min(maxW, startW + (ev.clientX - startX))) + "px";
+                    workspace.style.height = Math.max(380, Math.min(1400, startH + (ev.clientY - startY))) + "px";
+                };
+                const onUp = () => {
+                    cornerResize.classList.remove("active");
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+            });
+        }
+
+        const vp = $("td-viewport");
+        if (vp) {
+            vp.addEventListener("pointerdown", e => {
+                if (e.target.closest(".neo-node") || e.button !== 0) { return; }
+                const startX = e.clientX;
+                const startY = e.clientY;
+                const origL = vp.scrollLeft;
+                const origT = vp.scrollTop;
+                vp.style.cursor = "grabbing";
+                const onMove = ev => {
+                    vp.scrollLeft = origL - (ev.clientX - startX);
+                    vp.scrollTop = origT - (ev.clientY - startY);
+                };
+                const onUp = () => {
+                    vp.style.cursor = "";
+                    window.removeEventListener("pointermove", onMove);
+                    window.removeEventListener("pointerup", onUp);
+                };
+                window.addEventListener("pointermove", onMove);
+                window.addEventListener("pointerup", onUp);
+            });
+        }
+
+        window.addEventListener("keydown", e => {
+            if (e.key === "Escape" && card && card.classList.contains("expanded")) {
+                card.classList.remove("expanded");
+                if ($("td-expand-btn")) { $("td-expand-btn").textContent = "Expand Full View"; }
+            }
+        });
+    }
+
+    function fitToViewport() {
+        const vp = $("td-viewport");
+        if (!vp || !state.graph || !state.graph.nodes.length) { return; }
+        let maxX = 0;
+        let maxY = 0;
+        for (const n of state.graph.nodes) {
+            const p = state.positions[n.id] || { x: 100, y: 100 };
+            maxX = Math.max(maxX, p.x + 150);
+            maxY = Math.max(maxY, p.y + 150);
+        }
+        const scaleX = (vp.clientWidth - 24) / Math.max(1, maxX);
+        const scaleY = (vp.clientHeight - 24) / Math.max(1, maxY);
+        state.zoom = Math.max(0.55, Math.min(1.2, Math.floor(Math.min(scaleX, scaleY) * 20) / 20));
+        vp.scrollTo({ left: 0, top: 0, behavior: "smooth" });
+        render();
     }
 
     window.SerenityTestDataGraph = {

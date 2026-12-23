@@ -53,12 +53,12 @@
                 <span id="nav-badge-analysts" class="nav-badge nav-badge-cyan">1A</span>
             </button>
 
-            <button class="nav-item tab" data-tab="testdata" role="tab" data-title="Synthetic Test Data — Neo4j Upstream & Downstream Lineage">
+            <button class="nav-item tab" data-tab="testdata" role="tab" data-title="Synthetic Test Data — Upstream & Downstream Lineage">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="7" r="2.5"/><circle cx="20" cy="7" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="6.3" y1="8.2" x2="9.4" y2="10.4"/><line x1="17.7" y1="8.2" x2="14.6" y2="10.4"/><line x1="7.1" y1="16.5" x2="9.6" y2="13.9"/><line x1="16.9" y1="16.5" x2="14.4" y2="13.9"/></svg>
                 </span>
                 <span class="nav-label">Test Data Graph</span>
-                <span id="nav-badge-testdata" class="nav-badge nav-badge-cyan">NEO</span>
+                <span id="nav-badge-testdata" class="nav-badge nav-badge-cyan">DATA</span>
             </button>
 
             <button class="nav-item tab" data-tab="triage" role="tab" data-title="Self-Healing & Failure Debugger">
@@ -1070,7 +1070,7 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                 </div>
             </section>
-            <!-- TAB 9: NEO4J-STYLE FLOATING SYNTHETIC TEST DATA GRAPH -->
+            <!-- TAB 9: FLOATING SYNTHETIC TEST DATA LINEAGE GRAPH -->
             <section id="tab-testdata" class="tab-panel">
                 <div id="td-card" class="card canvas-card">
                     <div class="card-header">
@@ -1101,8 +1101,13 @@ STORY-302: As a shopper..."></textarea>
                                 <button type="button" class="seg-btn" data-tier="DOWNSTREAM">Downstream &rarr;</button>
                             </div>
                             <button id="td-float-toggle-btn" type="button" class="btn btn-secondary btn-sm">Pause Float</button>
+                            <button id="td-zoom-out" type="button" class="btn btn-secondary btn-sm">-</button>
+                            <span id="td-zoom-label" class="pill pill-muted">100%</span>
+                            <button id="td-zoom-in" type="button" class="btn btn-secondary btn-sm">+</button>
+                            <button id="td-fit-btn" type="button" class="btn btn-secondary btn-sm">Fit</button>
                             <button id="td-reset-btn" type="button" class="btn btn-secondary btn-sm">Reset</button>
                             <button id="td-export-svg-btn" type="button" class="btn btn-secondary btn-sm">Export SVG</button>
+                            <button id="td-toggle-inspector" type="button" class="btn btn-secondary btn-sm">Hide Inspector</button>
                             <button id="td-expand-btn" type="button" class="btn btn-secondary btn-sm">Expand Full View</button>
                         </div>
                     </div>
@@ -1126,20 +1131,31 @@ STORY-302: As a shopper..."></textarea>
                         <div id="td-v-splitter" class="canvas-v-splitter" title="Drag left or right to resize Inspector"></div>
                         <aside id="td-inspector" class="canvas-inspector" style="width: 390px;">
                             <div class="card-header" style="margin-bottom: 8px;">
-                                <h3 style="margin: 0;">Neo4j Node &amp; Lineage Inspector</h3>
-                                <button id="td-clear-select-btn" type="button" class="chip">Clear Focus</button>
+                                <h3 style="margin: 0;">Node &amp; Lineage Inspector</h3>
+                                <div class="header-controls">
+                                    <span id="td-inspector-size" class="feature-meta" style="margin:0;"></span>
+                                    <button id="td-clear-select-btn" type="button" class="chip">Clear Focus</button>
+                                </div>
                             </div>
                             <div id="td-inspector-body" class="canvas-inspector-body">
-                                <p class="empty-state">Click any floating node to inspect its Neo4j properties, Cypher lineage query, Upstream sources, and Downstream test consumers.</p>
+                                <p class="empty-state">Click any floating node to inspect its properties, lineage query, Upstream sources, and Downstream test consumers.</p>
                             </div>
                             <div class="td-inspector-footer">
                                 <div class="header-controls" style="margin-bottom: 8px;">
-                                    <button id="td-copy-gherkin-btn" type="button" class="btn btn-secondary btn-sm">Copy Gherkin Examples</button>
-                                    <button id="td-save-fixture-btn" type="button" class="btn btn-success btn-sm">Save JSON Fixture</button>
+                                    <button id="td-save-and-run-btn" type="button" class="btn btn-primary btn-sm">Save &amp; Run Tests</button>
+                                    <button id="td-save-fixture-btn" type="button" class="btn btn-success btn-sm">Save JSON</button>
+                                    <button id="td-copy-gherkin-btn" type="button" class="btn btn-secondary btn-sm">Copy Examples</button>
                                 </div>
                                 <div id="td-saved-fixtures" class="feature-meta" style="margin:0;"></div>
                             </div>
                         </aside>
+                        <div id="td-w-resizer" class="canvas-w-resizer" title="Drag left or right to resize total Canvas width"></div>
+                    </div>
+                    <div class="canvas-bottom-bar">
+                        <div id="td-h-resizer" class="canvas-h-resizer" title="Drag up or down to resize Canvas &amp; Inspector height">
+                            <span class="resizer-grip"></span>
+                        </div>
+                        <div id="td-corner-resizer" class="canvas-corner-resizer" title="Drag corner to resize width &amp; height together"></div>
                     </div>
                 </div>
             </section>

@@ -1342,7 +1342,7 @@ function initCommandPalette() {
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
         { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
         { label: "Go to Live Node Canvas", sub: "Tab 4", run: () => switchTab("canvas") },
-        { label: "Go to Test Data Graph (Neo4j Lineage)", sub: "Data", run: () => switchTab("testdata") },
+        { label: "Go to Test Data Graph (Upstream & Downstream Lineage)", sub: "Data", run: () => switchTab("testdata") },
         { label: "Generate Fresh Synthetic Test Data Graph", sub: "Data", run: () => {
             switchTab("testdata");
             if (window.SerenityTestDataGraph) { window.SerenityTestDataGraph.generate(); }
@@ -1460,6 +1460,7 @@ function triggerTagRun(tag) {
     switchTab("runner");
     $("run-form").dispatchEvent(new Event("submit", { cancelable: true }));
 }
+window.triggerTagRun = triggerTagRun;
 
 function connectRunSseStream() {
     if (typeof EventSource === "undefined") {
