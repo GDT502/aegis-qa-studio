@@ -3684,6 +3684,8 @@ async function handleJiraAction(action, demoMode = false) {
     }
 }
 
+let lastImportStories = [];
+
 function renderImportValidationReport(report) {
     const box = $("story-import-validation");
     if (!box || !report) { return; }
@@ -3723,8 +3725,13 @@ function renderImportValidationReport(report) {
     const wrap = $("import-stories-table-wrap");
     if (!wrap) { return; }
     const stories = report.stories || [];
+    lastImportStories = stories;
+    const loadAllBtn = $("import-load-all-btn");
+    const autoAllBtn = $("import-autopilot-all-btn");
     if (!stories.length) {
         wrap.innerHTML = "";
+        if (loadAllBtn) { loadAllBtn.classList.add("hidden"); }
+        if (autoAllBtn) { autoAllBtn.classList.add("hidden"); }
         return;
     }
     const rowsHtml = stories.map((s, idx) => {
@@ -3733,22 +3740,55 @@ function renderImportValidationReport(report) {
         const issuesHtml = (s.issues || []).length
             ? `<div class="feature-meta" style="margin:3px 0 0; color:${s.validationStatus === "INVALID" ? "var(--danger)" : "#f59e0b"};">${s.issues.map(escapeHtml).join(" • ")}</div>`
             : `<div class="feature-meta" style="margin:3px 0 0; color:#22c55e;">All required fields &amp; ACs verified</div>`;
-        const disabledAttr = s.validationStatus === "INVALID" ? "disabled" : "";
+        const isInvalid = s.validationStatus === "INVALID";
+        const disabledAttr = isInvalid ? "disabled" : "";
+        const checkedAttr = s.validationStatus === "VALID" ? "checked" : "";
         return `<tr>
+            <td style="text-align:center;"><input type="checkbox" class="import-row-check" data-idx="${idx}" ${checkedAttr} ${disabledAttr}></td>
             <td><code>${escapeHtml(s.storyId)}</code><div class="feature-meta" style="margin:0;">Row ${s.rowNumber}</div></td>
             <td><strong>${escapeHtml(s.title)}</strong>${issuesHtml}</td>
             <td><code>${escapeHtml(s.targetUrl || "(active URL)")}</code><div class="feature-meta" style="margin:0;">${escapeHtml(s.sourceStatus || s.stage)}</div></td>
             <td><span class="pill ${pillCls}">${escapeHtml(s.validationStatus)}</span></td>
             <td style="white-space:nowrap;">
-                <button type="button" class="btn btn-secondary btn-sm import-load-btn" data-idx="${idx}" ${disabledAttr}>Load into Workbench</button>
+                <button type="button" class="btn btn-secondary btn-sm import-load-btn" data-idx="${idx}" ${disabledAttr}>Load</button>
                 <button type="button" class="btn btn-success btn-sm import-autopilot-btn" data-idx="${idx}" ${disabledAttr}>Autopilot</button>
             </td>
         </tr>`;
     }).join("");
     wrap.innerHTML = `<table class="data-table">
-        <thead><tr><th>Story ID</th><th>Summary &amp; Validation Notes</th><th>Target / Status</th><th>Check</th><th>Action</th></tr></thead>
+        <thead><tr>
+            <th style="width:36px;text-align:center;"><input type="checkbox" id="import-select-all" checked title="Select all valid rows"></th>
+            <th>Story ID</th><th>Summary &amp; Validation Notes</th><th>Target / Status</th><th>Check</th><th>Action</th>
+        </tr></thead>
         <tbody>${rowsHtml}</tbody>
     </table>`;
+
+    const updateBatchButtons = () => {
+        const selected = getSelectedImportStories();
+        const n = selected.length;
+        if (loadAllBtn) {
+            loadAllBtn.classList.remove("hidden");
+            loadAllBtn.disabled = n === 0;
+            loadAllBtn.textContent = `Load Selected into Workbench (${n})`;
+        }
+        if (autoAllBtn) {
+            autoAllBtn.classList.remove("hidden");
+            autoAllBtn.disabled = n === 0;
+            autoAllBtn.textContent = `Autopilot Selected (${n})`;
+        }
+    };
+
+    const selectAll = $("import-select-all");
+    if (selectAll) {
+        selectAll.addEventListener("change", () => {
+            wrap.querySelectorAll(".import-row-check:not(:disabled)").forEach(cb => {
+                cb.checked = selectAll.checked;
+            });
+            updateBatchButtons();
+        });
+    }
+    wrap.querySelectorAll(".import-row-check").forEach(cb => cb.addEventListener("change", updateBatchButtons));
+    updateBatchButtons();
 
     const applyStoryToForm = (s) => {
         if ($("story-id")) { $("story-id").value = s.storyId || ""; }
@@ -3777,6 +3817,97 @@ function renderImportValidationReport(report) {
             }
         });
     });
+}
+
+function getSelectedImportStories() {
+    const selected = [];
+    document.querySelectorAll(".import-row-check:checked").forEach(cb => {
+        const s = lastImportStories[Number(cb.dataset.idx)];
+        if (s && s.validationStatus !== "INVALID") {
+            selected.push(s);
+        }
+    });
+    return selected;
+}
+
+function handleLoadAllSelectedIntoWorkbench() {
+    const selected = getSelectedImportStories();
+    if (!selected.length) {
+        showToast("Select at least one valid story row first.", true);
+        return;
+    }
+    const first = selected[0];
+    const ids = selected.length <= 4
+        ? selected.map(s => s.storyId).join(",")
+        : `${selected[0].storyId}_to_${selected[selected.length - 1].storyId}`;
+    const combined = selected.map((s, i) => {
+        const cleanSteps = (s.acceptanceCriteria || "")
+            .split(/\r?\n/)
+            .map(l => l.trim())
+            .filter(l => l.startsWith("*") || /^(Given|When|Then|And|But)\b/i.test(l));
+        const body = cleanSteps.length ? cleanSteps.join("\n") : s.acceptanceCriteria;
+        return `${i + 1}. [${s.storyId}] ${s.title}\n${body}`;
+    }).join("\n\n");
+
+    if ($("story-id")) { $("story-id").value = ids; }
+    if ($("story-url") && first.targetUrl) { $("story-url").value = first.targetUrl; }
+    if ($("story-capability")) { $("story-capability").value = first.capability || "batch_import"; }
+    if ($("story-stage")) { $("story-stage").value = "ready-for-qa"; }
+    if ($("story-input")) { $("story-input").value = combined; }
+    showToast(`Loaded all ${selected.length} validated stories into Workbench!`);
+    $("story-form").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function handleAutopilotAllSelected() {
+    const selected = getSelectedImportStories();
+    if (!selected.length) {
+        showToast("Select at least one valid story row to Autopilot.", true);
+        return;
+    }
+    const engine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    const btn = $("import-autopilot-all-btn");
+    const origText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = `Launching ${selected.length} stories...`; }
+    try {
+        const res = await fetchJson("/api/autopilot/batch", {
+            method: "POST",
+            body: JSON.stringify({
+                engine,
+                autoRun: true,
+                stories: selected.map(s => ({
+                    storyId: s.storyId,
+                    title: s.title,
+                    targetUrl: s.targetUrl,
+                    capability: s.capability,
+                    stage: s.stage,
+                    acceptanceCriteria: s.acceptanceCriteria
+                }))
+            })
+        });
+        showToast(`Batch Autopilot saved ${res.savedCount} feature(s) and launched ${res.engine} (${res.batchTag})!`);
+        if ($("run-engine-select")) {
+            $("run-engine-select").value = res.engine;
+            document.querySelectorAll("#run-engine-bar .seg-btn").forEach(b => {
+                b.classList.toggle("active", b.dataset.val === res.engine);
+            });
+            syncUnifiedEngineSelector();
+        }
+        if ($("run-tags")) { $("run-tags").value = res.batchTag || ""; }
+        switchTab("runner");
+        switchRunnerView("java");
+        if (res.runStatus) {
+            wasRunning = !!res.runStatus.running;
+            renderRunStatus(res.runStatus);
+            if (res.runStatus.running && !runEventSource) {
+                startPollingRun();
+            }
+        }
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Batch Autopilot failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
 }
 
 function bindEvents() {
@@ -3898,6 +4029,12 @@ function bindEvents() {
     }
     if ($("jira-demo-btn")) {
         $("jira-demo-btn").addEventListener("click", () => handleJiraAction("fetch", true));
+    }
+    if ($("import-load-all-btn")) {
+        $("import-load-all-btn").addEventListener("click", handleLoadAllSelectedIntoWorkbench);
+    }
+    if ($("import-autopilot-all-btn")) {
+        $("import-autopilot-all-btn").addEventListener("click", handleAutopilotAllSelected);
     }
     if ($("import-clear-btn")) {
         $("import-clear-btn").addEventListener("click", () => {

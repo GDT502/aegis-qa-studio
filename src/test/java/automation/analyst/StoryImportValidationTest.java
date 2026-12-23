@@ -196,6 +196,49 @@ class StoryImportValidationTest {
             assertEquals(200, demoJira.statusCode());
             assertTrue(demoJira.body().contains("JIRA_DEMO"));
             assertTrue(demoJira.body().contains("PORTAL-502"));
+
+            String batchJson = """
+                    {
+                      "engine": "playwright-ts",
+                      "autoRun": false,
+                      "stories": [
+                        {
+                          "storyId": "BOOK-101",
+                          "title": "Browse Travel",
+                          "targetUrl": "https://books.toscrape.com",
+                          "capability": "catalog",
+                          "stage": "ready-for-qa",
+                          "acceptanceCriteria": "1. Open Travel\\n* Given I open \\"/\\"\\n* When I click \\"Travel\\""
+                        },
+                        {
+                          "storyId": "API-401",
+                          "title": "Fetch Pikachu",
+                          "targetUrl": "https://pokeapi.co",
+                          "capability": "api",
+                          "stage": "ready-for-qa",
+                          "acceptanceCriteria": "1. API\\n* When GET \\"/api/v2/pokemon/pikachu\\"\\n* Then HTTP 200"
+                        },
+                        {
+                          "storyId": "ERR-1",
+                          "title": "Empty AC",
+                          "targetUrl": "https://books.toscrape.com",
+                          "capability": "catalog",
+                          "stage": "in-dev",
+                          "acceptanceCriteria": ""
+                        }
+                      ]
+                    }
+                    """;
+            HttpResponse<String> batchRes = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/autopilot/batch"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(batchJson))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, batchRes.statusCode());
+            assertTrue(batchRes.body().contains("\"savedCount\": 2"));
+            assertTrue(batchRes.body().contains("\"skippedCount\": 1"));
+            assertTrue(batchRes.body().contains("@autopilot_batch_"));
         } finally {
             app.stop();
         }

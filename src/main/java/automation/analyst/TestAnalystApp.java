@@ -59,6 +59,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -168,6 +169,7 @@ public final class TestAnalystApp {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
+        server.createContext("/api/autopilot/batch", this::handleAutopilotBatch);
         server.createContext("/api/autopilot", this::handleAutopilot);
         server.createContext("/api/import/template", this::handleImportTemplate);
         server.createContext("/api/import/spreadsheet", this::handleImportSpreadsheet);
@@ -350,6 +352,103 @@ public final class TestAnalystApp {
         } catch (IllegalStateException e) {
             sendJson(exchange, 409, Map.of("error", e.getMessage()));
         }
+    }
+
+    private void handleAutopilotBatch(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            BatchAutopilotRequest req = readJson(exchange, BatchAutopilotRequest.class);
+            if (req == null || req.stories() == null || req.stories().isEmpty()) {
+                throw new IllegalArgumentException("At least one valid story is required for batch Autopilot.");
+            }
+            String engine = (req.engine() == null || req.engine().isBlank())
+                    ? "playwright-ts" : req.engine().trim().toLowerCase(Locale.ROOT);
+            String batchTag = "@autopilot_batch_" + (System.currentTimeMillis() % 1_000_000L);
+
+            WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            List<String> savedFeatures = new ArrayList<>();
+            int skipped = 0;
+            String preferredBaseUrl = "";
+            boolean hasSauceDemo = false;
+
+            int seq = 1;
+            for (BatchStoryItem item : req.stories()) {
+                if (item == null || item.acceptanceCriteria() == null || item.acceptanceCriteria().isBlank()) {
+                    skipped++;
+                    continue;
+                }
+                String url = (item.targetUrl() == null || item.targetUrl().isBlank())
+                        ? "https://www.saucedemo.com" : item.targetUrl().trim();
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    skipped++;
+                    continue;
+                }
+                if (url.toLowerCase(Locale.ROOT).contains("saucedemo")) {
+                    hasSauceDemo = true;
+                } else if (preferredBaseUrl.isBlank()) {
+                    preferredBaseUrl = url;
+                }
+
+                String storyBody = qualifyRelativePaths(item.acceptanceCriteria(), url);
+                String cap = (item.capability() == null || item.capability().isBlank())
+                        ? "autopilot_batch" : item.capability().trim();
+                String storyId = item.storyId() == null ? "BATCH-" + seq : item.storyId().trim();
+
+                StoryAnalysisRequest analysisReq = new StoryAnalysisRequest(
+                        storyBody, cap, url, storyId, "ready-for-qa", "",
+                        1, "generalist", "generalist", "single", false);
+                StoryAnalysisResult analysis = orchestrator.analyze(analysisReq, snapshot);
+
+                String idSlug = storyId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_")
+                        .replaceAll("^_+|_+$", "");
+                String filename = (idSlug.isBlank() ? "batch_" + seq : idSlug) + "_"
+                        + analysis.recommendedFilename().replaceFirst("^\\d+_", "");
+                String executable = ensureAutopilotExecutable(analysis.featureContent(), batchTag);
+                Path saved = scanner.saveFeatureFile(analysis.recommendedCapability(), filename, executable);
+                savedFeatures.add(saved.toString().replace('\\', '/'));
+                seq++;
+            }
+
+            if (savedFeatures.isEmpty()) {
+                throw new IllegalArgumentException("No valid stories could be compiled from the batch.");
+            }
+
+            String activeUrl = hasSauceDemo ? "https://www.saucedemo.com"
+                    : (preferredBaseUrl.isBlank() ? "https://www.saucedemo.com" : preferredBaseUrl);
+            runManager.setActiveEnvironment("Batch Autopilot (" + savedFeatures.size() + " stories)", activeUrl);
+
+            boolean shouldRun = req.autoRun() == null || req.autoRun();
+            RunStatus runStatus = shouldRun
+                    ? runManager.startRun(new RunRequest(
+                            "firefox", batchTag, "heuristic-first", true, false, false,
+                            "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                            RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", engine, ""))
+                    : runManager.status();
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("batchTag", batchTag);
+            payload.put("engine", engine);
+            payload.put("savedCount", savedFeatures.size());
+            payload.put("skippedCount", skipped);
+            payload.put("savedFeatures", savedFeatures);
+            payload.put("runStatus", runStatus);
+            sendJson(exchange, 200, payload);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    static String qualifyRelativePaths(String acText, String targetUrl) {
+        if (acText == null || targetUrl == null || targetUrl.isBlank()
+                || targetUrl.toLowerCase(Locale.ROOT).contains("saucedemo")) {
+            return acText == null ? "" : acText;
+        }
+        String base = targetUrl.trim().replaceAll("/+$", "");
+        return acText.replaceAll("\"(/[^\"\\s]*)\"", "\"" + base + "$1\"");
     }
 
     static String ensureAutopilotExecutable(String rawFeature, String uniqueTag) {
@@ -1546,5 +1645,20 @@ public final class TestAnalystApp {
             String mode,
             String query,
             Boolean demoMode) {
+    }
+
+    private record BatchStoryItem(
+            String storyId,
+            String title,
+            String targetUrl,
+            String capability,
+            String stage,
+            String acceptanceCriteria) {
+    }
+
+    private record BatchAutopilotRequest(
+            List<BatchStoryItem> stories,
+            String engine,
+            Boolean autoRun) {
     }
 }
