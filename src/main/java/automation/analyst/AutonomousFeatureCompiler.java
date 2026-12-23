@@ -1649,10 +1649,12 @@ public final class AutonomousFeatureCompiler {
             }
             async function smartClick(page: Page, target: string) {
               const sl = slugOf(target);
+              const safe = target.replace(/"/g, '');
               const clickSel = 'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"]';
               const primary = page.locator(`button[data-test="${sl}"], a[data-test="${sl}"], button#${sl}, a#${sl}`)
                 .or(page.getByRole('button', { name: target, exact: false }))
                 .or(page.getByRole('link', { name: target, exact: false }))
+                .or(page.locator(`a[title*="${safe}" i], button[title*="${safe}" i], [title="${safe}" i]`))
                 .or(page.locator(clickSel, { hasText: target }));
               try {
                 await primary.first().waitFor({ state: 'visible', timeout: 5000 });
@@ -1718,8 +1720,9 @@ public final class AutonomousFeatureCompiler {
                 if (direct && direct.tagName !== 'FORM') { cy.wrap(direct).click(); return; }
                 const controls = Array.from(doc.querySelectorAll(clickSel));
                 const match = controls.find((el) => {
-                  const txt = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '')
-                    .toLowerCase().trim();
+                  const txt = [el.innerText, el.textContent, el.value,
+                    el.getAttribute('aria-label'), el.getAttribute('title')]
+                    .filter(Boolean).join(' ').toLowerCase().trim();
                   return txt === tl || txt.includes(tl);
                 });
                 if (match) { cy.wrap(match).click(); return; }
@@ -1777,11 +1780,13 @@ public final class AutonomousFeatureCompiler {
 
             def _smart_click(page: Page, target: str) -> None:
                 sl = _slug_of(target)
+                safe = target.replace('"', '')
                 click_sel = 'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"]'
                 primary = (
                     page.locator(f'button[data-test="{sl}"], a[data-test="{sl}"], button#{sl}, a#{sl}')
                     .or_(page.get_by_role('button', name=target, exact=False))
                     .or_(page.get_by_role('link', name=target, exact=False))
+                    .or_(page.locator(f'a[title*="{safe}" i], button[title*="{safe}" i], [title="{safe}" i]'))
                     .or_(page.locator(click_sel, has_text=target))
                 )
                 try:
