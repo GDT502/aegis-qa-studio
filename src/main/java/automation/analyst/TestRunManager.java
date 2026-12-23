@@ -5,6 +5,7 @@ import automation.analyst.AnalystModels.OutcomeSummary;
 import automation.analyst.AnalystModels.ScalingDecision;
 import automation.analyst.AnalystModels.SerenityRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
+import automation.analyst.AutonomousFeatureCompiler.CompilationResult;
 import automation.analyst.RunHistoryStore.RunHistoryEntry;
 import automation.analyst.RuntimeAutoscaler.CloneTrigger;
 import automation.analyst.RuntimeAutoscaler.RuntimeMetrics;
@@ -390,10 +391,30 @@ public final class TestRunManager {
             Path reportsDir = projectRoot.resolve("target/universal-reports");
             Files.createDirectories(reportsDir);
             ImportedReportSummary imported = null;
+            boolean autoSynthesize = specFile == null || specFile.isBlank();
+            CompilationResult compiled = null;
+
+            if (autoSynthesize) {
+                phase = "Autonomous Test Analyst: Compiling .feature specs -> " + engineLabel;
+                progressPercent = 12;
+                notifyListeners();
+                String tagFilter = activeRequest == null ? "" : activeRequest.tags();
+                boolean incPending = activeRequest != null && activeRequest.includePending();
+                compiled = AutonomousFeatureCompiler.compileWorkspace(
+                        projectRoot, engine, tagFilter, incPending, activeBaseUrl);
+                expectedScenarios = Math.max(1, compiled.scenariosCompiled());
+                worker.currentTask = compiled.summary();
+                scalingTimeline.add("[" + formatElapsedStamp() + "] " + compiled.summary());
+                appendLog("[AEGIS ANALYST] " + compiled.summary());
+                phase = "Executing " + expectedScenarios + " synthesized " + engineLabel + " test(s)";
+                progressPercent = 16;
+                notifyListeners();
+            }
 
             if ("karate-api".equals(engine)) {
-                Path karateDir = projectRoot.resolve("src/test/resources/karate");
-                List<Path> files = resolveFeatureFiles(karateDir, specFile);
+                List<Path> files = compiled != null
+                        ? compiled.generatedFiles()
+                        : resolveFeatureFiles(projectRoot.resolve("src/test/resources/karate"), specFile);
                 Path junitOut = reportsDir.resolve("karate-junit.xml");
                 imported = KarateDslExecutor.executeFeatureFiles(files, junitOut, line -> {
                     appendLog(line);
@@ -401,8 +422,9 @@ public final class TestRunManager {
                 });
                 exitCode = imported.failed() > 0 ? 1 : 0;
             } else {
-                List<String> cmd = buildPolyglotCommand(engine, specFile, reportsDir);
+                List<String> cmd = buildPolyglotCommand(engine, specFile, reportsDir, compiled);
                 Path junitPath = reportsDir.resolve(polyglotJunitFilename(engine));
+                Files.deleteIfExists(junitPath);
                 lastCommand = String.join(" ", cmd);
                 appendLog("[AEGIS] Command: " + lastCommand);
                 notifyListeners();
@@ -410,6 +432,7 @@ public final class TestRunManager {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.directory(projectRoot.toFile());
                 pb.redirectErrorStream(true);
+                pb.environment().remove("ELECTRON_RUN_AS_NODE");
                 pb.environment().put("BASE_URL", activeBaseUrl);
                 String pathEnv = pb.environment().getOrDefault("PATH", "");
                 if (!pathEnv.contains("/usr/local/bin")) {
@@ -471,14 +494,20 @@ public final class TestRunManager {
         }
     }
 
-    private List<String> buildPolyglotCommand(String engine, String specFile, Path reportsDir) {
+    private List<String> buildPolyglotCommand(
+            String engine, String specFile, Path reportsDir, CompilationResult compiled) {
         String safeSpec = specFile == null ? "" : specFile.trim().replaceAll(".*[/\\\\]", "");
+        boolean useCompiled = compiled != null && !compiled.generatedFiles().isEmpty();
         return switch (engine) {
             case "playwright-ts" -> {
                 Path bin = projectRoot.resolve("node_modules/.bin/playwright");
                 if (!Files.isExecutable(bin)) {
                     throw new IllegalStateException(
                             "Playwright runtime not installed yet. Click 'Setup All Engines' first.");
+                }
+                if (useCompiled) {
+                    yield List.of(bin.toString(), "test",
+                            "--config=target/aegis-generated/playwright.generated.config.ts");
                 }
                 List<String> cmd = new ArrayList<>(List.of(bin.toString(), "test"));
                 if (!safeSpec.isBlank()) {
@@ -493,7 +522,10 @@ public final class TestRunManager {
                             "Cypress runtime not installed yet. Click 'Setup All Engines' first.");
                 }
                 List<String> cmd = new ArrayList<>(List.of(bin.toString(), "run", "--browser", "firefox"));
-                if (!safeSpec.isBlank()) {
+                if (useCompiled) {
+                    cmd.add("--spec");
+                    cmd.add("target/aegis-generated/cypress-js/aegis_compiled.cy.js");
+                } else if (!safeSpec.isBlank()) {
                     cmd.add("--spec");
                     cmd.add("cypress/e2e/" + safeSpec);
                 }
@@ -508,7 +540,11 @@ public final class TestRunManager {
                 Path junitOut = reportsDir.resolve("pytest-junit.xml");
                 List<String> cmd = new ArrayList<>(List.of(
                         venvPytest.toString(), "-v", "--browser", "firefox", "--junitxml=" + junitOut));
-                cmd.add(safeSpec.isBlank() ? "pytest-tests" : "pytest-tests/" + safeSpec);
+                if (useCompiled) {
+                    cmd.add("target/aegis-generated/pytest-playwright/test_aegis_compiled.py");
+                } else {
+                    cmd.add(safeSpec.isBlank() ? "pytest-tests" : "pytest-tests/" + safeSpec);
+                }
                 yield cmd;
             }
             default -> throw new IllegalArgumentException("Unsupported engine: " + engine);

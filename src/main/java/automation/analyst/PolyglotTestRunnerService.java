@@ -371,7 +371,7 @@ public final class PolyglotTestRunnerService {
                 case "playwright-ts" -> List.of("/bin/sh", "-c",
                         "npm install && npx playwright install firefox");
                 case "cypress-js" -> List.of("/bin/sh", "-c",
-                        "npm install && npx cypress verify");
+                        "npm install && npx cypress install --force && npx cypress verify");
                 case "pytest-playwright" -> List.of("/bin/sh", "-c",
                         "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
                                 + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
@@ -413,7 +413,8 @@ public final class PolyglotTestRunnerService {
         log("================================================================");
         log("[AEGIS SETUP 2/4] Verifying Cypress JavaScript binary...");
         statusMessage = "[2/4] Verifying Cypress JavaScript runtime...";
-        int cyCode = runExternalProcess(List.of("/bin/sh", "-c", "npx cypress verify"), "");
+        int cyCode = runExternalProcess(List.of("/bin/sh", "-c",
+                "npx cypress install --force && npx cypress verify"), "");
         if (cyCode != 0) {
             failures++;
             log("[AEGIS SETUP 2/4] WARN: Cypress verification exited with code " + cyCode);
@@ -508,6 +509,7 @@ public final class PolyglotTestRunnerService {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(projectRoot.toFile());
         pb.redirectErrorStream(true);
+        pb.environment().remove("ELECTRON_RUN_AS_NODE");
         if (baseUrl != null && !baseUrl.isBlank()) {
             pb.environment().put("BASE_URL", baseUrl);
         }

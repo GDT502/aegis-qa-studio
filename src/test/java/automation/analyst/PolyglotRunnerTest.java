@@ -113,4 +113,26 @@ class PolyglotRunnerTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void autonomousFeatureCompilerSynthesizesAllFourEnginesFromFeatures() throws Exception {
+        Path root = Path.of("").toAbsolutePath().normalize();
+        var pw = AutonomousFeatureCompiler.compileWorkspace(
+                root, "playwright-ts", "", false, "https://www.saucedemo.com");
+        var cy = AutonomousFeatureCompiler.compileWorkspace(
+                root, "cypress-js", "", false, "https://www.saucedemo.com");
+        var py = AutonomousFeatureCompiler.compileWorkspace(
+                root, "pytest-playwright", "", false, "https://www.saucedemo.com");
+        var ka = AutonomousFeatureCompiler.compileWorkspace(
+                root, "karate-api", "", false, "https://www.saucedemo.com");
+
+        assertTrue(pw.scenariosCompiled() >= 50);
+        assertEquals(pw.scenariosCompiled(), cy.scenariosCompiled());
+        assertEquals(pw.scenariosCompiled(), py.scenariosCompiled());
+        assertTrue(ka.scenariosCompiled() >= 1);
+
+        var smokeOnly = AutonomousFeatureCompiler.compileWorkspace(
+                root, "cypress-js", "@smoke", false, "https://www.saucedemo.com");
+        assertTrue(smokeOnly.scenariosCompiled() >= 1 && smokeOnly.scenariosCompiled() < cy.scenariosCompiled());
+    }
 }

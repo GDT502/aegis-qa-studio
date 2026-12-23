@@ -782,9 +782,9 @@ function syncUnifiedEngineSelector() {
     const specSel = $("run-poly-spec-select");
     if (specSel && info) {
         const prev = specSel.value;
-        specSel.innerHTML = [`<option value="">All Specs in ${escapeHtml(info.specDir)}/</option>`]
+        specSel.innerHTML = [`<option value="">Auto-Synthesize ALL Active .feature Scenarios (Autonomous Test Analyst)</option>`]
             .concat((info.specFiles || []).map(f =>
-                `<option value="${escapeHtml(f)}" ${f === prev ? "selected" : ""}>${escapeHtml(f)}</option>`))
+                `<option value="${escapeHtml(f)}" ${f === prev ? "selected" : ""}>Custom Spec: ${escapeHtml(f)}</option>`))
             .join("");
     }
 }
