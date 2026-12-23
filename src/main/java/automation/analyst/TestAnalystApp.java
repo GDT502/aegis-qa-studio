@@ -1,0 +1,757 @@
+package automation.analyst;
+
+import automation.analyst.AnalystModels.StoryAnalysisRequest;
+import automation.analyst.AnalystModels.StoryAnalysisResult;
+import automation.analyst.AnalystModels.TriageReport;
+import automation.analyst.AnalystModels.TriageRequest;
+import automation.analyst.AnalystModels.WorkspaceSnapshot;
+import automation.analyst.BacklogBatchAnalyzer.BatchAnalysisResponse;
+import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
+import automation.analyst.EnvironmentProfileStore.EnvironmentState;
+import automation.analyst.FailureDebugger.FailureDiagnosis;
+import automation.analyst.FilmstripService.ScenarioFilmstrip;
+import automation.analyst.ImpactAnalyzer.ImpactAnalysisResult;
+import automation.analyst.LivePageInspector.PageInspectionResult;
+import automation.analyst.LocatorPatcher.PatchPreview;
+import automation.analyst.LocatorPatcher.PatchResult;
+import automation.analyst.PerformanceMonitorService.LoadProbeResult;
+import automation.analyst.PerformanceMonitorService.PerformanceSnapshot;
+import automation.analyst.QaCopilotService.CopilotReply;
+import automation.analyst.QualityGateService.QualitySnapshot;
+import automation.analyst.RunHistoryStore.HistoryInsights;
+import automation.analyst.RunScheduler.ScheduleEntry;
+import automation.analyst.StakeholderExporter.ExportSummary;
+import automation.analyst.TestDataGenerator.EdgeCaseDataset;
+import automation.analyst.TestRunManager.RunRequest;
+import automation.analyst.TestRunManager.RunStatus;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+public final class TestAnalystApp {
+
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+    private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final int DEFAULT_PORT = 8080;
+
+    private final Path projectRoot;
+    private final WorkspaceScanner scanner;
+    private final GeminiAnalystClient analystClient;
+    private final MultiAnalystOrchestrator orchestrator;
+    private final TestRunManager runManager;
+    private final LocatorPatcher locatorPatcher;
+    private final LivePageInspector livePageInspector;
+    private final FailureDebugger failureDebugger;
+    private final QualityGateService qualityGateService;
+    private final BacklogBatchAnalyzer backlogBatchAnalyzer;
+    private final ImpactAnalyzer impactAnalyzer;
+    private final FilmstripService filmstripService;
+    private final RunScheduler runScheduler;
+    private final PerformanceMonitorService performanceMonitor;
+    private final EnvironmentProfileStore environmentStore;
+    private final QaCopilotService copilotService;
+    private HttpServer server;
+
+    public TestAnalystApp(Path projectRoot) {
+        this.projectRoot = projectRoot.toAbsolutePath().normalize();
+        this.scanner = new WorkspaceScanner(this.projectRoot);
+        this.analystClient = new GeminiAnalystClient();
+        this.orchestrator = new MultiAnalystOrchestrator(this.analystClient);
+        this.runManager = new TestRunManager(this.projectRoot);
+        this.locatorPatcher = new LocatorPatcher(this.projectRoot);
+        this.livePageInspector = new LivePageInspector(this.projectRoot);
+        this.failureDebugger = new FailureDebugger(this.projectRoot);
+        this.qualityGateService = new QualityGateService(this.projectRoot);
+        this.backlogBatchAnalyzer = new BacklogBatchAnalyzer(this.orchestrator);
+        this.impactAnalyzer = new ImpactAnalyzer(this.projectRoot);
+        this.filmstripService = new FilmstripService(this.projectRoot);
+        this.runScheduler = new RunScheduler(this.projectRoot, this.runManager);
+        this.performanceMonitor = new PerformanceMonitorService(this.scanner, this.runManager);
+        this.environmentStore = new EnvironmentProfileStore(this.projectRoot);
+        this.copilotService = new QaCopilotService(this.analystClient);
+        EnvironmentProfile active = this.environmentStore.activeProfile();
+        this.runManager.setActiveEnvironment(active.name(), active.baseUrl());
+    }
+
+    public static void main(String[] args) throws IOException {
+        int port = resolvePort();
+        Path root = Path.of("").toAbsolutePath().normalize();
+        TestAnalystApp app = new TestAnalystApp(root);
+        int boundPort = app.start(port);
+        System.out.println("=================================================================");
+        System.out.println("  Serenity Test Analyst Studio running at http://localhost:" + boundPort);
+        System.out.println("  Gemini Free Tier AI: "
+                + (app.analystClient.isConfigured()
+                ? "ENABLED (" + app.analystClient.configuredModel() + ")"
+                : "LOCAL MODE (set GEMINI_API_KEY to enable Gemini AI)"));
+        System.out.println("  Press Ctrl+C to stop.");
+        System.out.println("=================================================================");
+    }
+
+    public int start(int port) throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server.createContext("/api/workspace", this::handleWorkspace);
+        server.createContext("/api/analyze-story", this::handleAnalyzeStory);
+        server.createContext("/api/inspect-url", this::handleInspectUrl);
+        server.createContext("/api/features/save", this::handleSaveFeature);
+        server.createContext("/api/steps/save", this::handleSaveSteps);
+        server.createContext("/api/runs/start", this::handleStartRun);
+        server.createContext("/api/runs/rerun-failed", this::handleRerunFailed);
+        server.createContext("/api/runs/status", this::handleRunStatus);
+        server.createContext("/api/runs/stream", this::handleRunStream);
+        server.createContext("/api/runs/clone", this::handleCloneAnalyst);
+        server.createContext("/api/runs/stop", this::handleStopRun);
+        server.createContext("/api/triage", this::handleTriage);
+        server.createContext("/api/healing/preview-fix", this::handlePreviewFix);
+        server.createContext("/api/healing/apply-fix", this::handleApplyFix);
+        server.createContext("/api/insights", this::handleInsights);
+        server.createContext("/api/quality/accept-baseline", this::handleAcceptBaseline);
+        server.createContext("/api/backlog/import", this::handleBacklogImport);
+        server.createContext("/api/export/summary", this::handleExportSummary);
+        server.createContext("/api/impact/analyze", this::handleImpactAnalyze);
+        server.createContext("/api/filmstrip", this::handleFilmstrip);
+        server.createContext("/api/schedules/test-webhook", this::handleTestWebhook);
+        server.createContext("/api/schedules", this::handleSchedules);
+        server.createContext("/api/generate-test-data", this::handleGenerateTestData);
+        server.createContext("/api/performance/probe", this::handlePerformanceProbe);
+        server.createContext("/api/performance", this::handlePerformanceSnapshot);
+        server.createContext("/api/environments", this::handleEnvironments);
+        server.createContext("/api/copilot/chat", this::handleCopilotChat);
+        server.createContext("/reports", this::handleSerenityReports);
+        server.createContext("/", this::handleStaticWebApp);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.start();
+        runScheduler.start();
+        performanceMonitor.start();
+        return server.getAddress().getPort();
+    }
+
+    public void stop() {
+        runScheduler.stop();
+        performanceMonitor.stop();
+        if (server != null) {
+            server.stop(0);
+        }
+    }
+
+    private void handleWorkspace(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        sendJson(exchange, 200, snapshot);
+    }
+
+    private void handleAnalyzeStory(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            StoryAnalysisRequest req = readJson(exchange, StoryAnalysisRequest.class);
+            WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            StoryAnalysisResult result = orchestrator.analyze(req, snapshot);
+            sendJson(exchange, 200, result);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleInspectUrl(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            InspectUrlRequest req = readJson(exchange, InspectUrlRequest.class);
+            PageInspectionResult result = livePageInspector.inspectUrl(req.url(), req.loginAsStandardUser());
+            sendJson(exchange, result.success() ? 200 : 422, result);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleSaveFeature(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SaveFeatureRequest req = readJson(exchange, SaveFeatureRequest.class);
+            Path savedRelative = scanner.saveFeatureFile(req.capability(), req.filename(), req.content());
+            sendJson(exchange, 200, Map.of(
+                    "saved", true,
+                    "path", savedRelative.toString().replace('\\', '/')
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleSaveSteps(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SaveStepsRequest req = readJson(exchange, SaveStepsRequest.class);
+            Path savedRelative = scanner.saveStepDefinitionFile(req.className(), req.content());
+            sendJson(exchange, 200, Map.of(
+                    "saved", true,
+                    "path", savedRelative.toString().replace('\\', '/')
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleStartRun(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            RunRequest req = readJson(exchange, RunRequest.class);
+            sendJson(exchange, 200, runManager.startRun(req));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleRerunFailed(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            RunRequest req = raw.isBlank()
+                    ? new RunRequest("firefox", "", "heuristic-first", true, false, false)
+                    : GSON.fromJson(raw, RunRequest.class);
+            sendJson(exchange, 200, runManager.startRerunFailed(req));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleRunStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, runManager.status());
+    }
+
+    private void handleCloneAnalyst(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            sendJson(exchange, 200, runManager.cloneAnalystNow());
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleStopRun(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        sendJson(exchange, 200, runManager.stopRun());
+    }
+
+    private void handleTriage(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        String tagFilter = "";
+        try {
+            String rawBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (!rawBody.isBlank()) {
+                TriageRequest req = GSON.fromJson(rawBody, TriageRequest.class);
+                if (req != null && req.tagFilter() != null) {
+                    tagFilter = req.tagFilter().trim();
+                }
+            }
+        } catch (JsonParseException ignored) {
+            tagFilter = "";
+        }
+        WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        TriageReport report = analystClient.generateTriage(snapshot, tagFilter);
+        sendJson(exchange, 200, report);
+    }
+
+    private void handlePreviewFix(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            HealingFixRequest req = readJson(exchange, HealingFixRequest.class);
+            PatchPreview preview = locatorPatcher.previewFix(
+                    req.targetName(), req.failedLocator(), req.healedLocator());
+            sendJson(exchange, 200, preview);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleApplyFix(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            HealingFixRequest req = readJson(exchange, HealingFixRequest.class);
+            PatchResult result = locatorPatcher.applyFix(
+                    req.targetName(), req.failedLocator(), req.healedLocator());
+            sendJson(exchange, result.applied() ? 200 : 400, result);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleInsights(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        sendJson(exchange, 200, Map.of(
+                "history", history,
+                "failures", failures,
+                "quality", quality
+        ));
+    }
+
+    private void handleAcceptBaseline(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            AcceptBaselineRequest req = readJson(exchange, AcceptBaselineRequest.class);
+            String msg = qualityGateService.acceptVisualBaseline(req.pageKey());
+            sendJson(exchange, 200, Map.of("accepted", true, "message", msg));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleBacklogImport(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            BacklogImportRequest req = readJson(exchange, BacklogImportRequest.class);
+            WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            BatchAnalysisResponse response = backlogBatchAnalyzer.analyzeBacklog(
+                    req.backlogText(), req.capability(), req.stage(), snapshot);
+            sendJson(exchange, 200, response);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleExportSummary(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        ExportSummary summary = StakeholderExporter.generate(snapshot, history, quality);
+        sendJson(exchange, 200, summary);
+    }
+
+    private void handleRunStream(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=UTF-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+        exchange.getResponseHeaders().set("Connection", "keep-alive");
+        exchange.sendResponseHeaders(200, 0);
+
+        BlockingQueue<RunStatus> queue = new LinkedBlockingQueue<>();
+        Consumer<RunStatus> listener = status -> {
+            queue.clear();
+            queue.offer(status);
+        };
+        runManager.addStatusListener(listener);
+        try (OutputStream out = exchange.getResponseBody()) {
+            writeSsePayload(out, runManager.status());
+            while (true) {
+                RunStatus next = queue.poll(1500, TimeUnit.MILLISECONDS);
+                if (next != null) {
+                    writeSsePayload(out, next);
+                } else {
+                    RunStatus current = runManager.status();
+                    if (current.running()) {
+                        writeSsePayload(out, current);
+                    } else {
+                        out.write(": ping\n\n".getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                }
+            }
+        } catch (IOException | InterruptedException ignored) {
+            if (ignored instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+        } finally {
+            runManager.removeStatusListener(listener);
+        }
+    }
+
+    private static void writeSsePayload(OutputStream out, RunStatus status) throws IOException {
+        String data = "data: " + COMPACT_GSON.toJson(status) + "\n\n";
+        out.write(data.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private void handleImpactAnalyze(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        String rawDiff = "";
+        try {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (!body.isBlank()) {
+                ImpactRequest req = GSON.fromJson(body, ImpactRequest.class);
+                if (req != null && req.rawDiff() != null) {
+                    rawDiff = req.rawDiff();
+                }
+            }
+        } catch (JsonParseException ignored) {
+            rawDiff = "";
+        }
+        ImpactAnalysisResult result = impactAnalyzer.analyze(rawDiff);
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleFilmstrip(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        List<ScenarioFilmstrip> strips = filmstripService.scanFilmstrips();
+        sendJson(exchange, 200, Map.of("scenarios", strips));
+    }
+
+    private void handleSchedules(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, Map.of("schedules", runScheduler.list()));
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ScheduleActionRequest req = readJson(exchange, ScheduleActionRequest.class);
+            String action = req.action() == null ? "add" : req.action().trim().toLowerCase();
+            switch (action) {
+                case "toggle" -> runScheduler.toggleSchedule(req.id());
+                case "delete" -> runScheduler.deleteSchedule(req.id());
+                default -> runScheduler.addSchedule(
+                        req.name(), req.tags(), req.viewport(), req.intervalMinutes(), req.webhookUrl());
+            }
+            List<ScheduleEntry> list = runScheduler.list();
+            sendJson(exchange, 200, Map.of("schedules", list));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleTestWebhook(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            WebhookTestRequest req = readJson(exchange, WebhookTestRequest.class);
+            String msg = RunScheduler.sendWebhookNotification(
+                    req.webhookUrl(),
+                    "Serenity Test Analyst Studio — Test webhook alert connected successfully!"
+            );
+            sendJson(exchange, 200, Map.of("message", msg));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleGenerateTestData(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            TestDataRequest req = readJson(exchange, TestDataRequest.class);
+            EdgeCaseDataset ds = TestDataGenerator.generate(req.story(), req.profile());
+            sendJson(exchange, 200, ds);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handlePerformanceSnapshot(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        int maxPoints = 60;
+        String query = exchange.getRequestURI().getQuery();
+        if (query != null && query.contains("points=")) {
+            try {
+                String val = query.replaceAll(".*points=(\\d+).*", "$1");
+                maxPoints = Integer.parseInt(val);
+            } catch (NumberFormatException ignored) {
+                maxPoints = 60;
+            }
+        }
+        PerformanceSnapshot snap = performanceMonitor.snapshot(maxPoints);
+        sendJson(exchange, 200, snap);
+    }
+
+    private void handlePerformanceProbe(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            LoadProbeRequest req = readJson(exchange, LoadProbeRequest.class);
+            LoadProbeResult res = performanceMonitor.runHttpLoadProbe(
+                    req.url(), req.virtualUsers(), req.totalRequests());
+            sendJson(exchange, 200, res);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleEnvironments(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, environmentStore.getState());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            EnvironmentActionRequest req = readJson(exchange, EnvironmentActionRequest.class);
+            String action = req.action() == null ? "select" : req.action().trim().toLowerCase();
+            EnvironmentState updated = switch (action) {
+                case "save" -> environmentStore.saveProfile(
+                        req.id(), req.name(), req.baseUrl(), req.defaultTags(), req.notes());
+                case "delete" -> environmentStore.deleteProfile(req.id());
+                default -> environmentStore.select(req.id());
+            };
+            EnvironmentProfile active = environmentStore.activeProfile();
+            runManager.setActiveEnvironment(active.name(), active.baseUrl());
+            sendJson(exchange, 200, updated);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleCopilotChat(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            CopilotRequest req = readJson(exchange, CopilotRequest.class);
+            WorkspaceSnapshot snapshot = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            HistoryInsights history = runManager.historyStore().computeInsights();
+            QualitySnapshot quality = qualityGateService.readSnapshot();
+            PerformanceSnapshot perf = performanceMonitor.snapshot(30);
+            EnvironmentProfile activeEnv = environmentStore.activeProfile();
+            CopilotReply reply = copilotService.answer(
+                    req.question(), snapshot, history, quality, perf, activeEnv);
+            sendJson(exchange, 200, reply);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleSerenityReports(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String rawPath = exchange.getRequestURI().getPath();
+        String relative = rawPath.replaceFirst("^/reports/?", "");
+        if (relative.isBlank()) {
+            relative = "index.html";
+        }
+        Path reportRoot = projectRoot.resolve("target/site/serenity").normalize();
+        Path file = reportRoot.resolve(relative).normalize();
+        if (!file.startsWith(reportRoot) || !Files.isRegularFile(file)) {
+            sendText(exchange, 404, "text/plain; charset=UTF-8",
+                    "Serenity report file not found. Run a test suite first.");
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(file);
+        sendBytes(exchange, 200, contentTypeFor(file.getFileName().toString()), bytes);
+    }
+
+    private void handleStaticWebApp(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String path = exchange.getRequestURI().getPath();
+        String resourcePath = switch (path) {
+            case "/", "/index.html" -> "/webapp/index.html";
+            case "/styles.css" -> "/webapp/styles.css";
+            case "/app.js" -> "/webapp/app.js";
+            case "/node-canvas.js" -> "/webapp/node-canvas.js";
+            case "/perf-dashboard.js" -> "/webapp/perf-dashboard.js";
+            default -> "";
+        };
+        if (resourcePath.isEmpty()) {
+            sendText(exchange, 404, "text/plain; charset=UTF-8", "Not found");
+            return;
+        }
+        try (InputStream stream = TestAnalystApp.class.getResourceAsStream(resourcePath)) {
+            if (stream == null) {
+                sendText(exchange, 404, "text/plain; charset=UTF-8", "Asset missing: " + resourcePath);
+                return;
+            }
+            sendBytes(exchange, 200, contentTypeFor(resourcePath), stream.readAllBytes());
+        }
+    }
+
+    private static boolean requireMethod(HttpExchange exchange, String expected) throws IOException {
+        if (!expected.equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "Method not allowed"));
+            return false;
+        }
+        return true;
+    }
+
+    private static <T> T readJson(HttpExchange exchange, Class<T> type) throws IOException {
+        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if (body.isBlank()) {
+            throw new IllegalArgumentException("Request body must not be empty");
+        }
+        T parsed = GSON.fromJson(body, type);
+        if (parsed == null) {
+            throw new IllegalArgumentException("Invalid JSON payload");
+        }
+        return parsed;
+    }
+
+    private static void sendJson(HttpExchange exchange, int status, Object payload) throws IOException {
+        byte[] bytes = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
+        sendBytes(exchange, status, "application/json; charset=UTF-8", bytes);
+    }
+
+    private static void sendText(HttpExchange exchange, int status, String contentType, String text)
+            throws IOException {
+        sendBytes(exchange, status, contentType, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void sendBytes(HttpExchange exchange, int status, String contentType, byte[] bytes)
+            throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    private static String contentTypeFor(String filename) {
+        String lower = filename.toLowerCase();
+        if (lower.endsWith(".html")) {
+            return "text/html; charset=UTF-8";
+        }
+        if (lower.endsWith(".css")) {
+            return "text/css; charset=UTF-8";
+        }
+        if (lower.endsWith(".js")) {
+            return "application/javascript; charset=UTF-8";
+        }
+        if (lower.endsWith(".json")) {
+            return "application/json; charset=UTF-8";
+        }
+        if (lower.endsWith(".png")) {
+            return "image/png";
+        }
+        if (lower.endsWith(".svg")) {
+            return "image/svg+xml";
+        }
+        if (lower.endsWith(".ico")) {
+            return "image/x-icon";
+        }
+        return "application/octet-stream";
+    }
+
+    private static int resolvePort() {
+        String raw = System.getProperty("analyst.port", System.getenv().getOrDefault("ANALYST_PORT", ""));
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_PORT;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ignored) {
+            return DEFAULT_PORT;
+        }
+    }
+
+    private record SaveFeatureRequest(String capability, String filename, String content) {
+    }
+
+    private record SaveStepsRequest(String className, String content) {
+    }
+
+    private record InspectUrlRequest(String url, boolean loginAsStandardUser) {
+    }
+
+    private record HealingFixRequest(String targetName, String failedLocator, String healedLocator) {
+    }
+
+    private record AcceptBaselineRequest(String pageKey) {
+    }
+
+    private record BacklogImportRequest(String backlogText, String capability, String stage) {
+    }
+
+    private record ImpactRequest(String rawDiff) {
+    }
+
+    private record ScheduleActionRequest(
+            String action,
+            String id,
+            String name,
+            String tags,
+            String viewport,
+            int intervalMinutes,
+            String webhookUrl) {
+    }
+
+    private record WebhookTestRequest(String webhookUrl) {
+    }
+
+    private record TestDataRequest(String story, String profile) {
+    }
+
+    private record LoadProbeRequest(String url, int virtualUsers, int totalRequests) {
+    }
+
+    private record EnvironmentActionRequest(
+            String action,
+            String id,
+            String name,
+            String baseUrl,
+            String defaultTags,
+            String notes) {
+    }
+
+    private record CopilotRequest(String question) {
+    }
+}

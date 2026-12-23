@@ -1,0 +1,1144 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Serenity Test Analyst Studio</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="studio-layout">
+    <!-- COLLAPSIBLE LEFT SIDEBAR -->
+    <aside id="studio-sidebar" class="sidebar">
+        <div class="sidebar-top">
+            <div class="brand">
+                <div class="brand-icon">QA</div>
+                <div class="brand-text">
+                    <h1>Serenity Studio</h1>
+                    <p class="subtitle">AI Test Analyst</p>
+                </div>
+            </div>
+            <button id="sidebar-collapse-btn" type="button" class="icon-btn" title="Collapse sidebar">&#171;</button>
+        </div>
+
+        <nav class="sidebar-nav" role="tablist">
+            <button class="nav-item tab active" data-tab="workbench" role="tab" data-title="Story-to-Gherkin & Gaps">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                </span>
+                <span class="nav-label">Story-to-Gherkin</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="coverage" role="tab" data-title="Coverage Explorer">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                </span>
+                <span class="nav-label">Coverage Explorer</span>
+                <span id="nav-badge-features" class="nav-badge">0</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="runner" role="tab" data-title="Test Runner & Reports">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                </span>
+                <span class="nav-label">Test Runner</span>
+                <span id="nav-dot-running" class="live-dot hidden" title="Suite running"></span>
+            </button>
+
+            <button class="nav-item tab" data-tab="canvas" role="tab" data-title="Live Floating Node Canvas">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><circle cx="6" cy="18" r="3"/><line x1="9" y1="6" x2="15" y2="6"/><line x1="18" y1="9" x2="18" y2="15"/><line x1="9" y1="18" x2="15" y2="18"/></svg>
+                </span>
+                <span class="nav-label">Live Node Canvas</span>
+                <span id="nav-badge-analysts" class="nav-badge nav-badge-cyan">1A</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="triage" role="tab" data-title="Self-Healing & Failure Debugger">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                </span>
+                <span class="nav-label">Self-Healing &amp; Debug</span>
+                <span id="nav-badge-healing" class="nav-badge nav-badge-amber hidden">0</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="insights" role="tab" data-title="Insights, Quality Gates & Backlog">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+                </span>
+                <span class="nav-label">Insights &amp; Quality</span>
+                <span id="nav-badge-runs" class="nav-badge">0</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance Observability (Grafana View)">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                </span>
+                <span class="nav-label">Performance</span>
+                <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — In-House & Serenity BDD Reports">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2v4H8z"/><path d="M12 11h2v6h-2z"/><path d="M16 14h2v3h-2z"/></svg>
+                </span>
+                <span class="nav-label">Reporting</span>
+                <span id="nav-badge-report" class="nav-badge">--</span>
+            </button>
+        </nav>
+
+        <div class="sidebar-footer">
+            <button id="cmd-palette-trigger" type="button" class="sidebar-action">
+                <span class="nav-label">Quick Commands</span>
+                <kbd class="kbd">&#8984;K</kbd>
+            </button>
+            <button id="theme-toggle-btn" type="button" class="sidebar-action">
+                <span id="theme-toggle-label" class="nav-label">Light Mode</span>
+                <span id="theme-toggle-icon" aria-hidden="true">&#9788;</span>
+            </button>
+        </div>
+    </aside>
+
+    <!-- FULL-WIDTH FLUID MAIN WORKSPACE -->
+    <div class="studio-main">
+        <header class="topbar">
+            <div class="topbar-left">
+                <h2 id="active-view-title" class="page-title">Story-to-Gherkin &amp; Gaps</h2>
+                <div class="kpi-strip">
+                    <span class="kpi-chip">Features <strong id="metric-features">-</strong></span>
+                    <span class="kpi-chip">Scenarios <strong id="metric-scenarios">-</strong></span>
+                    <span class="kpi-chip">Steps <strong id="metric-steps">-</strong></span>
+                    <span class="kpi-chip">Latest <strong id="metric-run">-</strong></span>
+                    <span class="kpi-chip">Heals <strong id="metric-healing">-</strong></span>
+                </div>
+            </div>
+            <div class="topbar-actions">
+                <div class="env-switcher-group">
+                    <select id="env-profile-select" class="gf-select" title="Active Target Environment"></select>
+                    <button id="env-manage-btn" class="icon-btn" type="button" title="Add or Edit Environment Profile">+</button>
+                </div>
+                <span id="ai-status-pill" class="pill pill-muted">Checking Gemini AI...</span>
+                <button id="copilot-toggle-btn" class="btn btn-primary btn-sm" type="button">Ask AI Copilot</button>
+                <button id="header-cmd-btn" class="btn btn-secondary btn-sm" type="button" title="Open Command Palette (Cmd+K)">&#8984;K</button>
+                <button id="refresh-workspace-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+            </div>
+        </header>
+
+        <!-- PERSISTENT LIVE RUN DOCK (VISIBLE ACROSS EVERY TAB WHILE RUNNING) -->
+        <div id="live-run-dock" class="live-run-dock hidden">
+            <div class="dock-left">
+                <span id="dock-dot" class="live-dot"></span>
+                <strong id="dock-phase">Running...</strong>
+                <span id="dock-scenario" class="dock-sub"></span>
+            </div>
+            <div class="dock-progress-wrap">
+                <div class="dock-track">
+                    <div id="dock-progress-bar" class="progress-fill running" style="width: 0%;"></div>
+                </div>
+                <span id="dock-percent" class="dock-pct">0%</span>
+            </div>
+            <div class="dock-stats">
+                <span id="dock-counts" class="pill pill-green">0 / 0</span>
+                <span id="dock-analysts" class="pill pill-indigo">1A</span>
+                <span id="dock-eta" class="pill pill-muted">ETA --</span>
+            </div>
+            <div class="dock-actions">
+                <button id="dock-clone-btn" type="button" class="btn btn-success btn-sm" disabled>+ Clone</button>
+                <button id="dock-canvas-btn" type="button" class="btn btn-secondary btn-sm">Canvas</button>
+                <button id="dock-stop-btn" type="button" class="btn btn-danger btn-sm">Stop</button>
+                <button id="dock-dismiss-btn" type="button" class="icon-btn hidden" title="Dismiss">&times;</button>
+            </div>
+        </div>
+
+        <main class="workspace-content">
+            <!-- TAB 1: TEST ANALYST WORKBENCH -->
+            <section id="tab-workbench" class="tab-panel active">
+                <div class="grid-two">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>User Story / Acceptance Criteria</h2>
+                            <div class="sample-chips">
+                                <button type="button" class="chip" data-sample="promo">Stage 1 (In Dev)</button>
+                                <button type="button" class="chip" data-sample="handoff">Stage 2 (Dev Diff)</button>
+                                <button type="button" class="chip" data-sample="auth">Account Security</button>
+                            </div>
+                        </div>
+                        <form id="story-form">
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="story-id">Sprint / Story ID</label>
+                                    <input id="story-id" type="text" placeholder="e.g. STORY-104">
+                                </div>
+                                <div class="field">
+                                    <label for="story-stage">Sprint Workflow Stage</label>
+                                    <select id="story-stage">
+                                        <option value="in-dev" selected>Stage 1: In Dev (@pending + Dev Contract)</option>
+                                        <option value="ready-for-qa">Stage 2: Ready in QA (Live @automated)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="field">
+                                <label>Elastic Test Analyst Scaling</label>
+                                <div class="segmented" data-sync-select="analyst-team-mode">
+                                    <button type="button" class="seg-btn active" data-val="auto">Auto Elastic AI</button>
+                                    <button type="button" class="seg-btn" data-val="1">1 Analyst (Alex)</button>
+                                    <button type="button" class="seg-btn" data-val="2">2 Analysts (Split)</button>
+                                </div>
+                                <select id="analyst-team-mode" class="hidden">
+                                    <option value="auto" selected>Auto</option>
+                                    <option value="1">1 Analyst</option>
+                                    <option value="2">2 Analysts</option>
+                                </select>
+                            </div>
+
+                            <div class="field">
+                                <label for="story-input">Paste User Story, Ticket, or Acceptance Criteria</label>
+                                <textarea id="story-input" rows="8" placeholder="As a shopper...
+Acceptance Criteria:
+1. ..."></textarea>
+                            </div>
+
+                            <div class="field">
+                                <div class="card-header" style="margin-bottom: 4px;">
+                                    <label for="story-dev-context">Dev Handoff Context (HTML/JSX, API diff, or Scan Live URL)</label>
+                                    <div class="header-controls">
+                                        <label class="inline-check">
+                                            <input id="inspect-login-checkbox" type="checkbox" checked>
+                                            Login first
+                                        </label>
+                                        <button id="scan-live-url-btn" type="button" class="chip">Scan Live QA Page</button>
+                                    </div>
+                                </div>
+                                <textarea id="story-dev-context" rows="3" class="code-editor" spellcheck="false"
+                                    placeholder="e.g. <button data-test='submit-review'>Submit Review</button> or click Scan Live QA Page"></textarea>
+                            </div>
+
+                            <details class="advanced-drawer">
+                                <summary>Advanced Analyst &amp; Target Settings</summary>
+                                <div class="advanced-drawer-body">
+                                    <div class="form-row">
+                                        <div class="field">
+                                            <label for="story-capability">Capability Folder</label>
+                                            <input id="story-capability" type="text" value="shopping" placeholder="shopping">
+                                        </div>
+                                        <div class="field">
+                                            <label for="story-url">Target App URL</label>
+                                            <input id="story-url" type="text" value="https://www.saucedemo.com">
+                                        </div>
+                                    </div>
+                                    <div id="analyst-roles-row" class="form-row">
+                                        <div class="field">
+                                            <label for="analyst-one-role">Analyst 1 (Alex) Capability</label>
+                                            <select id="analyst-one-role">
+                                                <option value="generalist" selected>Full-Stack Generalist</option>
+                                                <option value="functional">Specialist: Functional BDD</option>
+                                                <option value="api">Specialist: API &amp; Contract</option>
+                                                <option value="security">Specialist: Security</option>
+                                            </select>
+                                        </div>
+                                        <div class="field">
+                                            <label for="analyst-two-role">Analyst 2 (Sam) Capability</label>
+                                            <select id="analyst-two-role">
+                                                <option value="generalist" selected>Full-Stack Generalist</option>
+                                                <option value="security">Specialist: Security</option>
+                                                <option value="boundary">Specialist: Boundary &amp; Edge</option>
+                                                <option value="api">Specialist: API &amp; Contract</option>
+                                                <option value="accessibility">Specialist: Accessibility</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <label class="inline-check">
+                                        <input id="story-simulate-surge" type="checkbox">
+                                        Simulate Workload Surge (Auto-Spin Up Analyst 2)
+                                    </label>
+                                </div>
+                            </details>
+
+                            <div class="form-actions" style="margin-top: 12px;">
+                                <button id="analyze-btn" type="submit" class="btn btn-primary">
+                                    Analyze as Test Analyst
+                                </button>
+                                <span id="analyze-status" class="status-text"></span>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Test Analyst Assessment</h2>
+                            <span id="analysis-engine-badge" class="pill pill-muted">Ready</span>
+                        </div>
+                        <div id="analysis-empty" class="empty-state">
+                            Paste a user story or click a sample above, then click <strong>Analyze as Test Analyst</strong>.
+                            The analyst inspects your existing Serenity features and step definitions to identify
+                            coverage gaps, risks, clarifying questions, and ready-to-save Gherkin.
+                        </div>
+                        <div id="analysis-output" class="hidden">
+                            <div id="analysis-fallback-banner" class="fallback-banner hidden"></div>
+                            <div id="story-scaling-banner" class="scaling-banner hidden"></div>
+                            <div id="team-division-panel" class="team-division-grid hidden"></div>
+                            <p id="analyst-summary" class="summary-box"></p>
+                            <div class="insight-grid">
+                                <div class="insight-box insight-green">
+                                    <h3>Existing Coverage</h3>
+                                    <ul id="list-existing"></ul>
+                                </div>
+                                <div class="insight-box insight-amber">
+                                    <h3>Coverage Gaps</h3>
+                                    <ul id="list-gaps"></ul>
+                                </div>
+                                <div class="insight-box insight-red">
+                                    <h3>Risk Areas</h3>
+                                    <ul id="list-risks"></ul>
+                                </div>
+                                <div class="insight-box insight-indigo">
+                                    <h3>Clarifying Questions</h3>
+                                    <ul id="list-questions"></ul>
+                                </div>
+                            </div>
+                            <div class="insight-box insight-indigo" style="margin-top: 12px;">
+                                <div class="card-header" style="margin-bottom: 8px;">
+                                    <h3>Dev Testability Contract (data-test &amp; API Hooks)</h3>
+                                    <button id="copy-contract-btn" type="button" class="chip">Copy for Dev Ticket</button>
+                                </div>
+                                <ul id="list-dev-contract"></ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="gherkin-card" class="card hidden">
+                    <div class="card-header">
+                        <div class="header-controls">
+                            <h2>Generated Gherkin Feature</h2>
+                            <button id="toggle-gherkin-highlight" type="button" class="chip">Syntax Highlighted View</button>
+                            <button id="generate-edge-data-btn" type="button" class="chip">+ Generate Edge-Case Data</button>
+                        </div>
+                        <div class="header-controls">
+                            <input id="save-capability" type="text" class="compact-input" placeholder="capability">
+                            <span class="slash">/</span>
+                            <input id="save-filename" type="text" class="compact-input wide" placeholder="feature_name.feature">
+                            <button id="copy-gherkin-btn" type="button" class="btn btn-secondary btn-sm">Copy</button>
+                            <button id="save-gherkin-btn" type="button" class="btn btn-success btn-sm">Save to Project</button>
+                        </div>
+                    </div>
+                    <textarea id="gherkin-editor" class="code-editor" rows="15" spellcheck="false"></textarea>
+                    <pre id="gherkin-highlight-view" class="code-editor syntax-box hidden"></pre>
+                    <div class="step-reuse-grid">
+                        <div class="insight-box insight-green">
+                            <h3>Reused Existing Steps</h3>
+                            <ul id="list-reused-steps"></ul>
+                        </div>
+                        <div class="insight-box insight-amber">
+                            <h3>New Steps Requiring Glue</h3>
+                            <ul id="list-new-steps"></ul>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="steps-gen-card" class="card hidden">
+                    <div class="card-header">
+                        <div class="header-controls">
+                            <h2>Generated Java Step Definitions</h2>
+                            <button id="toggle-java-highlight" type="button" class="chip">Syntax Highlighted View</button>
+                        </div>
+                        <div class="header-controls">
+                            <input id="save-step-class" type="text" class="compact-input wide" placeholder="NewStorySteps">
+                            <span class="slash">.java</span>
+                            <button id="copy-steps-btn" type="button" class="btn btn-secondary btn-sm">Copy Java</button>
+                            <button id="save-steps-btn" type="button" class="btn btn-success btn-sm">Save Step Definitions</button>
+                        </div>
+                    </div>
+                    <textarea id="steps-editor" class="code-editor" rows="15" spellcheck="false"></textarea>
+                    <pre id="java-highlight-view" class="code-editor syntax-box hidden"></pre>
+                </div>
+            </section>
+
+            <!-- TAB 2: COVERAGE EXPLORER -->
+            <section id="tab-coverage" class="tab-panel">
+                <div class="grid-two">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Existing Feature Files</h2>
+                        </div>
+                        <div id="features-list" class="stack-list"></div>
+                    </div>
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Reusable Cucumber Step Definitions</h2>
+                            <input id="step-search" type="search" class="compact-input wide" placeholder="Filter steps...">
+                        </div>
+                        <div id="steps-list" class="stack-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 3: TEST RUNNER & REPORTS -->
+            <section id="tab-runner" class="tab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2>Sprint Workflow Stages — Business Overview</h2>
+                            <p class="subtitle">Shows which sprint stories are shipped, ready in QA, or still in Dev during every run</p>
+                        </div>
+                        <div class="report-links">
+                            <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
+                                Open Reporting Hub &rarr;
+                            </button>
+                            <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
+                                Serenity Report &#8599;
+                            </a>
+                            <a id="link-summary-report" href="/reports/serenity-summary.html" target="_blank" class="btn btn-secondary btn-sm">
+                                Single-Page Summary &#8599;
+                            </a>
+                        </div>
+                    </div>
+                    <div id="sprint-stage-board" class="stage-board"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Run Serenity BDD Acceptance Suite</h2>
+                        <span id="run-status-pill" class="pill pill-muted">Idle</span>
+                    </div>
+                    <form id="run-form">
+                        <div class="runner-primary-row">
+                            <div class="field" style="flex: 1.5; min-width: 240px;">
+                                <label>Runtime Elastic Analysts</label>
+                                <div class="segmented" data-sync-select="run-analyst-mode">
+                                    <button type="button" class="seg-btn active" data-val="runtime-auto">Auto-Clone</button>
+                                    <button type="button" class="seg-btn" data-val="1">1 Fixed</button>
+                                    <button type="button" class="seg-btn" data-val="2">2 Parallel</button>
+                                    <button type="button" class="seg-btn" data-val="3">3 Max</button>
+                                </div>
+                                <select id="run-analyst-mode" class="hidden">
+                                    <option value="runtime-auto" selected>Auto-Clone</option>
+                                    <option value="1">1 Fixed</option>
+                                    <option value="2">2 Parallel</option>
+                                    <option value="3">3 Max</option>
+                                </select>
+                            </div>
+                            <div class="field" style="flex: 1.4; min-width: 220px;">
+                                <label for="run-tags">Cucumber Tags</label>
+                                <input id="run-tags" type="text" placeholder="All scenarios (or @smoke, @quality, @self-healing)">
+                                <div id="runner-tag-chips" class="sample-chips" style="margin-top: 4px;"></div>
+                            </div>
+                            <div class="runner-buttons" style="padding-bottom: 12px;">
+                                <button id="start-run-btn" type="submit" class="btn btn-primary">Run Suite</button>
+                                <button id="rerun-failed-btn" type="button" class="btn btn-secondary">Re-run Failed</button>
+                                <button id="clone-analyst-btn" type="button" class="btn btn-success" disabled>+ Clone Now</button>
+                                <button id="stop-run-btn" type="button" class="btn btn-danger" disabled>Stop</button>
+                            </div>
+                        </div>
+
+                        <details class="advanced-drawer" style="margin-bottom: 14px;">
+                            <summary>Advanced Runner Settings (Browser, SLA, Max Clones, Self-Healing, Gates)</summary>
+                            <div class="advanced-drawer-body runner-controls">
+                                <div class="field">
+                                    <label for="run-browser">Browser</label>
+                                    <select id="run-browser">
+                                        <option value="firefox" selected>Firefox (local)</option>
+                                        <option value="chrome">Chrome</option>
+                                        <option value="edge">Edge</option>
+                                        <option value="remote">Remote Grid</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="run-healing">Self-Healing Mode</label>
+                                    <select id="run-healing">
+                                        <option value="heuristic-first" selected>Heuristic-first ($0 local -&gt; Gemini)</option>
+                                        <option value="ai-first">AI-first (Gemini Free Tier -&gt; local)</option>
+                                        <option value="disabled">Disabled</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="run-sla-seconds">Auto-Clone SLA</label>
+                                    <select id="run-sla-seconds">
+                                        <option value="8">8s (Fast Live Demo)</option>
+                                        <option value="12" selected>12s (Balanced SLA)</option>
+                                        <option value="20">20s (Relaxed SLA)</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="run-max-analysts">Max Analyst Clones</label>
+                                    <select id="run-max-analysts">
+                                        <option value="2">Up to 2 Analysts</option>
+                                        <option value="3" selected>Up to 3 Analysts</option>
+                                        <option value="4">Up to 4 Analysts</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="run-viewport">Device Viewport</label>
+                                    <select id="run-viewport">
+                                        <option value="desktop" selected>Desktop (1440 x 900)</option>
+                                        <option value="tablet">Tablet (768 x 1024)</option>
+                                        <option value="mobile">Mobile (390 x 844)</option>
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="run-webhook-url">Alert Webhook (Optional)</label>
+                                    <input id="run-webhook-url" type="text" placeholder="https://hooks.slack.com/...">
+                                </div>
+                                <div class="field checkbox-field">
+                                    <label class="inline-check"><input id="run-headless" type="checkbox" checked> Headless browser</label>
+                                    <label class="inline-check"><input id="run-include-pending" type="checkbox"> Include @pending / @wip</label>
+                                    <label class="inline-check"><input id="run-strict-features" type="checkbox"> Strict feature gate</label>
+                                    <label class="inline-check"><input id="run-simulate-surge" type="checkbox"> Simulate slowdown (clone fast)</label>
+                                </div>
+                            </div>
+                        </details>
+                    </form>
+
+                    <!-- LIVE PROGRESS BAR & EXECUTION TELEMETRY -->
+                    <div class="progress-panel">
+                        <div class="progress-header">
+                            <div>
+                                <strong id="run-phase-label">Idle — ready to execute</strong>
+                                <span id="run-current-scenario" class="current-scenario"></span>
+                            </div>
+                            <div class="progress-stats">
+                                <span id="run-percent-label" class="percent-text">0%</span>
+                                <span id="run-elapsed-label" class="elapsed-text">00:00</span>
+                            </div>
+                        </div>
+                        <div class="progress-track">
+                            <div id="run-progress-bar" class="progress-fill" style="width: 0%;"></div>
+                        </div>
+                        <div class="progress-counters">
+                            <span class="pill pill-muted" id="counter-completed">Scenarios: 0 / 0</span>
+                            <span class="pill pill-green" id="counter-passed">Passed: 0</span>
+                            <span class="pill pill-red" id="counter-failed">Failed: 0</span>
+                            <span class="pill pill-amber" id="counter-pending">Pending / Skipped: 0</span>
+                            <span class="pill pill-indigo" id="counter-queue">Queue: 0 / 0 batches</span>
+                            <span class="pill pill-muted" id="counter-eta">Est. ETA: --</span>
+                            <span class="pill pill-indigo" id="counter-analysts">Analysts: 0 / 3</span>
+                        </div>
+                        <div id="runner-scaling-banner" class="scaling-banner hidden"></div>
+                        <div id="runner-scaling-timeline" class="scaling-timeline hidden"></div>
+                        <div id="runner-analyst-lanes" class="analyst-lanes-grid"></div>
+                        <div class="run-meta">
+                            <code id="run-command-preview" class="command-preview"></code>
+                        </div>
+                    </div>
+
+                    <pre id="run-console" class="console-output">Click "Run Suite" to execute Serenity BDD tests and stream live logs here.</pre>
+                </div>
+            </section>
+
+            <!-- TAB 4: INTERACTIVE FLOATING NODE CANVAS -->
+            <section id="tab-canvas" class="tab-panel">
+                <div id="canvas-card" class="card canvas-card">
+                    <div class="card-header">
+                        <div class="header-controls">
+                            <div class="segmented canvas-mode-seg">
+                                <button type="button" class="seg-btn active canvas-mode-btn" data-mode="execution">Live Execution &amp; Clones</button>
+                                <button type="button" class="seg-btn canvas-mode-btn" data-mode="coverage">Coverage &amp; Schema Graph</button>
+                            </div>
+                            <input id="canvas-search-input" type="search" class="compact-input wide" placeholder="Highlight nodes (e.g. checkout, auth)...">
+                        </div>
+                        <div class="header-controls">
+                            <button id="canvas-quick-run-btn" type="button" class="btn btn-primary btn-sm">Run Suite</button>
+                            <button id="canvas-quick-clone-btn" type="button" class="btn btn-success btn-sm" disabled>+ Clone Now</button>
+                            <button id="canvas-zoom-out" type="button" class="btn btn-secondary btn-sm">-</button>
+                            <span id="canvas-zoom-label" class="pill pill-muted">100%</span>
+                            <button id="canvas-zoom-in" type="button" class="btn btn-secondary btn-sm">+</button>
+                            <button id="canvas-fit-btn" type="button" class="btn btn-secondary btn-sm">Fit</button>
+                            <button id="canvas-reset-layout" type="button" class="btn btn-secondary btn-sm">Reset</button>
+                            <button id="canvas-export-svg" type="button" class="btn btn-secondary btn-sm">Export SVG</button>
+                            <button id="canvas-export-png" type="button" class="btn btn-secondary btn-sm">Export PNG</button>
+                            <button id="canvas-toggle-inspector" type="button" class="btn btn-secondary btn-sm">Hide Inspector</button>
+                            <button id="canvas-expand-btn" type="button" class="btn btn-secondary btn-sm">Expand Full View</button>
+                        </div>
+                    </div>
+                    <div id="canvas-workspace" class="canvas-workspace">
+                        <div id="canvas-viewport" class="canvas-viewport">
+                            <div id="node-canvas-stage" class="canvas-stage">
+                                <svg id="node-canvas-edges" class="canvas-edges" width="1600" height="920"></svg>
+                                <div id="node-canvas-nodes" class="canvas-nodes"></div>
+                            </div>
+                            <div id="canvas-minimap" class="canvas-minimap" title="Mini-Map — click to jump">
+                                <svg id="canvas-minimap-svg" width="164" height="104"></svg>
+                                <div id="canvas-minimap-viewport" class="minimap-viewport"></div>
+                            </div>
+                        </div>
+                        <div id="canvas-v-splitter" class="canvas-v-splitter" title="Drag left or right to resize Canvas &amp; Node Inspector"></div>
+                        <aside id="canvas-inspector" class="canvas-inspector">
+                            <div class="card-header" style="margin-bottom: 8px;">
+                                <h3 style="margin: 0;">Node Document Inspector</h3>
+                                <span id="canvas-inspector-size" class="feature-meta"></span>
+                            </div>
+                            <div id="canvas-inspector-body" class="canvas-inspector-body empty-state">
+                                Click any floating node on the canvas to inspect its live state, syntax-highlighted JSON document, and trigger actions.
+                            </div>
+                        </aside>
+                        <div id="canvas-w-resizer" class="canvas-w-resizer" title="Drag left or right to resize total Canvas width"></div>
+                    </div>
+                    <div class="canvas-bottom-bar">
+                        <div id="canvas-h-resizer" class="canvas-h-resizer" title="Drag up or down to resize Canvas &amp; Inspector height">
+                            <span class="resizer-grip"></span>
+                        </div>
+                        <div id="canvas-corner-resizer" class="canvas-corner-resizer" title="Drag corner to resize width &amp; height together"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 5: SELF-HEALING, FIXER & AI FAILURE DEBUGGER -->
+            <section id="tab-triage" class="tab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <h2>Self-Healing Telemetry &amp; One-Click Code Fixer</h2>
+                        <div class="header-controls">
+                            <button id="triage-open-reporting-btn" type="button" class="btn btn-secondary btn-sm">
+                                Open Reporting &amp; Sign-Off &rarr;
+                            </button>
+                        </div>
+                    </div>
+                    <div id="healing-table-container"></div>
+                    <div id="patch-preview-panel" class="patch-preview-panel hidden"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h2>AI Failure Debugger &amp; Jira / GitHub Bug Tickets</h2>
+                        <button id="refresh-debugger-btn" type="button" class="btn btn-secondary btn-sm">Refresh Failures</button>
+                    </div>
+                    <div id="failure-debugger-container"></div>
+                </div>
+            </section>
+
+            <!-- TAB 6: INSIGHTS, QUALITY GATES & BACKLOG IMPORT -->
+            <section id="tab-insights" class="tab-panel">
+                <div class="grid-two">
+                    <!-- AI IMPACT ANALYSIS (SMART TEST SELECTION) -->
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>AI Impact Analysis (Smart Test Selection)</h2>
+                                <p class="subtitle">Map local git changes or a pasted PR diff directly to impacted scenarios</p>
+                            </div>
+                            <button id="impact-sample-btn" type="button" class="chip">Sample PR Diff</button>
+                        </div>
+                        <div class="field">
+                            <textarea id="impact-diff-input" rows="3" class="code-editor" spellcheck="false"
+                                placeholder="Leave blank to inspect local 'git status / diff' automatically, or paste changed file paths / PR diff..."></textarea>
+                        </div>
+                        <div class="form-actions" style="margin-bottom: 10px;">
+                            <button id="impact-analyze-btn" type="button" class="btn btn-primary btn-sm">Analyze Impact</button>
+                            <button id="impact-run-btn" type="button" class="btn btn-success btn-sm hidden">Run Impacted Only</button>
+                            <button id="impact-canvas-btn" type="button" class="btn btn-secondary btn-sm hidden">Highlight on Canvas</button>
+                        </div>
+                        <div id="impact-results-container"></div>
+                    </div>
+
+                    <!-- CONTINUOUS QA SCHEDULER & WEBHOOK ALERTS -->
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Continuous QA Scheduler &amp; Webhooks</h2>
+                                <p class="subtitle">Auto-run smoke or quality suites on a schedule with Slack/Teams/Discord alerts</p>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="field">
+                                <label for="sched-name">Schedule Name</label>
+                                <input id="sched-name" type="text" placeholder="e.g. 15m Smoke Watchdog">
+                            </div>
+                            <div class="field">
+                                <label for="sched-tags">Tags</label>
+                                <input id="sched-tags" type="text" value="@smoke" placeholder="@smoke, @quality">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="field">
+                                <label for="sched-interval">Interval (Minutes)</label>
+                                <input id="sched-interval" type="text" value="15">
+                            </div>
+                            <div class="field">
+                                <label for="sched-viewport">Viewport</label>
+                                <select id="sched-viewport">
+                                    <option value="desktop" selected>Desktop</option>
+                                    <option value="tablet">Tablet</option>
+                                    <option value="mobile">Mobile</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="sched-webhook">Webhook URL (Optional — Slack / Teams / Discord)</label>
+                            <input id="sched-webhook" type="text" placeholder="https://hooks.slack.com/services/...">
+                        </div>
+                        <div class="form-actions" style="margin-bottom: 10px;">
+                            <button id="sched-add-btn" type="button" class="btn btn-primary btn-sm">Add Schedule</button>
+                            <button id="sched-test-webhook-btn" type="button" class="btn btn-secondary btn-sm">Test Webhook</button>
+                        </div>
+                        <div id="schedules-list-container"></div>
+                    </div>
+                </div>
+
+                <div class="grid-two">
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Run History &amp; Autoscaling Speed ROI</h2>
+                            <button id="refresh-insights-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                        </div>
+                        <p id="speed-benchmark-summary" class="summary-box">Loading benchmark...</p>
+                        <div id="history-chart" class="history-chart"></div>
+                        <div id="history-table-container"></div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Flaky-Test Radar</h2>
+                            <button id="insights-rerun-failed-btn" type="button" class="btn btn-secondary btn-sm">Re-run Failed</button>
+                        </div>
+                        <div id="flaky-radar-container"></div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2>WCAG Accessibility &amp; Visual Regression Quality Gates</h2>
+                            <p class="subtitle">Automated DOM accessibility audit &amp; pixel-diff visual baseline verification</p>
+                        </div>
+                        <button id="run-quality-gates-btn" type="button" class="btn btn-primary btn-sm">Run @quality Gates Now</button>
+                    </div>
+                    <div class="grid-two" style="margin-bottom: 0;">
+                        <div class="insight-box insight-indigo">
+                            <h3>WCAG 2.1 Accessibility Audits</h3>
+                            <div id="a11y-reports-container"></div>
+                        </div>
+                        <div class="insight-box insight-green">
+                            <h3>Visual Regression Baselines</h3>
+                            <div id="visual-reports-container"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2>Sprint Backlog Batch Import (Parallel Analyst Processing)</h2>
+                            <p class="subtitle">Paste multiple stories separated by <code>---</code> or CSV rows to analyze in parallel across Alex &amp; Sam</p>
+                        </div>
+                        <button id="load-sample-backlog-btn" type="button" class="chip">Load Sample 3-Story Sprint</button>
+                    </div>
+                    <div class="form-row">
+                        <div class="field">
+                            <label for="backlog-capability">Default Capability</label>
+                            <input id="backlog-capability" type="text" value="shopping">
+                        </div>
+                        <div class="field">
+                            <label for="backlog-stage">Target Sprint Stage</label>
+                            <select id="backlog-stage">
+                                <option value="in-dev" selected>Stage 1: In Dev Backlog (@pending)</option>
+                                <option value="ready-for-qa">Stage 2: Ready in QA (@automated)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <textarea id="backlog-input" rows="6" placeholder="STORY-301: As a shopper...
+---
+STORY-302: As a shopper..."></textarea>
+                    </div>
+                    <div class="form-actions" style="margin-bottom: 12px;">
+                        <button id="analyze-backlog-btn" type="button" class="btn btn-primary">Analyze Backlog Across Analysts</button>
+                        <button id="save-all-backlog-btn" type="button" class="btn btn-success hidden">Save All Generated Features</button>
+                        <span id="backlog-status" class="status-text"></span>
+                    </div>
+                    <div id="backlog-results-container"></div>
+                </div>
+            </section>
+
+            <!-- TAB 7: GRAFANA-STYLE PERFORMANCE OBSERVABILITY DASHBOARD -->
+            <section id="tab-performance" class="tab-panel">
+                <!-- GRAFANA TOP CONTROL BAR -->
+                <div class="gf-toolbar">
+                    <div class="gf-toolbar-left">
+                        <span class="gf-logo-dot"></span>
+                        <strong>Studio Performance &amp; k6 Observability</strong>
+                        <span id="gf-live-badge" class="pill pill-green">Telemetry Active</span>
+                        <span id="gf-last-updated" class="feature-meta" style="margin:0;">Updated --</span>
+                    </div>
+                    <div class="gf-toolbar-right">
+                        <select id="gf-time-window" class="gf-select" title="Time window">
+                            <option value="30">Last 1m</option>
+                            <option value="90" selected>Last 3m</option>
+                            <option value="180">Last 6m (All)</option>
+                        </select>
+                        <select id="gf-refresh-rate" class="gf-select" title="Auto-refresh interval">
+                            <option value="2000" selected>Refresh: 2s</option>
+                            <option value="5000">Refresh: 5s</option>
+                            <option value="0">Refresh: Off</option>
+                        </select>
+                        <button id="gf-refresh-now" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                    </div>
+                </div>
+
+                <!-- GRAFANA STAT PANELS (6 KPI TILES WITH SPARKLINES) -->
+                <div class="gf-stat-grid">
+                    <div class="gf-panel gf-stat-card" id="gf-card-p95">
+                        <div class="gf-panel-title">Scenario p95 Latency</div>
+                        <div class="gf-stat-value" id="gf-val-p95">--</div>
+                        <div class="gf-stat-sub" id="gf-sub-p95">p50: -- | max: --</div>
+                        <svg id="gf-spark-p95" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                    <div class="gf-panel gf-stat-card" id="gf-card-throughput">
+                        <div class="gf-panel-title">Throughput</div>
+                        <div class="gf-stat-value" id="gf-val-throughput">--</div>
+                        <div class="gf-stat-sub" id="gf-sub-throughput">Scenarios / min</div>
+                        <svg id="gf-spark-throughput" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                    <div class="gf-panel gf-stat-card" id="gf-card-error">
+                        <div class="gf-panel-title">Error Rate</div>
+                        <div class="gf-stat-value" id="gf-val-error">0.0%</div>
+                        <div class="gf-stat-sub" id="gf-sub-error">Pass SLA: 100%</div>
+                        <svg id="gf-spark-error" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                    <div class="gf-panel gf-stat-card" id="gf-card-cpu">
+                        <div class="gf-panel-title">Host CPU Load</div>
+                        <div class="gf-stat-value" id="gf-val-cpu">--%</div>
+                        <div class="gf-stat-sub" id="gf-sub-cpu">Live JVM threads: --</div>
+                        <svg id="gf-spark-cpu" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                    <div class="gf-panel gf-stat-card" id="gf-card-heap">
+                        <div class="gf-panel-title">JVM Heap Memory</div>
+                        <div class="gf-stat-value" id="gf-val-heap">-- MB</div>
+                        <div class="gf-stat-sub" id="gf-sub-heap">of -- MB (--)</div>
+                        <svg id="gf-spark-heap" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                    <div class="gf-panel gf-stat-card" id="gf-card-probe">
+                        <div class="gf-panel-title">HTTP Probe p95 / RPS</div>
+                        <div class="gf-stat-value" id="gf-val-probe">--</div>
+                        <div class="gf-stat-sub" id="gf-sub-probe">Run k6 probe below</div>
+                        <svg id="gf-spark-probe" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
+                    </div>
+                </div>
+
+                <!-- GRAFANA ROW 2: TIME-SERIES MULTI-SERIES LINE / AREA CHARTS -->
+                <div class="gf-grid-two">
+                    <div class="gf-panel">
+                        <div class="gf-panel-header">
+                            <span class="gf-panel-title">Studio System Telemetry — CPU % &amp; JVM Heap % (Live Stream)</span>
+                            <div class="gf-legend">
+                                <span class="gf-leg-item"><i style="background:#ff9830"></i>CPU %</span>
+                                <span class="gf-leg-item"><i style="background:#5794f2"></i>Heap %</span>
+                                <span class="gf-leg-item"><i style="background:#73bf69"></i>Active Analysts</span>
+                            </div>
+                        </div>
+                        <div id="gf-system-chart" class="gf-chart-box"></div>
+                    </div>
+
+                    <div class="gf-panel">
+                        <div class="gf-panel-header">
+                            <span class="gf-panel-title">k6-Style HTTP Load Probe &amp; SLA Threshold (500ms)</span>
+                            <div class="gf-legend">
+                                <span class="gf-leg-item"><i style="background:#73bf69"></i>Req Latency (ms)</span>
+                                <span class="gf-leg-item"><i style="background:#f2495c"></i>SLA 500ms</span>
+                            </div>
+                        </div>
+                        <div class="gf-probe-bar">
+                            <input id="gf-probe-url" type="text" value="https://www.saucedemo.com" placeholder="https://www.saucedemo.com" style="flex:1; min-width:170px;">
+                            <select id="gf-probe-vus" class="gf-select">
+                                <option value="5" selected>5 VUs</option>
+                                <option value="10">10 VUs</option>
+                                <option value="20">20 VUs</option>
+                            </select>
+                            <select id="gf-probe-reqs" class="gf-select">
+                                <option value="20" selected>20 Reqs</option>
+                                <option value="40">40 Reqs</option>
+                                <option value="60">60 Reqs</option>
+                            </select>
+                            <button id="gf-run-probe-btn" type="button" class="btn btn-primary btn-sm">Run HTTP Load Probe</button>
+                        </div>
+                        <div id="gf-probe-chart" class="gf-chart-box"></div>
+                        <div id="gf-probe-summary" class="gf-probe-meta"></div>
+                    </div>
+                </div>
+
+                <!-- GRAFANA ROW 3: SEMI-CIRCLE RADIAL GAUGES + SLOWEST SCENARIOS BAR GAUGE -->
+                <div class="gf-grid-two">
+                    <div class="gf-panel">
+                        <div class="gf-panel-header">
+                            <span class="gf-panel-title">System &amp; SLA Threshold Gauges</span>
+                            <span class="feature-meta" style="margin:0;">Green &lt; 65% &bull; Amber 65-85% &bull; Red &gt; 85%</span>
+                        </div>
+                        <div id="gf-gauges-row" class="gf-gauges-row"></div>
+                    </div>
+
+                    <div class="gf-panel">
+                        <div class="gf-panel-header">
+                            <span class="gf-panel-title">Slowest Scenarios — Bottleneck Bar Gauge (ms)</span>
+                            <span class="feature-meta" style="margin:0;">Top 8 from latest Serenity run</span>
+                        </div>
+                        <div id="gf-slowest-bars" class="gf-bar-gauge-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- TAB 8: UNIFIED REPORTING HUB (IN-HOUSE DASHBOARD + SERENITY BDD REPORTS + FILMSTRIP + SIGN-OFF) -->
+            <section id="tab-reporting" class="tab-panel">
+                <div class="card rep-header-card">
+                    <div class="card-header" style="margin-bottom: 0;">
+                        <div class="header-controls">
+                            <div class="segmented" id="reporting-subtabs">
+                                <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">In-House Dashboard</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Serenity Full Report</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Serenity Summary</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Screenshot Filmstrip</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Release Sign-Off</button>
+                            </div>
+                        </div>
+                        <div class="header-controls">
+                            <span id="rep-verdict-pill" class="pill pill-muted">Verdict: --</span>
+                            <button id="copy-slack-summary-btn" type="button" class="btn btn-secondary btn-sm">Copy Slack Update</button>
+                            <button id="copy-md-summary-btn" type="button" class="btn btn-secondary btn-sm">Copy Markdown</button>
+                            <button id="rep-print-btn" type="button" class="btn btn-secondary btn-sm">Print / PDF</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SUB-VIEW 1: IN-HOUSE REPORTING DASHBOARD -->
+                <div id="rep-view-inhouse" class="rep-subview">
+                    <div class="rep-hero-grid">
+                        <div class="card rep-donut-card">
+                            <div class="card-header">
+                                <h2>Execution Pass Rate</h2>
+                                <span id="rep-total-badge" class="pill pill-indigo">0 tests</span>
+                            </div>
+                            <div id="rep-donut-container" class="rep-donut-wrap"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h2>Sprint Workflow Stage Breakdown</h2>
+                                <span class="feature-meta" style="margin:0;">Live scenario counts &amp; latest run results</span>
+                            </div>
+                            <div id="rep-stage-bars" class="rep-stage-bars"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h2>Quality &amp; Resilience Summary</h2>
+                                <span class="feature-meta" style="margin:0;">Latest execution snapshot</span>
+                            </div>
+                            <div id="rep-quality-kpis" class="rep-kpi-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h2>Scenario Execution Results (In-House Report)</h2>
+                            <div class="header-controls">
+                                <div class="segmented" id="rep-status-filter">
+                                    <button type="button" class="seg-btn active" data-filter="ALL">All</button>
+                                    <button type="button" class="seg-btn" data-filter="SUCCESS">Passed</button>
+                                    <button type="button" class="seg-btn" data-filter="FAILED">Failed</button>
+                                    <button type="button" class="seg-btn" data-filter="PENDING">Pending</button>
+                                </div>
+                                <input id="rep-search-input" type="search" class="compact-input wide" placeholder="Search scenarios, features, tags...">
+                            </div>
+                        </div>
+                        <div id="rep-outcomes-table"></div>
+                    </div>
+                </div>
+
+                <!-- SUB-VIEW 2: SERENITY FULL INTERACTIVE REPORT (EMBEDDED) -->
+                <div id="rep-view-serenity-full" class="rep-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Serenity BDD Interactive Report (index.html)</h2>
+                                <p class="subtitle">Full living documentation, requirements tree, step screenshots, and custom sprint fields</p>
+                            </div>
+                            <div class="header-controls">
+                                <button id="rep-reload-full-btn" type="button" class="btn btn-secondary btn-sm">Reload Report</button>
+                                <a href="/reports/index.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
+                            </div>
+                        </div>
+                        <iframe id="full-report-iframe" class="report-iframe report-iframe-tall" title="Serenity Full Interactive Report"></iframe>
+                    </div>
+                </div>
+
+                <!-- SUB-VIEW 3: SERENITY SINGLE-PAGE SUMMARY (EMBEDDED) -->
+                <div id="rep-view-serenity-summary" class="rep-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Serenity Single-Page Executive Summary (serenity-summary.html)</h2>
+                                <p class="subtitle">Stakeholder-ready single-page HTML summary with Sprint Stages &amp; Elastic Test Analysts</p>
+                            </div>
+                            <div class="header-controls">
+                                <button id="refresh-report-iframe-btn" type="button" class="btn btn-secondary btn-sm">Reload Summary</button>
+                                <a href="/reports/serenity-summary.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
+                            </div>
+                        </div>
+                        <iframe id="summary-report-iframe" class="report-iframe report-iframe-tall" title="Serenity Single-Page Summary"></iframe>
+                    </div>
+                </div>
+
+                <!-- SUB-VIEW 4: STEP-BY-STEP SCREENSHOT FILMSTRIP REPLAY -->
+                <div id="rep-view-filmstrip" class="rep-subview hidden">
+                    <div id="filmstrip-card" class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Step-by-Step Screenshot Filmstrip Replay</h2>
+                                <p class="subtitle">Scrub through Serenity browser screenshots step by step like a video replay</p>
+                            </div>
+                            <div class="header-controls">
+                                <select id="filmstrip-scenario-select" class="compact-input wide">
+                                    <option value="">Select a scenario...</option>
+                                </select>
+                                <button id="filmstrip-refresh-btn" type="button" class="btn btn-secondary btn-sm">Reload</button>
+                            </div>
+                        </div>
+                        <div id="filmstrip-empty" class="empty-state">
+                            Run any browser scenario to populate step-by-step screenshots here.
+                        </div>
+                        <div id="filmstrip-player" class="filmstrip-player hidden">
+                            <div class="filmstrip-stage">
+                                <img id="filmstrip-img" class="filmstrip-img" alt="Scenario step screenshot">
+                            </div>
+                            <div class="filmstrip-controls">
+                                <button id="filmstrip-prev-btn" type="button" class="btn btn-secondary btn-sm">&laquo; Prev</button>
+                                <button id="filmstrip-play-btn" type="button" class="btn btn-primary btn-sm">Play</button>
+                                <button id="filmstrip-next-btn" type="button" class="btn btn-secondary btn-sm">Next &raquo;</button>
+                                <input id="filmstrip-slider" type="range" min="0" max="0" value="0" class="filmstrip-slider">
+                                <span id="filmstrip-counter" class="pill pill-muted">0 / 0</span>
+                                <span id="filmstrip-step-result" class="pill pill-green">SUCCESS</span>
+                            </div>
+                            <div id="filmstrip-caption" class="summary-box" style="margin-top:8px; margin-bottom:0;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SUB-VIEW 5: AI RELEASE SIGN-OFF & TRIAGE -->
+                <div id="rep-view-signoff" class="rep-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>AI QA Release Sign-Off &amp; Sprint Triage</h2>
+                                <p class="subtitle">Separates real Product Bugs from In-Dev Backlog specs and drafts release sign-off notes</p>
+                            </div>
+                            <div class="header-controls">
+                                <select id="triage-tag-filter" class="compact-input wide">
+                                    <option value="">Scope: Full Suite</option>
+                                </select>
+                                <button id="generate-triage-btn" type="button" class="btn btn-primary btn-sm">Generate QA Sign-Off</button>
+                            </div>
+                        </div>
+                        <div id="triage-card" class="hidden">
+                            <div class="card-header">
+                                <h3>Executive Sign-Off Verdict</h3>
+                                <div class="header-controls">
+                                    <span id="triage-scope-badge" class="pill pill-indigo"></span>
+                                    <span id="triage-engine-badge" class="pill pill-muted"></span>
+                                    <span id="triage-verdict-badge" class="pill"></span>
+                                </div>
+                            </div>
+                            <p id="triage-summary" class="summary-box"></p>
+                            <div class="insight-grid">
+                                <div class="insight-box insight-indigo">
+                                    <h3>Key Findings</h3>
+                                    <ul id="triage-findings"></ul>
+                                </div>
+                                <div class="insight-box insight-red">
+                                    <h3>Defect Drafts (Product Bugs)</h3>
+                                    <ul id="triage-defects"></ul>
+                                </div>
+                                <div class="insight-box insight-amber">
+                                    <h3>Not Yet Built / Backlog Specs</h3>
+                                    <ul id="triage-unbuilt"></ul>
+                                </div>
+                                <div class="insight-box insight-amber">
+                                    <h3>Locator Maintenance Actions</h3>
+                                    <ul id="triage-maintenance"></ul>
+                                </div>
+                                <div class="insight-box insight-green">
+                                    <h3>Recommended Next Steps</h3>
+                                    <ul id="triage-next-steps"></ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+</div>
+
+<!-- ENVIRONMENT PROFILE MODAL -->
+<div id="env-modal-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal" style="padding:18px;" role="dialog" aria-label="Manage Target Environment">
+        <div class="card-header">
+            <h2>Add / Edit Target Environment</h2>
+            <button id="env-modal-close" type="button" class="icon-btn">&times;</button>
+        </div>
+        <div class="field">
+            <label for="env-name-input">Environment Name</label>
+            <input id="env-name-input" type="text" placeholder="e.g. QA — My New App">
+        </div>
+        <div class="field">
+            <label for="env-url-input">Base URL</label>
+            <input id="env-url-input" type="text" placeholder="https://qa.example.com">
+        </div>
+        <div class="form-row">
+            <div class="field">
+                <label for="env-tags-input">Default Tag Filter (Optional)</label>
+                <input id="env-tags-input" type="text" placeholder="e.g. @smoke">
+            </div>
+            <div class="field">
+                <label for="env-notes-input">Notes</label>
+                <input id="env-notes-input" type="text" placeholder="Pre-release QA cluster">
+            </div>
+        </div>
+        <div class="form-actions">
+            <button id="env-save-btn" type="button" class="btn btn-primary btn-sm">Save &amp; Switch</button>
+            <button id="env-delete-btn" type="button" class="btn btn-danger btn-sm">Delete Selected</button>
+        </div>
+    </div>
+</div>
+
+<!-- SLIDE-OUT AI QA COPILOT DRAWER -->
+<aside id="copilot-drawer" class="copilot-drawer hidden" aria-label="AI QA Copilot">
+    <div class="copilot-header">
+        <div>
+            <strong>AI QA Copilot</strong>
+            <div class="feature-meta" style="margin:0;">Grounded in live workspace, Serenity reports &amp; Grafana telemetry</div>
+        </div>
+        <button id="copilot-close-btn" type="button" class="icon-btn">&times;</button>
+    </div>
+    <div class="copilot-chips">
+        <button type="button" class="chip copilot-quick" data-q="Are we ready to release this sprint?">Release ready?</button>
+        <button type="button" class="chip copilot-quick" data-q="Which scenarios are slowest right now?">Slowest tests?</button>
+        <button type="button" class="chip copilot-quick" data-q="Summarize self-healing alerts and coverage">Healing &amp; coverage</button>
+        <button type="button" class="chip copilot-quick" data-q="How fast are our cloned analysts?">Clone speed ROI</button>
+    </div>
+    <div id="copilot-messages" class="copilot-messages">
+        <div class="copilot-msg bot">
+            Hi! I'm your embedded QA Test Analyst Copilot. Ask me about release readiness, failures, slowest scenarios, self-healing alerts, or test coverage.
+        </div>
+    </div>
+    <form id="copilot-form" class="copilot-input-bar">
+        <input id="copilot-input" type="text" placeholder="Ask about your QA run, coverage, or performance..." autocomplete="off">
+        <button id="copilot-send-btn" type="submit" class="btn btn-primary btn-sm">Ask</button>
+    </form>
+</aside>
+
+<!-- CMD+K COMMAND PALETTE MODAL -->
+<div id="cmd-palette-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal" role="dialog" aria-label="Quick Command Palette">
+        <div class="cmd-input-row">
+            <span class="cmd-search-icon">&#8984;</span>
+            <input id="cmd-palette-input" type="text" placeholder="Type a command, tab, or tag (e.g. run smoke, canvas, light mode)..." autocomplete="off">
+            <kbd class="kbd">ESC</kbd>
+        </div>
+        <div id="cmd-palette-list" class="cmd-list"></div>
+    </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/node-canvas.js"></script>
+<script src="/perf-dashboard.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

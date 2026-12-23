@@ -1,0 +1,2319 @@
+const SAMPLE_STORIES = {
+    promo: {
+        storyId: "STORY-104",
+        stage: "in-dev",
+        capability: "shopping",
+        devContext: "",
+        story: `As a logged-in SauceDemo shopper
+I want to view customer reviews and star ratings on a product detail page
+So that I can see feedback from other shoppers before buying.
+
+Acceptance Criteria:
+1. Display Average Star Rating
+- Given I am viewing a product detail page
+- When the page finishes loading
+- Then I should see the average star rating and total review count.
+
+2. Submit a New Product Review
+- Given I am viewing a product detail page
+- When I enter a rating and review comment and click Submit Review
+- Then my review appears in the reviews list.`
+    },
+    handoff: {
+        storyId: "STORY-104",
+        stage: "ready-for-qa",
+        capability: "shopping",
+        devContext: `// PR #42 Dev Handoff — Product Detail Actions
+<button data-test="add-to-cart" id="add-to-cart">Add to cart</button>
+<button data-test="remove" id="remove">Remove</button>
+<button data-test="back-to-products" id="back-to-products">Back to products</button>`,
+        story: `As a logged-in SauceDemo shopper
+I want to add and remove items from the product detail page and navigate back to products
+So that my shopping cart stays synchronized.
+
+Acceptance Criteria:
+1. Add item from product detail page
+- Given Sarah is viewing a product detail page
+- When Sarah clicks the add-to-cart button
+- Then Sarah should see the remove button visible
+
+2. Return back to products catalog
+- Given Sarah is viewing a product detail page
+- When Sarah clicks the back-to-products button
+- Then Sarah should see the product catalog`
+    },
+    auth: {
+        storyId: "STORY-201",
+        stage: "in-dev",
+        capability: "authentication",
+        devContext: "",
+        story: `As a store security administrator
+I want unauthorized or logged-out shoppers to be blocked from accessing inventory or cart pages directly
+So that storefront sessions remain secure.
+
+Acceptance Criteria:
+- Standard users can sign in and access the product catalog
+- Locked-out users receive an explicit locked-out error and cannot sign in
+- Empty username or empty password shows specific field-required errors
+- After logging out, the user is returned to the login page`
+    }
+};
+
+let workspaceData = null;
+let latestRunStatus = null;
+let latestBacklogItems = [];
+let latestImpactResult = null;
+let latestInsightsData = null;
+let envState = null;
+let repStatusFilter = "ALL";
+let filmstripScenarios = [];
+let activeFilmstrip = null;
+let filmstripFrameIdx = 0;
+let filmstripTimer = null;
+let runPollTimer = null;
+let runEventSource = null;
+let wasRunning = false;
+
+const SAMPLE_BACKLOG = `STORY-301: As a shopper I want to filter products by price under $20
+Acceptance Criteria:
+1. Apply under-$20 price filter on catalog page
+- Given Sarah is logged in as a standard user
+- When she selects the Under $20 filter
+- Then only items priced under $20 are displayed
+---
+STORY-302: As a shopper I want a promo code field at checkout
+Acceptance Criteria:
+1. Apply valid 10% discount code
+- Given Sarah is on checkout overview
+- When she enters promo code SAVE10
+- Then the order total decreases by 10%
+---
+STORY-303: As a security lead I want session timeout after inactivity
+Acceptance Criteria:
+1. Expired session redirects to login page
+- Given a shopper session has expired
+- When they open the cart page
+- Then they are redirected to the login screen with a timeout message`;
+
+function $(id) {
+    return document.getElementById(id);
+}
+
+function showToast(message, isError = false) {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.classList.toggle("error", isError);
+    toast.classList.remove("hidden");
+    setTimeout(() => toast.classList.add("hidden"), 3500);
+}
+window.showToast = showToast;
+
+function renderList(elId, items, emptyText = "None") {
+    const ul = $(elId);
+    ul.innerHTML = "";
+    const list = items && items.length ? items : [emptyText];
+    for (const item of list) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        ul.appendChild(li);
+    }
+}
+
+async function fetchJson(url, options = {}) {
+    const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options
+    });
+    const data = await res.json();
+    if (!res.ok) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+    }
+    return data;
+}
+
+async function loadWorkspace() {
+    try {
+        workspaceData = await fetchJson("/api/workspace");
+        updateHeaderAndMetrics(workspaceData);
+        renderCoverageExplorer(workspaceData);
+        renderTagSelectors(workspaceData.availableTags || []);
+        renderSprintStageBoard(workspaceData.sprintStages || [], latestRunStatus);
+        renderHealingTable(workspaceData.healingEvents || []);
+        if (window.SerenityNodeCanvas) {
+            window.SerenityNodeCanvas.updateWorkspace(workspaceData);
+        }
+        await loadInsights();
+        await loadFilmstrips();
+        await loadSchedules();
+        await loadEnvironments();
+        renderReportingHub();
+    } catch (err) {
+        showToast("Failed to load workspace: " + err.message, true);
+    }
+}
+window.loadWorkspace = loadWorkspace;
+
+function updateHeaderAndMetrics(data) {
+    const aiPill = $("ai-status-pill");
+    if (data.geminiConfigured) {
+        aiPill.textContent = `Gemini Free Tier Active (${data.geminiModel})`;
+        aiPill.className = "pill pill-green";
+    } else {
+        aiPill.textContent = "Local Mode (set GEMINI_API_KEY for AI)";
+        aiPill.className = "pill pill-amber";
+    }
+
+    const totalScenarios = data.features.reduce((sum, f) => sum + f.scenarios.length, 0);
+    $("metric-features").textContent = data.features.length;
+    $("metric-scenarios").textContent = totalScenarios;
+    $("metric-steps").textContent = data.stepPatterns.length;
+    if ($("nav-badge-features")) {
+        $("nav-badge-features").textContent = data.features.length;
+    }
+
+    const run = data.latestRun;
+    const repBadge = $("nav-badge-report");
+    if (run.total > 0) {
+        const pendingSuffix = run.pending > 0 ? ` (${run.pending}p)` : "";
+        $("metric-run").textContent = `${run.passed}/${run.total}${pendingSuffix}`;
+        const pct = Math.round((run.passed / run.total) * 100);
+        if (repBadge) {
+            repBadge.textContent = (run.failed + run.broken) > 0
+                ? `${run.failed + run.broken} fail` : `${pct}%`;
+            repBadge.className = "nav-badge "
+                + ((run.failed + run.broken) > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+        }
+    } else {
+        $("metric-run").textContent = "Idle";
+        if (repBadge) {
+            repBadge.textContent = "--";
+            repBadge.className = "nav-badge";
+        }
+    }
+    const healCount = (data.healingEvents || []).length;
+    $("metric-healing").textContent = healCount;
+    const healBadge = $("nav-badge-healing");
+    if (healBadge) {
+        healBadge.textContent = healCount;
+        healBadge.classList.toggle("hidden", healCount === 0);
+    }
+
+    $("link-interactive-report").classList.toggle("hidden", !run.interactiveReportAvailable);
+    $("link-summary-report").classList.toggle("hidden", !run.singlePageReportAvailable);
+}
+
+function renderCoverageExplorer(data) {
+    const featuresEl = $("features-list");
+    featuresEl.innerHTML = "";
+    for (const feature of data.features) {
+        const card = document.createElement("div");
+        card.className = "feature-item";
+        const tagsHtml = feature.tags.map(t => `<span class="pill pill-indigo">${escapeHtml(t)}</span>`).join(" ");
+        const scenariosHtml = feature.scenarios.map(s => `<li>${escapeHtml(s)}</li>`).join("");
+        card.innerHTML = `
+            <h4>${escapeHtml(feature.featureTitle)}</h4>
+            <div class="feature-meta">${escapeHtml(feature.relativePath)} &bull; ${feature.scenarios.length} scenario(s)</div>
+            <div>${tagsHtml}</div>
+            <ul>${scenariosHtml}</ul>
+        `;
+        featuresEl.appendChild(card);
+    }
+
+    renderStepList(data.stepPatterns, $("step-search").value);
+}
+
+function renderStepList(patterns, filterText = "") {
+    const stepsEl = $("steps-list");
+    stepsEl.innerHTML = "";
+    const query = filterText.trim().toLowerCase();
+    const filtered = patterns.filter(p =>
+        !query || p.expression.toLowerCase().includes(query) || p.keyword.toLowerCase().includes(query)
+    );
+    for (const step of filtered) {
+        const row = document.createElement("div");
+        row.className = "step-item";
+        const badgeClass = step.keyword === "Given" ? "pill-indigo"
+            : step.keyword === "When" ? "pill-amber" : "pill-green";
+        row.innerHTML = `
+            <span class="step-code"><span class="pill ${badgeClass}">@${escapeHtml(step.keyword)}</span> ${escapeHtml(step.expression)}</span>
+            <span class="feature-meta">${escapeHtml(step.sourceFile)}</span>
+        `;
+        stepsEl.appendChild(row);
+    }
+}
+
+function renderSprintStageBoard(stages, runStatus) {
+    const board = $("sprint-stage-board");
+    if (!board) {
+        return;
+    }
+    board.innerHTML = "";
+    const isRunning = runStatus && runStatus.running;
+    const included = (runStatus && runStatus.includedStages) || [];
+    const excluded = (runStatus && runStatus.excludedStages) || [];
+
+    for (const stage of stages) {
+        const card = document.createElement("div");
+        const inScope = isRunning && included.includes(stage.key);
+        const isExcluded = (isRunning && excluded.includes(stage.key))
+            || (!isRunning && stage.key === "in_dev" && !$("run-include-pending").checked);
+        card.className = `stage-card stage-${stage.key}`
+            + (inScope ? " stage-active-run" : "")
+            + (isExcluded ? " stage-excluded" : "");
+
+        let statusBadge = "";
+        if (inScope) {
+            statusBadge = `<span class="pill pill-indigo">Running in Scope</span>`;
+        } else if (isExcluded) {
+            statusBadge = `<span class="pill pill-muted">Excluded by Default</span>`;
+        } else {
+            statusBadge = `<span class="pill pill-green">In Default Suite</span>`;
+        }
+
+        const featuresHtml = (stage.featureTitles || [])
+            .slice(0, 4)
+            .map(title => `<li>${escapeHtml(title)}</li>`)
+            .join("");
+
+        card.innerHTML = `
+            <div class="stage-card-top">
+                <h4>${escapeHtml(stage.label)}</h4>
+                ${statusBadge}
+            </div>
+            <p class="stage-desc">${escapeHtml(stage.description)}</p>
+            <div class="stage-counts">
+                <span class="pill pill-muted">${stage.totalScenarios} scenario(s)</span>
+                ${stage.latestPassed > 0 ? `<span class="pill pill-green">${stage.latestPassed} passed</span>` : ""}
+                ${stage.latestFailed > 0 ? `<span class="pill pill-red">${stage.latestFailed} failed</span>` : ""}
+                ${stage.latestPending > 0 ? `<span class="pill pill-amber">${stage.latestPending} pending</span>` : ""}
+            </div>
+            <ul class="stage-features">${featuresHtml || "<li>No features in this stage yet</li>"}</ul>
+            <div class="stage-card-footer">
+                <code>${escapeHtml(stage.tagName)}</code>
+                <button type="button" class="chip run-stage-btn" data-stage-tag="${escapeHtml(stage.tagName)}"
+                    data-include-pending="${stage.key === "in_dev"}">Filter Stage</button>
+            </div>
+        `;
+        board.appendChild(card);
+    }
+
+    board.querySelectorAll(".run-stage-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            $("run-tags").value = btn.dataset.stageTag;
+            if (btn.dataset.includePending === "true") {
+                $("run-include-pending").checked = true;
+            }
+            showToast("Runner filtered to " + btn.dataset.stageTag);
+        });
+    });
+}
+
+function formatDuration(seconds) {
+    const mins = String(Math.floor((seconds || 0) / 60)).padStart(2, "0");
+    const secs = String((seconds || 0) % 60).padStart(2, "0");
+    return `${mins}:${secs}`;
+}
+
+function renderTagSelectors(tags) {
+    const chipsEl = $("runner-tag-chips");
+    chipsEl.innerHTML = "";
+    for (const tag of tags.slice(0, 10)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chip";
+        btn.textContent = tag;
+        btn.addEventListener("click", () => {
+            $("run-tags").value = tag;
+        });
+        chipsEl.appendChild(btn);
+    }
+
+    const triageSelect = $("triage-tag-filter");
+    const previousValue = triageSelect.value;
+    triageSelect.innerHTML = `<option value="">Scope: Full Suite</option>`;
+    for (const tag of tags) {
+        const opt = document.createElement("option");
+        opt.value = tag;
+        opt.textContent = `Sprint / Tag: ${tag}`;
+        triageSelect.appendChild(opt);
+    }
+    triageSelect.value = previousValue;
+}
+
+function renderHealingTable(events) {
+    const container = $("healing-table-container");
+    if (!events.length) {
+        container.innerHTML = `<div class="empty-state">No self-healing events recorded yet. Run the <code>@self-healing</code> tag in the Test Runner tab to see live locator recovery here.</div>`;
+        return;
+    }
+
+    const rows = events.map((e, idx) => {
+        const badgeClass = e.strategy === "GEMINI_AI" ? "pill-indigo"
+            : e.strategy === "FALLBACK_LOCATOR" ? "pill-green" : "pill-amber";
+        return `
+            <tr>
+                <td><strong>${escapeHtml(e.targetName)}</strong></td>
+                <td><code>${escapeHtml(e.failedLocator)}</code></td>
+                <td><code>${escapeHtml(e.healedLocator)}</code></td>
+                <td><span class="pill ${badgeClass}">${escapeHtml(e.strategy)}</span></td>
+                <td>${Math.round(e.confidence * 100)}%</td>
+                <td>
+                    <button type="button" class="chip preview-fix-btn" data-heal-idx="${idx}">
+                        Preview &amp; Fix Code
+                    </button>
+                </td>
+            </tr>
+        `;
+    }).join("");
+
+    container.innerHTML = `
+        <table>
+            <thead>
+                <tr>
+                    <th>Target</th>
+                    <th>Broken Locator</th>
+                    <th>Healed Locator</th>
+                    <th>Strategy</th>
+                    <th>Confidence</th>
+                    <th>Auto-Patch</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+
+    container.querySelectorAll(".preview-fix-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const evt = events[Number(btn.dataset.healIdx)];
+            if (evt) {
+                handlePreviewLocatorFix(evt);
+            }
+        });
+    });
+}
+
+async function handlePreviewLocatorFix(evt) {
+    const panel = $("patch-preview-panel");
+    try {
+        const preview = await fetchJson("/api/healing/preview-fix", {
+            method: "POST",
+            body: JSON.stringify({
+                targetName: evt.targetName,
+                failedLocator: evt.failedLocator,
+                healedLocator: evt.healedLocator
+            })
+        });
+        panel.classList.remove("hidden");
+        if (!preview.found) {
+            panel.innerHTML = `<p class="status-text">${escapeHtml(preview.note)}</p>`;
+            return;
+        }
+        panel.innerHTML = `
+            <div class="card-header" style="margin-bottom: 6px;">
+                <strong>Patch Preview: ${escapeHtml(preview.relativePath)}:${preview.lineNumber}</strong>
+                <div class="header-controls">
+                    <button type="button" id="copy-commit-msg-btn" class="chip">Copy Commit Message</button>
+                    <button type="button" id="apply-locator-fix-btn" class="btn btn-success">Apply Fix to Code</button>
+                </div>
+            </div>
+            <p class="subtitle">${escapeHtml(preview.note)}</p>
+            <div class="diff-block">
+                <div class="diff-line diff-del">- ${escapeHtml(preview.beforeLine)}</div>
+                <div class="diff-line diff-add">+ ${escapeHtml(preview.afterLine)}</div>
+            </div>
+            <div class="feature-meta">Suggested commit: <code>${escapeHtml(preview.commitMessage)}</code></div>
+        `;
+        $("copy-commit-msg-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText(preview.commitMessage);
+            showToast("Copied Git commit message!");
+        });
+        $("apply-locator-fix-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/healing/apply-fix", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        targetName: evt.targetName,
+                        failedLocator: evt.failedLocator,
+                        healedLocator: evt.healedLocator
+                    })
+                });
+                showToast(res.message);
+                panel.classList.add("hidden");
+            } catch (err) {
+                showToast("Could not apply patch: " + err.message, true);
+            }
+        });
+    } catch (err) {
+        showToast("Preview failed: " + err.message, true);
+    }
+}
+
+async function handleScanLiveUrl() {
+    const url = $("story-url").value.trim();
+    if (!url) {
+        showToast("Enter a Target App URL first.", true);
+        return;
+    }
+    const btn = $("scan-live-url-btn");
+    btn.disabled = true;
+    btn.textContent = "Scanning live DOM...";
+    try {
+        const res = await fetchJson("/api/inspect-url", {
+            method: "POST",
+            body: JSON.stringify({
+                url,
+                loginAsStandardUser: $("inspect-login-checkbox").checked
+            })
+        });
+        $("story-dev-context").value = res.devContextSnippet || "";
+        $("story-stage").value = "ready-for-qa";
+        showToast(res.message + " — switched to Stage 2 (Ready in QA)!");
+    } catch (err) {
+        showToast("Live scan failed: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Scan Live QA Page";
+    }
+}
+
+async function handleAnalyzeStory(event) {
+    event.preventDefault();
+    const story = $("story-input").value.trim();
+    if (!story) {
+        showToast("Please paste a user story or click a sample first.", true);
+        return;
+    }
+
+    const scalingMode = $("analyst-team-mode").value || "auto";
+    const simulateSurge = $("story-simulate-surge").checked;
+    const analystCount = scalingMode === "2" ? 2 : (scalingMode === "1" ? 1 : 0);
+    const btn = $("analyze-btn");
+    btn.disabled = true;
+    $("analyze-status").textContent = scalingMode === "2" || simulateSurge
+        ? "Spinning up 2 full-stack Test Analysts to divide & analyze in parallel..."
+        : (scalingMode === "auto"
+            ? "Evaluating workload complexity & dispatching Elastic Test Analyst(s)..."
+            : "Analyst 1 (Alex) is reviewing requirements & existing coverage...");
+
+    try {
+        const result = await fetchJson("/api/analyze-story", {
+            method: "POST",
+            body: JSON.stringify({
+                story,
+                capability: $("story-capability").value.trim(),
+                targetUrl: $("story-url").value.trim(),
+                storyId: $("story-id").value.trim(),
+                stage: $("story-stage").value,
+                devContext: $("story-dev-context").value.trim(),
+                analystCount,
+                analystOneRole: $("analyst-one-role").value,
+                analystTwoRole: $("analyst-two-role").value,
+                scalingMode,
+                simulateSurge
+            })
+        });
+
+        $("analysis-empty").classList.add("hidden");
+        $("analysis-output").classList.remove("hidden");
+        $("gherkin-card").classList.remove("hidden");
+
+        $("analysis-engine-badge").textContent = result.engine;
+        const usedGemini = result.engine.includes("Gemini");
+        $("analysis-engine-badge").className = usedGemini ? "pill pill-green" : "pill pill-amber";
+
+        const fallbackBanner = $("analysis-fallback-banner");
+        if (!usedGemini) {
+            fallbackBanner.textContent = "Used Local Analyzer — " + result.engine
+                + ". Ensure GEMINI_API_KEY is exported in the terminal running ./start-analyst-app.sh.";
+            fallbackBanner.classList.remove("hidden");
+        } else {
+            fallbackBanner.classList.add("hidden");
+        }
+
+        renderScalingBanner("story-scaling-banner", result.scalingDecision);
+        renderTeamContributions(result.teamContributions || [], result.scalingDecision);
+
+        $("analyst-summary").textContent = result.analystSummary;
+        renderList("list-existing", result.existingCoverage);
+        renderList("list-gaps", result.coverageGaps);
+        renderList("list-risks", result.riskAreas);
+        renderList("list-questions", result.clarifyingQuestions);
+        renderList("list-dev-contract", result.devTestabilityContract,
+            "No new data-test or API contract hooks required.");
+
+        $("save-capability").value = result.recommendedCapability;
+        $("save-filename").value = result.recommendedFilename;
+        $("gherkin-editor").value = result.featureContent;
+
+        renderList("list-reused-steps", result.reusedSteps, "No existing steps matched");
+        renderList("list-new-steps", result.newStepsNeeded, "100% Runnable Now — all steps already exist!");
+
+        if (result.stepDefinitionJava && result.stepDefinitionJava.trim()) {
+            $("steps-gen-card").classList.remove("hidden");
+            $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
+            $("steps-editor").value = result.stepDefinitionJava;
+        } else {
+            $("steps-gen-card").classList.add("hidden");
+            $("steps-editor").value = "";
+        }
+
+        $("analyze-status").textContent = "Analysis complete.";
+    } catch (err) {
+        $("analyze-status").textContent = "";
+        showToast("Analysis failed: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function renderScalingBanner(elId, decision) {
+    const banner = $(elId);
+    if (!banner) {
+        return;
+    }
+    if (!decision) {
+        banner.classList.add("hidden");
+        banner.innerHTML = "";
+        return;
+    }
+    banner.classList.remove("hidden", "auto-scaled", "solo");
+    let badgeText = "1 Analyst Active";
+    let badgeClass = "pill-muted";
+    if (decision.autoScaled) {
+        banner.classList.add("auto-scaled");
+        badgeText = "AUTO-SCALED -> 2 ANALYSTS";
+        badgeClass = "pill-indigo";
+    } else if (decision.analystsActive >= 2) {
+        badgeText = "2 ANALYSTS (MANUAL)";
+        badgeClass = "pill-green";
+    } else {
+        banner.classList.add("solo");
+        badgeText = "1 ANALYST (SOLO)";
+        badgeClass = "pill-muted";
+    }
+    banner.innerHTML = `
+        <span><strong>Elastic Scaling:</strong> ${escapeHtml(decision.reason)}</span>
+        <span class="pill ${badgeClass}">${badgeText} &bull; Load ${decision.workloadScore}/100</span>
+    `;
+}
+
+function renderTeamContributions(contributions, decision) {
+    const panel = $("team-division-panel");
+    if (!contributions || !contributions.length) {
+        panel.classList.add("hidden");
+        panel.innerHTML = "";
+        return;
+    }
+    panel.classList.remove("hidden");
+    panel.innerHTML = "";
+
+    for (const c of contributions) {
+        const card = document.createElement("div");
+        card.className = `analyst-card ${c.analystId === "A2" ? "analyst-a2" : "analyst-a1"}`;
+        const scenariosHtml = (c.scenarios || [])
+            .map(s => `<li>${escapeHtml(s)}</li>`)
+            .join("");
+        const timeText = c.durationMs >= 1000
+            ? `${(c.durationMs / 1000).toFixed(1)}s`
+            : `${c.durationMs}ms`;
+        const jumpInTag = c.analystId === "A2" && decision && decision.autoScaled
+            ? `<span class="pill pill-amber">Auto-Spun Up</span> `
+            : "";
+        card.innerHTML = `
+            <div class="analyst-card-header">
+                <div>
+                    <span class="analyst-avatar">${escapeHtml(c.analystId)}</span>
+                    <strong>${escapeHtml(c.analystName)}</strong>
+                </div>
+                <div>${jumpInTag}<span class="pill pill-muted">${c.scenariosAuthored} scenario(s) &bull; ${timeText}</span></div>
+            </div>
+            <div class="feature-meta">${escapeHtml(c.specialty)}</div>
+            <p class="analyst-scope"><strong>Assigned:</strong> ${escapeHtml(c.assignedScope)}</p>
+            <ul class="analyst-scenarios">${scenariosHtml || "<li>Review findings only</li>"}</ul>
+        `;
+        panel.appendChild(card);
+    }
+
+    if (contributions.length === 1) {
+        const standby = document.createElement("div");
+        standby.className = "analyst-card analyst-standby";
+        standby.innerHTML = `
+            <div class="analyst-card-header">
+                <div>
+                    <span class="analyst-avatar" style="background: #475569;">A2</span>
+                    <strong>Sam (Analyst 2)</strong>
+                </div>
+                <span class="pill pill-muted">Standby</span>
+            </div>
+            <div class="feature-meta">Full-Stack Test Analyst (Ready to jump in)</div>
+            <p class="analyst-scope">Workload was manageable by Analyst 1. Tick <em>Simulate Workload Surge</em> or paste a larger multi-AC story to watch Sam auto-spin up in parallel.</p>
+        `;
+        panel.appendChild(standby);
+    }
+}
+
+async function handleSaveFeature() {
+    const capability = $("save-capability").value.trim();
+    const filename = $("save-filename").value.trim();
+    const content = $("gherkin-editor").value;
+
+    try {
+        const res = await fetchJson("/api/features/save", {
+            method: "POST",
+            body: JSON.stringify({ capability, filename, content })
+        });
+        showToast("Saved feature to " + res.path);
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Could not save feature: " + err.message, true);
+    }
+}
+
+async function handleSaveSteps() {
+    const className = $("save-step-class").value.trim();
+    const content = $("steps-editor").value;
+
+    try {
+        const res = await fetchJson("/api/steps/save", {
+            method: "POST",
+            body: JSON.stringify({ className, content })
+        });
+        showToast("Saved step definitions to " + res.path);
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Could not save step definitions: " + err.message, true);
+    }
+}
+
+async function handleStartRun(event) {
+    event.preventDefault();
+    try {
+        const status = await fetchJson("/api/runs/start", {
+            method: "POST",
+            body: JSON.stringify({
+                browser: $("run-browser").value,
+                tags: $("run-tags").value.trim(),
+                healingStrategy: $("run-healing").value,
+                headless: $("run-headless").checked,
+                includePending: $("run-include-pending").checked,
+                strictFeatures: $("run-strict-features").checked,
+                analystMode: $("run-analyst-mode").value,
+                simulateSurge: $("run-simulate-surge").checked,
+                autoCloneAfterSeconds: Number($("run-sla-seconds").value) || 12,
+                maxAnalysts: Number($("run-max-analysts").value) || 3,
+                viewport: $("run-viewport") ? $("run-viewport").value : "desktop",
+                webhookUrl: $("run-webhook-url") ? $("run-webhook-url").value.trim() : ""
+            })
+        });
+        renderRunStatus(status);
+        if (!runEventSource) {
+            startPollingRun();
+        }
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function handleCloneAnalystNow() {
+    try {
+        const status = await fetchJson("/api/runs/clone", { method: "POST" });
+        renderRunStatus(status);
+        showToast("Cloned a new full-stack Test Analyst into the live queue!");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function handleStopRun() {
+    try {
+        const status = await fetchJson("/api/runs/stop", { method: "POST" });
+        renderRunStatus(status);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function startPollingRun() {
+    if (runPollTimer) {
+        clearInterval(runPollTimer);
+    }
+    runPollTimer = setInterval(async () => {
+        try {
+            const status = await fetchJson("/api/runs/status");
+            renderRunStatus(status);
+            if (!status.running) {
+                clearInterval(runPollTimer);
+                runPollTimer = null;
+                await loadWorkspace();
+                if ($("full-report-iframe") && $("full-report-iframe").dataset.loaded) {
+                    $("full-report-iframe").src = "/reports/index.html?t=" + Date.now();
+                }
+                if ($("summary-report-iframe") && $("summary-report-iframe").dataset.loaded) {
+                    $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
+                }
+            }
+        } catch (err) {
+            clearInterval(runPollTimer);
+            runPollTimer = null;
+        }
+    }, 900);
+}
+
+function renderRunStatus(status) {
+    latestRunStatus = status;
+    $("start-run-btn").disabled = status.running;
+    $("stop-run-btn").disabled = !status.running;
+    $("clone-analyst-btn").disabled = !status.canCloneNow;
+    $("run-command-preview").textContent = status.command || "";
+
+    const pill = $("run-status-pill");
+    const bar = $("run-progress-bar");
+    const pct = Math.max(0, Math.min(100, status.progressPercent || 0));
+    bar.style.width = `${pct}%`;
+    bar.className = "progress-fill";
+
+    if (status.running) {
+        pill.textContent = "Running...";
+        pill.className = "pill pill-amber";
+        bar.classList.add("running");
+    } else if (status.exitCode === 0) {
+        pill.textContent = "Passed (exit 0)";
+        pill.className = "pill pill-green";
+        bar.classList.add("success");
+    } else if (status.exitCode !== null && status.exitCode !== undefined) {
+        pill.textContent = `Failed (exit ${status.exitCode})`;
+        pill.className = "pill pill-red";
+        bar.classList.add("failed");
+    } else {
+        pill.textContent = "Idle";
+        pill.className = "pill pill-muted";
+    }
+
+    $("run-phase-label").textContent = status.phase || "Idle — ready to execute";
+    $("run-current-scenario").textContent = status.currentScenario
+        ? `Current scenario: ${status.currentScenario}` : "";
+    $("run-percent-label").textContent = `${pct}%`;
+    $("run-elapsed-label").textContent = formatDuration(status.elapsedSeconds || 0);
+
+    const expected = status.expectedScenarios || 0;
+    const completed = status.completedScenarios || 0;
+    $("counter-completed").textContent = `Scenarios: ${completed} / ${expected}`;
+    $("counter-passed").textContent = `Passed: ${status.passedScenarios || 0}`;
+    $("counter-failed").textContent = `Failed: ${status.failedScenarios || 0}`;
+    $("counter-pending").textContent = `Pending / Skipped: ${status.pendingScenarios || 0}`;
+    $("counter-queue").textContent = `Queue: ${status.queueRemaining || 0} / ${status.queueTotal || 0} batches`;
+    $("counter-eta").textContent = status.running && status.estimatedRemainingSeconds > 0
+        ? `Est. ETA: ~${status.estimatedRemainingSeconds}s`
+        : "Est. ETA: --";
+    $("counter-analysts").textContent = `Analysts: ${status.activeAnalysts || 0} / ${status.maxAnalysts || 3}`;
+
+    updateLiveRunDock(status, pct);
+    renderScalingBanner("runner-scaling-banner", status.scalingDecision);
+    renderScalingTimeline(status.scalingTimeline || []);
+    renderAnalystLanes(status.analystLanes || []);
+    if (window.SerenityNodeCanvas) {
+        window.SerenityNodeCanvas.updateRun(status);
+    }
+
+    if (workspaceData) {
+        renderSprintStageBoard(workspaceData.sprintStages || [], status);
+    }
+
+    if (status.logs && status.logs.length) {
+        const pre = $("run-console");
+        pre.textContent = status.logs.join("\n");
+        pre.scrollTop = pre.scrollHeight;
+    }
+}
+
+async function handleGenerateTriage() {
+    const btn = $("generate-triage-btn");
+    btn.disabled = true;
+    btn.textContent = "Generating QA Sign-Off...";
+    try {
+        const tagFilter = $("triage-tag-filter").value;
+        const report = await fetchJson("/api/triage", {
+            method: "POST",
+            body: JSON.stringify({ tagFilter })
+        });
+        $("triage-card").classList.remove("hidden");
+        $("triage-scope-badge").textContent = report.scopeLabel || "Full Suite";
+        $("triage-engine-badge").textContent = report.engine;
+        $("triage-engine-badge").className = report.engine.startsWith("Gemini")
+            ? "pill pill-green" : "pill pill-amber";
+
+        const verdictEl = $("triage-verdict-badge");
+        verdictEl.textContent = report.verdict;
+        verdictEl.className = report.verdict === "GO" ? "pill pill-green"
+            : report.verdict === "NO-GO" ? "pill pill-red" : "pill pill-amber";
+
+        $("triage-summary").textContent = report.executiveSummary;
+        renderList("triage-findings", report.keyFindings);
+        renderList("triage-defects", report.defectDrafts, "No failing scenarios—zero product bugs to log.");
+        renderList("triage-unbuilt", report.unbuiltFeatures, "All executed scenarios are implemented.");
+        renderList("triage-maintenance", report.locatorMaintenanceActions, "No stale locators detected.");
+        renderList("triage-next-steps", report.nextSteps);
+    } catch (err) {
+        showToast("Triage failed: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Generate QA Triage & Release Sign-Off";
+    }
+}
+
+function renderScalingTimeline(events) {
+    const el = $("runner-scaling-timeline");
+    if (!el) {
+        return;
+    }
+    if (!events || !events.length) {
+        el.classList.add("hidden");
+        el.innerHTML = "";
+        return;
+    }
+    el.classList.remove("hidden");
+    el.innerHTML = events.map(evt => {
+        const isClone = evt.toLowerCase().includes("clon");
+        return `<div class="scaling-timeline-item ${isClone ? "clone-event" : ""}">`
+            + `<span>${isClone ? "⚡" : "•"}</span><span>${escapeHtml(evt)}</span></div>`;
+    }).join("");
+}
+
+function renderAnalystLanes(lanes) {
+    const container = $("runner-analyst-lanes");
+    if (!container) {
+        return;
+    }
+    container.innerHTML = "";
+    for (const lane of lanes) {
+        const isStandby = lane.status === "Standby";
+        const isSpunUp = lane.clonedAtRuntime || lane.status.includes("Cloned") || lane.status.includes("Auto-Spun Up");
+        const badgeClass = lane.status === "Completed" ? "pill-green"
+            : isSpunUp ? "pill-amber"
+            : isStandby ? "pill-muted" : "pill-indigo";
+
+        const card = document.createElement("div");
+        card.className = `lane-card ${lane.analystId !== "A1" ? "lane-a2" : "lane-a1"}`
+            + (isStandby ? " lane-standby" : "")
+            + (isSpunUp && lane.status !== "Completed" ? " lane-spun-up" : "");
+        card.innerHTML = `
+            <div class="lane-header">
+                <strong>${escapeHtml(lane.name)}</strong>
+                <span class="pill ${badgeClass}">${escapeHtml(lane.status)}</span>
+            </div>
+            <div class="lane-meta">
+                <span>Browser workers: <strong>${lane.browserThreads}</strong></span>
+                <span>Completed: <strong>${lane.completedScenarios}</strong></span>
+            </div>
+            <div class="lane-task">${escapeHtml(lane.currentTask || "Ready")}</div>
+        `;
+        container.appendChild(card);
+    }
+}
+
+async function handleRerunFailed() {
+    try {
+        const status = await fetchJson("/api/runs/rerun-failed", {
+            method: "POST",
+            body: JSON.stringify({
+                browser: $("run-browser").value,
+                tags: "",
+                healingStrategy: $("run-healing").value,
+                headless: $("run-headless").checked,
+                includePending: false,
+                strictFeatures: $("run-strict-features").checked,
+                analystMode: $("run-analyst-mode").value,
+                simulateSurge: $("run-simulate-surge").checked,
+                autoCloneAfterSeconds: Number($("run-sla-seconds").value) || 12,
+                maxAnalysts: Number($("run-max-analysts").value) || 3
+            })
+        });
+        document.querySelector('.tab[data-tab="runner"]').click();
+        renderRunStatus(status);
+        startPollingRun();
+        showToast("Re-running failed scenarios only!");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function loadInsights() {
+    try {
+        const data = await fetchJson("/api/insights");
+        latestInsightsData = data;
+        renderFailureDebugger(data.failures || []);
+        renderHistoryInsights(data.history || {});
+        renderQualityGates(data.quality || {});
+        if (window.SerenityNodeCanvas) {
+            window.SerenityNodeCanvas.updateInsights(data);
+        }
+        renderReportingHub();
+    } catch (err) {
+        // Non-blocking
+    }
+}
+
+function renderFailureDebugger(failures) {
+    const el = $("failure-debugger-container");
+    if (!el) {
+        return;
+    }
+    if (!failures.length) {
+        el.innerHTML = `<div class="empty-state">Zero failed scenarios in the latest run! When a test fails, its screenshot, root-cause diagnosis, and ready-to-copy Jira/GitHub bug ticket appear here.</div>`;
+        return;
+    }
+    el.innerHTML = "";
+    failures.forEach((f, idx) => {
+        const card = document.createElement("div");
+        card.className = "failure-card";
+        const thumb = f.screenshotUrl
+            ? `<a href="${escapeHtml(f.screenshotUrl)}" target="_blank"><img class="failure-thumb" src="${escapeHtml(f.screenshotUrl)}" alt="Failure screenshot"></a>`
+            : "";
+        card.innerHTML = `
+            <div class="failure-card-grid">
+                <div>
+                    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:6px;">
+                        <strong>${escapeHtml(f.scenarioName)}</strong>
+                        <span class="pill pill-red">${escapeHtml(f.rootCauseCategory)}</span>
+                        <span class="pill pill-amber">Severity: ${escapeHtml(f.severity)}</span>
+                    </div>
+                    <p class="subtitle">${escapeHtml(f.explanation)}</p>
+                    <p style="font-size:12px; margin:6px 0;"><strong>Fix:</strong> ${escapeHtml(f.recommendedFix)}</p>
+                    <pre class="code-editor" style="margin:6px 0; max-height:90px; overflow:auto;">${escapeHtml(f.errorMessage)}</pre>
+                    <button type="button" class="chip copy-ticket-btn" data-idx="${idx}">Copy Jira / GitHub Bug Ticket</button>
+                </div>
+                ${thumb}
+            </div>
+        `;
+        el.appendChild(card);
+    });
+    el.querySelectorAll(".copy-ticket-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const ticket = failures[Number(btn.dataset.idx)].jiraMarkdownTicket;
+            await navigator.clipboard.writeText(ticket);
+            showToast("Copied formatted Bug Ticket to clipboard!");
+        });
+    });
+}
+
+function renderHistoryInsights(history) {
+    const runs = history.runs || [];
+    if ($("nav-badge-runs")) {
+        $("nav-badge-runs").textContent = runs.length;
+    }
+    const benchmark = history.speedBenchmark;
+    if ($("speed-benchmark-summary")) {
+        $("speed-benchmark-summary").textContent = benchmark ? benchmark.summary : "No runs recorded yet.";
+    }
+
+    const chart = $("history-chart");
+    const tableEl = $("history-table-container");
+    if (chart && tableEl) {
+        if (!runs.length) {
+            chart.innerHTML = `<span class="status-text">Run a test suite to populate pass-rate &amp; speed trends.</span>`;
+            tableEl.innerHTML = "";
+        } else {
+            const recent = runs.slice(-12);
+            const maxDur = Math.max(1, ...recent.map(r => r.durationSeconds || 1));
+            chart.innerHTML = recent.map(r => {
+                const h = Math.max(12, Math.round(((r.durationSeconds || 1) / maxDur) * 75));
+                const cls = r.failed > 0 ? "history-bar has-fail" : "history-bar";
+                return `<div class="history-bar-col" title="${r.passed}/${r.totalScenarios} passed | ${r.durationSeconds}s | ${r.analystsUsed} analyst(s)">
+                    <span class="history-bar-label">${r.durationSeconds}s</span>
+                    <div class="${cls}" style="height:${h}px;"></div>
+                    <span class="history-bar-label">${r.analystsUsed}A</span>
+                </div>`;
+            }).join("");
+
+            const rows = recent.slice().reverse().slice(0, 6).map(r => `
+                <tr>
+                    <td>${escapeHtml((r.timestamp || "").replace("T", " ").slice(0, 19))}</td>
+                    <td>${r.passed} / ${r.totalScenarios}</td>
+                    <td>${r.durationSeconds}s</td>
+                    <td>${r.analystsUsed} (${r.clonesSpawned} clone)</td>
+                    <td>${r.healingCount}</td>
+                </tr>
+            `).join("");
+            tableEl.innerHTML = `<table><thead><tr><th>Time (UTC)</th><th>Pass</th><th>Duration</th><th>Analysts</th><th>Heals</th></tr></thead><tbody>${rows}</tbody></table>`;
+        }
+    }
+
+    const flakyEl = $("flaky-radar-container");
+    if (flakyEl) {
+        const flaky = history.flakyScenarios || [];
+        const latestFailed = history.latestFailedScenarios || [];
+        if (!flaky.length && !latestFailed.length) {
+            flakyEl.innerHTML = `<div class="empty-state">No flaky or failing scenarios detected across run history — rock-solid stability!</div>`;
+        } else {
+            let html = "";
+            if (flaky.length) {
+                html += `<h4>Intermittent / Flaky Scenarios</h4><ul>`
+                    + flaky.map(f => `<li><strong>${escapeHtml(f.scenarioName)}</strong> — ${f.passes} pass / ${f.failures} fail (last: ${escapeHtml(f.lastStatus)})</li>`).join("")
+                    + `</ul>`;
+            }
+            if (latestFailed.length) {
+                html += `<h4 style="margin-top:10px;">Failed in Latest Run</h4><ul>`
+                    + latestFailed.map(name => `<li>${escapeHtml(name)}</li>`).join("") + `</ul>`;
+            }
+            flakyEl.innerHTML = html;
+        }
+    }
+}
+
+function renderQualityGates(quality) {
+    const a11yEl = $("a11y-reports-container");
+    const visEl = $("visual-reports-container");
+    if (a11yEl) {
+        const list = quality.accessibilityReports || [];
+        if (!list.length) {
+            a11yEl.innerHTML = `<p class="subtitle">Not run yet. Click <strong>Run @quality Gates Now</strong> to run live WCAG 2.1 DOM audits.</p>`;
+        } else {
+            a11yEl.innerHTML = list.map(p => `
+                <div class="visual-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <strong>${escapeHtml(p.pageName)}</strong>
+                        <span class="pill ${p.criticalCount === 0 ? "pill-green" : "pill-red"}">
+                            ${p.criticalCount} critical / ${p.warningCount} warning(s)
+                        </span>
+                    </div>
+                    <div class="feature-meta">${escapeHtml(p.pageUrl)}</div>
+                    ${(p.violations || []).length
+                        ? `<ul>${p.violations.map(v => `<li>[${escapeHtml(v.severity)}] ${escapeHtml(v.message)} (${v.count})</li>`).join("")}</ul>`
+                        : `<div class="subtitle">Zero WCAG issues detected.</div>`}
+                </div>
+            `).join("");
+        }
+    }
+    if (visEl) {
+        const list = quality.visualReports || [];
+        if (!list.length) {
+            visEl.innerHTML = `<p class="subtitle">Not run yet. First run establishes visual baselines; subsequent runs compute pixel diff %.</p>`;
+        } else {
+            visEl.innerHTML = list.map(v => `
+                <div class="visual-card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                        <strong>${escapeHtml(v.pageKey)}</strong>
+                        <span class="pill ${v.status === "VISUAL_DRIFT" ? "pill-red" : "pill-green"}">
+                            ${escapeHtml(v.status)} (${v.diffPercent}%)
+                        </span>
+                    </div>
+                    <div class="subtitle">${escapeHtml(v.message)}</div>
+                    ${v.diffImageUrl ? `<img class="visual-diff-img" src="${escapeHtml(v.diffImageUrl)}?t=${Date.now()}" alt="Visual diff">` : ""}
+                    <div style="margin-top:8px;">
+                        <button type="button" class="chip accept-baseline-btn" data-key="${escapeHtml(v.pageKey)}">Accept Latest as New Baseline</button>
+                    </div>
+                </div>
+            `).join("");
+            visEl.querySelectorAll(".accept-baseline-btn").forEach(btn => {
+                btn.addEventListener("click", async () => {
+                    try {
+                        const res = await fetchJson("/api/quality/accept-baseline", {
+                            method: "POST",
+                            body: JSON.stringify({ pageKey: btn.dataset.key })
+                        });
+                        showToast(res.message);
+                    } catch (err) {
+                        showToast(err.message, true);
+                    }
+                });
+            });
+        }
+    }
+}
+
+async function handleRunQualityGates() {
+    $("run-tags").value = "@quality";
+    document.querySelector('.tab[data-tab="runner"]').click();
+    $("run-form").dispatchEvent(new Event("submit", { cancelable: true }));
+}
+
+async function handleAnalyzeBacklog() {
+    const text = $("backlog-input").value.trim();
+    if (!text) {
+        showToast("Paste backlog stories separated by '---' or click Load Sample.", true);
+        return;
+    }
+    const btn = $("analyze-backlog-btn");
+    btn.disabled = true;
+    $("backlog-status").textContent = "Alex & Sam are analyzing backlog stories in parallel...";
+    try {
+        const res = await fetchJson("/api/backlog/import", {
+            method: "POST",
+            body: JSON.stringify({
+                backlogText: text,
+                capability: $("backlog-capability").value.trim(),
+                stage: $("backlog-stage").value
+            })
+        });
+        latestBacklogItems = res.items || [];
+        $("backlog-status").textContent = res.summary;
+        $("save-all-backlog-btn").classList.toggle("hidden", !latestBacklogItems.length);
+
+        const rows = latestBacklogItems.map(item => `
+            <tr>
+                <td><span class="pill pill-indigo">${escapeHtml(item.storyId)}</span></td>
+                <td>${escapeHtml(item.assignedAnalyst)}</td>
+                <td>${escapeHtml(item.title)}</td>
+                <td><code>${escapeHtml(item.capability)}/${escapeHtml(item.filename)}</code></td>
+                <td>${item.scenariosGenerated}</td>
+                <td>${item.coverageGaps} gaps / ${item.riskAreas} risks</td>
+            </tr>
+        `).join("");
+        $("backlog-results-container").innerHTML = `
+            <table>
+                <thead><tr><th>Story</th><th>Analyst</th><th>Summary</th><th>Target Feature</th><th>Scenarios</th><th>Findings</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    } catch (err) {
+        $("backlog-status").textContent = "";
+        showToast("Backlog import failed: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function handleSaveAllBacklog() {
+    if (!latestBacklogItems.length) {
+        return;
+    }
+    let savedCount = 0;
+    for (const item of latestBacklogItems) {
+        await fetchJson("/api/features/save", {
+            method: "POST",
+            body: JSON.stringify({
+                capability: item.capability,
+                filename: item.filename,
+                content: item.featureContent
+            })
+        });
+        savedCount++;
+    }
+    showToast(`Saved ${savedCount} feature file(s) from sprint backlog!`);
+    await loadWorkspace();
+}
+
+async function handleCopyExport(format) {
+    try {
+        const res = await fetchJson("/api/export/summary");
+        const text = format === "slack" ? res.slackText : res.markdownReport;
+        await navigator.clipboard.writeText(text);
+        showToast(format === "slack"
+            ? "Copied Slack / Teams Release Update to clipboard!"
+            : "Copied Markdown QA Sign-Off Report to clipboard!");
+    } catch (err) {
+        showToast("Export failed: " + err.message, true);
+    }
+}
+
+function updateLiveRunDock(status, pct) {
+    const dock = $("live-run-dock");
+    const runDot = $("nav-dot-running");
+    const analystBadge = $("nav-badge-analysts");
+    if (runDot) {
+        runDot.classList.toggle("hidden", !status.running);
+    }
+    if (analystBadge) {
+        analystBadge.textContent = `${Math.max(1, status.activeAnalysts || 1)}A`;
+    }
+    if (!dock) {
+        return;
+    }
+    const shouldShow = status.running || (status.exitCode !== null && status.exitCode !== undefined);
+    if (!shouldShow) {
+        dock.classList.add("hidden");
+        return;
+    }
+    dock.classList.remove("hidden");
+    $("dock-dot").classList.toggle("hidden", !status.running);
+    $("dock-phase").textContent = status.phase || "Running...";
+    $("dock-scenario").textContent = status.currentScenario || "";
+    const bar = $("dock-progress-bar");
+    bar.style.width = `${pct}%`;
+    bar.className = "progress-fill " + (status.running ? "running" : (status.exitCode === 0 ? "success" : "failed"));
+    $("dock-percent").textContent = `${pct}%`;
+    $("dock-counts").textContent = `${status.passedScenarios || 0} / ${status.expectedScenarios || 0} passed`;
+    $("dock-counts").className = status.failedScenarios > 0 ? "pill pill-red" : "pill pill-green";
+    $("dock-analysts").textContent = `${Math.max(1, status.activeAnalysts || 1)} Analyst${status.activeAnalysts > 1 ? "s" : ""}`;
+    $("dock-eta").textContent = status.running && status.estimatedRemainingSeconds > 0
+        ? `ETA ~${status.estimatedRemainingSeconds}s`
+        : (status.running ? "Finishing..." : formatDuration(status.elapsedSeconds || 0));
+    $("dock-clone-btn").disabled = !status.canCloneNow;
+    $("dock-stop-btn").classList.toggle("hidden", !status.running);
+    $("dock-dismiss-btn").classList.toggle("hidden", status.running);
+}
+
+function highlightGherkin(text) {
+    return escapeHtml(text || "").split("\n").map(line => {
+        if (/^\s*#/.test(line)) {
+            return `<span class="syn-cmt">${line}</span>`;
+        }
+        if (/^\s*@/.test(line)) {
+            return line.replace(/(@[\w:-]+)/g, `<span class="syn-tag">$1</span>`);
+        }
+        let out = line.replace(
+            /^(\s*)(Feature:|Background:|Scenario Outline:|Scenario:|Examples:|Given|When|Then|And|But)/,
+            `$1<span class="syn-kw">$2</span>`
+        );
+        out = out.replace(/(&quot;[^&]*?&quot;)/g, `<span class="syn-str">$1</span>`);
+        return out;
+    }).join("\n");
+}
+
+function highlightJava(text) {
+    return escapeHtml(text || "").split("\n").map(line => {
+        if (/^\s*\/\//.test(line)) {
+            return `<span class="syn-cmt">${line}</span>`;
+        }
+        let out = line.replace(/(&quot;(?:\\.|[^&])*?&quot;)/g, `<span class="syn-str">$1</span>`);
+        out = out.replace(/(@[A-Za-z]+)/g, `<span class="syn-tag">$1</span>`);
+        out = out.replace(
+            /\b(package|import|public|private|static|final|class|void|return|new|boolean|int|long|double|String|if|else)\b/g,
+            `<span class="syn-kw">$1</span>`
+        );
+        return out;
+    }).join("\n");
+}
+
+function initThemeAndSidebar() {
+    const savedTheme = localStorage.getItem("studio-theme") || "dark";
+    applyTheme(savedTheme);
+
+    const themeBtn = $("theme-toggle-btn");
+    if (themeBtn) {
+        themeBtn.addEventListener("click", () => {
+            const current = document.documentElement.getAttribute("data-theme") || "dark";
+            applyTheme(current === "dark" ? "light" : "dark");
+        });
+    }
+
+    const collapseBtn = $("sidebar-collapse-btn");
+    const sidebar = $("studio-sidebar");
+    if (collapseBtn && sidebar) {
+        collapseBtn.addEventListener("click", () => {
+            const collapsed = sidebar.classList.toggle("collapsed");
+            collapseBtn.innerHTML = collapsed ? "&#187;" : "&#171;";
+            if (window.SerenityNodeCanvas) {
+                setTimeout(() => window.SerenityNodeCanvas.redraw(), 220);
+            }
+        });
+    }
+
+    document.querySelectorAll(".segmented[data-sync-select]").forEach(group => {
+        const selectId = group.dataset.syncSelect;
+        const selectEl = $(selectId);
+        if (!selectEl) {
+            return;
+        }
+        group.querySelectorAll(".seg-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                group.querySelectorAll(".seg-btn").forEach(b => b.classList.remove("active"));
+                btn.classList.add("active");
+                selectEl.value = btn.dataset.val;
+                selectEl.dispatchEvent(new Event("change"));
+            });
+        });
+    });
+}
+
+function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("studio-theme", theme);
+    const lbl = $("theme-toggle-label");
+    const icon = $("theme-toggle-icon");
+    if (lbl) {
+        lbl.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
+    }
+    if (icon) {
+        icon.innerHTML = theme === "dark" ? "&#9788;" : "&#9790;";
+    }
+}
+
+function initCommandPalette() {
+    const backdrop = $("cmd-palette-backdrop");
+    const input = $("cmd-palette-input");
+    const listEl = $("cmd-palette-list");
+    if (!backdrop || !input || !listEl) {
+        return;
+    }
+
+    const commands = [
+        { label: "Go to Story-to-Gherkin & Gaps", sub: "Tab 1", run: () => switchTab("workbench") },
+        { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
+        { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
+        { label: "Go to Live Node Canvas", sub: "Tab 4", run: () => switchTab("canvas") },
+        { label: "Go to Self-Healing & Failure Debugger", sub: "Tab 5", run: () => switchTab("triage") },
+        { label: "Go to Insights, Quality Gates & Backlog", sub: "Tab 6", run: () => switchTab("insights") },
+        { label: "Go to Performance Monitor (Grafana View)", sub: "Tab 7", run: () => switchTab("performance") },
+        { label: "Go to Reporting Hub (In-House & Serenity)", sub: "Tab 8", run: () => switchTab("reporting") },
+        { label: "Open Serenity Single-Page Summary in Hub", sub: "Report", run: () => {
+            switchTab("reporting");
+            switchReportingView("serenity-summary");
+        } },
+        { label: "Run HTTP Performance Load Probe (k6-style)", sub: "Perf", run: () => {
+            switchTab("performance");
+            if (window.SerenityPerfDashboard) { window.SerenityPerfDashboard.runProbe(); }
+        } },
+        { label: "Run Full Acceptance Suite", sub: "Runner", run: () => triggerTagRun("") },
+        { label: "Run @smoke Scenarios", sub: "Runner", run: () => triggerTagRun("@smoke") },
+        { label: "Run @self-healing Demo", sub: "Runner", run: () => triggerTagRun("@self-healing") },
+        { label: "Run @quality (WCAG + Visual) Gates", sub: "Quality", run: () => triggerTagRun("@quality") },
+        { label: "Re-run Failed Scenarios Only", sub: "Runner", run: () => handleRerunFailed() },
+        { label: "+ Clone Test Analyst Now (Mid-Run)", sub: "Autoscale", run: () => handleCloneAnalystNow() },
+        { label: "Expand Live Node Canvas Full View", sub: "Canvas", run: () => {
+            switchTab("canvas");
+            const btn = $("canvas-expand-btn");
+            if (btn) { btn.click(); }
+        } },
+        { label: "Toggle Dark / Light Theme", sub: "Appearance", run: () => {
+            const cur = document.documentElement.getAttribute("data-theme") || "dark";
+            applyTheme(cur === "dark" ? "light" : "dark");
+        } },
+        { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
+        { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
+        { label: "Copy Markdown QA Sign-Off Report", sub: "Export", run: () => handleCopyExport("markdown") },
+        { label: "Open Full Interactive Serenity Report", sub: "Report", run: () => window.open("/reports/index.html", "_blank") }
+    ];
+
+    let activeIdx = 0;
+    let filtered = commands;
+
+    function renderCmdList() {
+        const q = input.value.trim().toLowerCase();
+        filtered = commands.filter(c => !q || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q));
+        activeIdx = Math.min(activeIdx, Math.max(0, filtered.length - 1));
+        listEl.innerHTML = filtered.map((c, idx) => `
+            <div class="cmd-item ${idx === activeIdx ? "selected" : ""}" data-cmd-idx="${idx}">
+                <span>${escapeHtml(c.label)}</span>
+                <span class="cmd-item-sub">${escapeHtml(c.sub)}</span>
+            </div>
+        `).join("") || `<div class="empty-state" style="padding:12px;">No matching commands</div>`;
+        listEl.querySelectorAll(".cmd-item").forEach(row => {
+            row.addEventListener("click", () => {
+                const cmd = filtered[Number(row.dataset.cmdIdx)];
+                closePalette();
+                if (cmd) { cmd.run(); }
+            });
+        });
+    }
+
+    function openPalette() {
+        backdrop.classList.remove("hidden");
+        input.value = "";
+        activeIdx = 0;
+        renderCmdList();
+        input.focus();
+    }
+
+    function closePalette() {
+        backdrop.classList.add("hidden");
+    }
+
+    input.addEventListener("input", () => { activeIdx = 0; renderCmdList(); });
+    input.addEventListener("keydown", e => {
+        if (e.key === "ArrowDown") {
+            e.preventDefault();
+            activeIdx = Math.min(filtered.length - 1, activeIdx + 1);
+            renderCmdList();
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            activeIdx = Math.max(0, activeIdx - 1);
+            renderCmdList();
+        } else if (e.key === "Enter" && filtered[activeIdx]) {
+            e.preventDefault();
+            const cmd = filtered[activeIdx];
+            closePalette();
+            cmd.run();
+        } else if (e.key === "Escape") {
+            closePalette();
+        }
+    });
+
+    backdrop.addEventListener("click", e => {
+        if (e.target === backdrop) { closePalette(); }
+    });
+    window.addEventListener("keydown", e => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+            e.preventDefault();
+            if (backdrop.classList.contains("hidden")) { openPalette(); } else { closePalette(); }
+        }
+    });
+
+    const triggers = [$("cmd-palette-trigger"), $("header-cmd-btn")];
+    triggers.forEach(t => { if (t) { t.addEventListener("click", openPalette); } });
+}
+
+function switchTab(tabKey) {
+    const btn = document.querySelector(`.tab[data-tab="${tabKey}"]`);
+    if (btn) {
+        btn.click();
+    }
+}
+
+function triggerTagRun(tag) {
+    $("run-tags").value = tag;
+    switchTab("runner");
+    $("run-form").dispatchEvent(new Event("submit", { cancelable: true }));
+}
+
+function connectRunSseStream() {
+    if (typeof EventSource === "undefined") {
+        return;
+    }
+    try {
+        if (runEventSource) {
+            runEventSource.close();
+        }
+        runEventSource = new EventSource("/api/runs/stream");
+        runEventSource.onmessage = async evt => {
+            try {
+                const status = JSON.parse(evt.data);
+                const finishedNow = wasRunning && !status.running;
+                wasRunning = !!status.running;
+                renderRunStatus(status);
+                if (finishedNow) {
+                    await loadWorkspace();
+                    const iframeCard = $("inline-report-card");
+                    if (iframeCard && !iframeCard.classList.contains("hidden")) {
+                        $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
+                    }
+                }
+            } catch (ignored) {
+                // Ignore non-JSON heartbeat
+            }
+        };
+        runEventSource.onerror = () => {
+            if (runEventSource) {
+                runEventSource.close();
+                runEventSource = null;
+            }
+        };
+    } catch (ignored) {
+        runEventSource = null;
+    }
+}
+
+async function handleGenerateEdgeData() {
+    const story = $("story-input").value.trim();
+    try {
+        const ds = await fetchJson("/api/generate-test-data", {
+            method: "POST",
+            body: JSON.stringify({ story, profile: "auto" })
+        });
+        const editor = $("gherkin-editor");
+        editor.value = (editor.value.trim() + "\n\n" + ds.gherkinOutlineSnippet.trim() + "\n");
+        const view = $("gherkin-highlight-view");
+        if (view && !view.classList.contains("hidden")) {
+            view.innerHTML = highlightGherkin(editor.value);
+        }
+        showToast(ds.summary);
+    } catch (err) {
+        showToast("Edge data generation failed: " + err.message, true);
+    }
+}
+
+async function handleAnalyzeImpact() {
+    const rawDiff = $("impact-diff-input") ? $("impact-diff-input").value.trim() : "";
+    try {
+        const res = await fetchJson("/api/impact/analyze", {
+            method: "POST",
+            body: JSON.stringify({ rawDiff })
+        });
+        latestImpactResult = res;
+        const container = $("impact-results-container");
+        const hasHits = res.impactedFeatures && res.impactedFeatures.length > 0;
+        $("impact-run-btn").classList.toggle("hidden", !hasHits);
+        $("impact-canvas-btn").classList.toggle("hidden", !hasHits);
+
+        if (!hasHits) {
+            container.innerHTML = `<p class="summary-box">${escapeHtml(res.summary)}</p>`;
+            return;
+        }
+        const rows = res.impactedFeatures.map(f => `
+            <tr>
+                <td><strong>${escapeHtml(f.featureTitle)}</strong><div class="feature-meta">${escapeHtml(f.relativePath)}</div></td>
+                <td>${f.scenarioCount}</td>
+                <td><span class="pill pill-indigo">${f.score}%</span></td>
+                <td>${escapeHtml(f.reason)}</td>
+            </tr>
+        `).join("");
+        container.innerHTML = `
+            <p class="summary-box">${escapeHtml(res.summary)} Recommended tags: <code>${escapeHtml(res.recommendedTagExpression)}</code></p>
+            <table><thead><tr><th>Impacted Feature</th><th>Scenarios</th><th>Confidence</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table>
+        `;
+    } catch (err) {
+        showToast("Impact analysis failed: " + err.message, true);
+    }
+}
+
+async function loadFilmstrips() {
+    try {
+        const data = await fetchJson("/api/filmstrip");
+        filmstripScenarios = data.scenarios || [];
+        const select = $("filmstrip-scenario-select");
+        if (!select) {
+            return;
+        }
+        select.innerHTML = `<option value="">Select a scenario (${filmstripScenarios.length} available)...</option>`;
+        filmstripScenarios.forEach((s, idx) => {
+            const opt = document.createElement("option");
+            opt.value = String(idx);
+            opt.textContent = `${s.scenarioName} (${s.frames.length} frames — ${s.result})`;
+            select.appendChild(opt);
+        });
+        if (filmstripScenarios.length > 0) {
+            select.value = "0";
+            selectFilmstrip(0);
+        } else {
+            $("filmstrip-empty").classList.remove("hidden");
+            $("filmstrip-player").classList.add("hidden");
+        }
+    } catch (ignored) {
+        // Non-blocking
+    }
+}
+
+function selectFilmstrip(idx) {
+    stopFilmstripPlayback();
+    activeFilmstrip = filmstripScenarios[idx] || null;
+    if (!activeFilmstrip || !activeFilmstrip.frames.length) {
+        $("filmstrip-empty").classList.remove("hidden");
+        $("filmstrip-player").classList.add("hidden");
+        return;
+    }
+    $("filmstrip-empty").classList.add("hidden");
+    $("filmstrip-player").classList.remove("hidden");
+    filmstripFrameIdx = 0;
+    const slider = $("filmstrip-slider");
+    slider.min = "0";
+    slider.max = String(activeFilmstrip.frames.length - 1);
+    renderFilmstripFrame();
+}
+
+function renderFilmstripFrame() {
+    if (!activeFilmstrip) {
+        return;
+    }
+    const frame = activeFilmstrip.frames[filmstripFrameIdx];
+    if (!frame) {
+        return;
+    }
+    $("filmstrip-img").src = frame.imageUrl;
+    $("filmstrip-slider").value = String(filmstripFrameIdx);
+    $("filmstrip-counter").textContent = `${filmstripFrameIdx + 1} / ${activeFilmstrip.frames.length}`;
+    const resPill = $("filmstrip-step-result");
+    resPill.textContent = frame.stepResult || "STEP";
+    resPill.className = frame.stepResult === "SUCCESS" ? "pill pill-green"
+        : (frame.stepResult === "FAILURE" || frame.stepResult === "ERROR" ? "pill pill-red" : "pill pill-amber");
+    $("filmstrip-caption").textContent = `Step ${frame.index}: ${frame.stepDescription}`;
+}
+
+function stopFilmstripPlayback() {
+    if (filmstripTimer) {
+        clearInterval(filmstripTimer);
+        filmstripTimer = null;
+    }
+    if ($("filmstrip-play-btn")) {
+        $("filmstrip-play-btn").textContent = "Play";
+    }
+}
+
+async function loadSchedules() {
+    try {
+        const data = await fetchJson("/api/schedules");
+        renderSchedules(data.schedules || []);
+    } catch (ignored) {
+        // Non-blocking
+    }
+}
+
+function renderSchedules(schedules) {
+    const el = $("schedules-list-container");
+    if (!el) {
+        return;
+    }
+    if (!schedules.length) {
+        el.innerHTML = `<div class="empty-state">No recurring schedules configured yet. Add one above to run @smoke or @quality automatically.</div>`;
+        return;
+    }
+    const rows = schedules.map(s => `
+        <tr>
+            <td><strong>${escapeHtml(s.name)}</strong><div class="feature-meta">${escapeHtml(s.tags)} &bull; ${escapeHtml(s.viewport)}</div></td>
+            <td>Every ${s.intervalMinutes}m</td>
+            <td><span class="pill ${s.enabled ? "pill-green" : "pill-muted"}">${s.enabled ? "Active" : "Paused"}</span></td>
+            <td>
+                <button type="button" class="chip sched-toggle-btn" data-id="${escapeHtml(s.id)}">${s.enabled ? "Pause" : "Resume"}</button>
+                <button type="button" class="chip sched-del-btn" data-id="${escapeHtml(s.id)}">Delete</button>
+            </td>
+        </tr>
+    `).join("");
+    el.innerHTML = `<table><thead><tr><th>Schedule</th><th>Cadence</th><th>Status</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>`;
+    el.querySelectorAll(".sched-toggle-btn").forEach(b => {
+        b.addEventListener("click", async () => {
+            const res = await fetchJson("/api/schedules", {
+                method: "POST",
+                body: JSON.stringify({ action: "toggle", id: b.dataset.id })
+            });
+            renderSchedules(res.schedules || []);
+        });
+    });
+    el.querySelectorAll(".sched-del-btn").forEach(b => {
+        b.addEventListener("click", async () => {
+            const res = await fetchJson("/api/schedules", {
+                method: "POST",
+                body: JSON.stringify({ action: "delete", id: b.dataset.id })
+            });
+            renderSchedules(res.schedules || []);
+        });
+    });
+}
+
+function renderReportingHub() {
+    if (!workspaceData) {
+        return;
+    }
+    const run = workspaceData.latestRun || { total: 0, passed: 0, failed: 0, broken: 0, pending: 0, outcomes: [] };
+    const total = run.total || 0;
+    const passed = run.passed || 0;
+    const failed = (run.failed || 0) + (run.broken || 0);
+    const pending = run.pending || 0;
+    const healCount = (workspaceData.healingEvents || []).length;
+
+    const verdictPill = $("rep-verdict-pill");
+    if (verdictPill) {
+        if (total === 0) {
+            verdictPill.textContent = "Verdict: NOT RUN";
+            verdictPill.className = "pill pill-muted";
+        } else if (failed > 0) {
+            verdictPill.textContent = "Verdict: NO-GO";
+            verdictPill.className = "pill pill-red";
+        } else if (healCount > 0 || pending > 0) {
+            verdictPill.textContent = "Verdict: CONDITIONAL GO";
+            verdictPill.className = "pill pill-amber";
+        } else {
+            verdictPill.textContent = "Verdict: GO";
+            verdictPill.className = "pill pill-green";
+        }
+    }
+
+    if ($("rep-total-badge")) {
+        $("rep-total-badge").textContent = `${total} scenario(s)`;
+    }
+
+    // 1. SVG Donut Chart
+    const donutEl = $("rep-donut-container");
+    if (donutEl) {
+        const passPct = total > 0 ? Math.round((passed / total) * 100) : 0;
+        const r = 46;
+        const circ = 2 * Math.PI * r;
+        const passLen = total > 0 ? (passed / total) * circ : 0;
+        const failLen = total > 0 ? (failed / total) * circ : 0;
+        const pendLen = total > 0 ? (pending / total) * circ : 0;
+
+        donutEl.innerHTML = `
+            <svg viewBox="0 0 124 124" width="126" height="126">
+                <circle cx="62" cy="62" r="${r}" fill="none" stroke="var(--border)" stroke-width="14" />
+                <circle cx="62" cy="62" r="${r}" fill="none" stroke="#10b981" stroke-width="14"
+                        stroke-dasharray="${passLen.toFixed(1)} ${circ.toFixed(1)}"
+                        transform="rotate(-90 62 62)" />
+                <circle cx="62" cy="62" r="${r}" fill="none" stroke="#ef4444" stroke-width="14"
+                        stroke-dasharray="${failLen.toFixed(1)} ${circ.toFixed(1)}"
+                        stroke-dashoffset="${(-passLen).toFixed(1)}"
+                        transform="rotate(-90 62 62)" />
+                <circle cx="62" cy="62" r="${r}" fill="none" stroke="#f59e0b" stroke-width="14"
+                        stroke-dasharray="${pendLen.toFixed(1)} ${circ.toFixed(1)}"
+                        stroke-dashoffset="${(-(passLen + failLen)).toFixed(1)}"
+                        transform="rotate(-90 62 62)" />
+                <text x="62" y="60" text-anchor="middle" fill="var(--text)" font-size="22" font-weight="800">${passPct}%</text>
+                <text x="62" y="76" text-anchor="middle" fill="var(--muted)" font-size="10">PASS RATE</text>
+            </svg>
+            <div class="rep-donut-legend">
+                <div class="rep-leg-row"><span class="rep-leg-swatch" style="background:#10b981"></span>Passed: <strong>${passed}</strong></div>
+                <div class="rep-leg-row"><span class="rep-leg-swatch" style="background:#ef4444"></span>Failed / Broken: <strong>${failed}</strong></div>
+                <div class="rep-leg-row"><span class="rep-leg-swatch" style="background:#f59e0b"></span>Pending / Skipped: <strong>${pending}</strong></div>
+            </div>
+        `;
+    }
+
+    // 2. Sprint Stage Bars
+    const stageBars = $("rep-stage-bars");
+    if (stageBars) {
+        const stages = workspaceData.sprintStages || [];
+        const maxStage = Math.max(1, ...stages.map(s => s.totalScenarios || 0));
+        const colors = { in_dev: "#f59e0b", ready_in_qa: "#6366f1", shipped: "#10b981", self_healing: "#06b6d4" };
+        stageBars.innerHTML = stages.map(s => {
+            const w = Math.max(4, Math.round(((s.totalScenarios || 0) / maxStage) * 100));
+            return `
+                <div class="rep-stage-row">
+                    <div class="rep-stage-row-top">
+                        <span><strong>${escapeHtml(s.label)}</strong></span>
+                        <span>${s.totalScenarios} total &bull; ${s.latestPassed} pass${s.latestFailed ? ` &bull; ${s.latestFailed} fail` : ""}</span>
+                    </div>
+                    <div class="gf-bar-track">
+                        <div class="gf-bar-fill" style="width:${w}%; background:${colors[s.key] || "#6366f1"};"></div>
+                    </div>
+                </div>
+            `;
+        }).join("");
+    }
+
+    // 3. Quality & Resilience KPIs
+    const kpiEl = $("rep-quality-kpis");
+    if (kpiEl) {
+        const q = latestInsightsData ? latestInsightsData.quality : null;
+        const hist = latestInsightsData ? latestInsightsData.history : null;
+        const a11yCrit = q && q.accessibilityReports
+            ? q.accessibilityReports.reduce((s, p) => s + (p.criticalCount || 0), 0) : 0;
+        const visDrifts = q && q.visualReports
+            ? q.visualReports.filter(v => v.status === "VISUAL_DRIFT").length : 0;
+        const runsSaved = hist && hist.runs ? hist.runs.length : 0;
+        const speedup = hist && hist.speedBenchmark ? `${hist.speedBenchmark.estimatedSpeedupPercent}%` : "--";
+        kpiEl.innerHTML = `
+            <div class="rep-kpi-tile"><span>Self-Healing Alerts</span><strong style="color:${healCount ? "#f59e0b" : "#10b981"}">${healCount}</strong></div>
+            <div class="rep-kpi-tile"><span>WCAG Critical</span><strong style="color:${a11yCrit ? "#ef4444" : "#10b981"}">${a11yCrit}</strong></div>
+            <div class="rep-kpi-tile"><span>Visual Drift</span><strong style="color:${visDrifts ? "#ef4444" : "#10b981"}">${visDrifts}</strong></div>
+            <div class="rep-kpi-tile"><span>Clone Speed ROI</span><strong style="color:#6366f1">${speedup} (${runsSaved} runs)</strong></div>
+        `;
+    }
+
+    // 4. Filterable & Searchable Scenario Outcomes Table
+    renderReportingOutcomesTable(run.outcomes || []);
+}
+
+function renderReportingOutcomesTable(outcomes) {
+    const container = $("rep-outcomes-table");
+    if (!container) {
+        return;
+    }
+    const q = ($("rep-search-input") ? $("rep-search-input").value : "").trim().toLowerCase();
+    const filtered = outcomes.filter(o => {
+        const res = (o.result || "").toUpperCase();
+        if (repStatusFilter === "SUCCESS" && res !== "SUCCESS") {
+            return false;
+        }
+        if (repStatusFilter === "FAILED" && res !== "FAILURE" && res !== "ERROR" && res !== "COMPROMISED") {
+            return false;
+        }
+        if (repStatusFilter === "PENDING" && (res === "SUCCESS" || res === "FAILURE" || res === "ERROR")) {
+            return false;
+        }
+        if (q) {
+            const hay = `${o.name} ${o.featureName} ${(o.tags || []).join(" ")}`.toLowerCase();
+            return hay.includes(q);
+        }
+        return true;
+    });
+
+    if (!filtered.length) {
+        container.innerHTML = `<div class="empty-state">No scenarios match the current filter. Run a suite in Test Runner to populate live report rows.</div>`;
+        return;
+    }
+
+    const rows = filtered.map(o => {
+        const res = (o.result || "PENDING").toUpperCase();
+        const badge = res === "SUCCESS" ? "pill-green"
+            : (res === "FAILURE" || res === "ERROR" || res === "COMPROMISED") ? "pill-red" : "pill-amber";
+        const tagsHtml = (o.tags || []).slice(0, 3)
+            .map(t => `<span class="pill pill-muted" style="font-size:10px;">${escapeHtml(t)}</span>`).join(" ");
+        const errSnippet = o.errorMessage
+            ? `<div class="feature-meta" style="color:var(--danger); margin-top:3px;">${escapeHtml(o.errorMessage.slice(0, 120))}</div>` : "";
+        return `
+            <tr>
+                <td><strong>${escapeHtml(o.name)}</strong>${errSnippet}</td>
+                <td>${escapeHtml(o.featureName)}</td>
+                <td>${tagsHtml}</td>
+                <td>${o.durationMs || 0} ms</td>
+                <td><span class="pill ${badge}">${escapeHtml(res)}</span></td>
+            </tr>
+        `;
+    }).join("");
+
+    container.innerHTML = `
+        <table>
+            <thead>
+                <tr><th>Scenario</th><th>Feature</th><th>Tags</th><th>Duration</th><th>Status</th></tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+}
+
+function switchReportingView(viewKey) {
+    document.querySelectorAll(".rep-subtab-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.repView === viewKey);
+    });
+    document.querySelectorAll(".rep-subview").forEach(v => {
+        v.classList.toggle("hidden", v.id !== "rep-view-" + viewKey);
+    });
+    if (viewKey === "serenity-full") {
+        const frame = $("full-report-iframe");
+        if (frame && !frame.dataset.loaded) {
+            frame.src = "/reports/index.html?t=" + Date.now();
+            frame.dataset.loaded = "1";
+        }
+    } else if (viewKey === "serenity-summary") {
+        const frame = $("summary-report-iframe");
+        if (frame && !frame.dataset.loaded) {
+            frame.src = "/reports/serenity-summary.html?t=" + Date.now();
+            frame.dataset.loaded = "1";
+        }
+    }
+}
+
+async function loadEnvironments() {
+    try {
+        envState = await fetchJson("/api/environments");
+        renderEnvironmentSelector(envState);
+    } catch (ignored) {
+        // Non-blocking
+    }
+}
+
+function renderEnvironmentSelector(state) {
+    const select = $("env-profile-select");
+    if (!select || !state || !state.profiles) {
+        return;
+    }
+    select.innerHTML = state.profiles.map(p =>
+        `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`
+    ).join("");
+    select.value = state.activeId;
+    const active = state.profiles.find(p => p.id === state.activeId) || state.profiles[0];
+    if (active) {
+        if ($("story-url")) { $("story-url").value = active.baseUrl; }
+        if ($("gf-probe-url")) { $("gf-probe-url").value = active.baseUrl; }
+    }
+}
+
+function toggleCopilotDrawer(forceOpen) {
+    const drawer = $("copilot-drawer");
+    if (!drawer) {
+        return;
+    }
+    const open = forceOpen === undefined ? drawer.classList.toggle("hidden") === false : forceOpen;
+    drawer.classList.toggle("hidden", !open);
+    if (open && $("copilot-input")) {
+        $("copilot-input").focus();
+    }
+}
+
+async function sendCopilotQuestion(questionText) {
+    const q = (questionText || "").trim();
+    if (!q) {
+        return;
+    }
+    const feed = $("copilot-messages");
+    const userBubble = document.createElement("div");
+    userBubble.className = "copilot-msg user";
+    userBubble.textContent = q;
+    feed.appendChild(userBubble);
+
+    const pendingBubble = document.createElement("div");
+    pendingBubble.className = "copilot-msg bot";
+    pendingBubble.textContent = "Analyzing live workspace telemetry...";
+    feed.appendChild(pendingBubble);
+    feed.scrollTop = feed.scrollHeight;
+
+    try {
+        const res = await fetchJson("/api/copilot/chat", {
+            method: "POST",
+            body: JSON.stringify({ question: q })
+        });
+        pendingBubble.innerHTML = `<span class="copilot-engine-tag">${escapeHtml(res.engine)}</span>`
+            + escapeHtml(res.answer);
+    } catch (err) {
+        pendingBubble.textContent = "Copilot error: " + err.message;
+    }
+    feed.scrollTop = feed.scrollHeight;
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function bindEvents() {
+    document.querySelectorAll(".tab").forEach(tab => {
+        tab.addEventListener("click", () => {
+            document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+            document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+            tab.classList.add("active");
+            $("tab-" + tab.dataset.tab).classList.add("active");
+            if ($("active-view-title") && tab.dataset.title) {
+                $("active-view-title").textContent = tab.dataset.title;
+            }
+            if (tab.dataset.tab === "canvas" && window.SerenityNodeCanvas) {
+                window.SerenityNodeCanvas.redraw();
+            }
+            if (tab.dataset.tab === "performance" && window.SerenityPerfDashboard) {
+                window.SerenityPerfDashboard.refresh();
+            }
+        });
+    });
+
+    if ($("dock-clone-btn")) { $("dock-clone-btn").addEventListener("click", handleCloneAnalystNow); }
+    if ($("dock-stop-btn")) { $("dock-stop-btn").addEventListener("click", handleStopRun); }
+    if ($("dock-canvas-btn")) { $("dock-canvas-btn").addEventListener("click", () => switchTab("canvas")); }
+    if ($("dock-dismiss-btn")) {
+        $("dock-dismiss-btn").addEventListener("click", () => $("live-run-dock").classList.add("hidden"));
+    }
+
+    const gherkinToggle = $("toggle-gherkin-highlight");
+    if (gherkinToggle) {
+        gherkinToggle.addEventListener("click", () => {
+            const editor = $("gherkin-editor");
+            const view = $("gherkin-highlight-view");
+            const showingHighlight = view.classList.toggle("hidden") === false;
+            editor.classList.toggle("hidden", showingHighlight);
+            if (showingHighlight) {
+                view.innerHTML = highlightGherkin(editor.value);
+                gherkinToggle.textContent = "Edit Raw Gherkin";
+            } else {
+                gherkinToggle.textContent = "Syntax Highlighted View";
+            }
+        });
+    }
+
+    const javaToggle = $("toggle-java-highlight");
+    if (javaToggle) {
+        javaToggle.addEventListener("click", () => {
+            const editor = $("steps-editor");
+            const view = $("java-highlight-view");
+            const showingHighlight = view.classList.toggle("hidden") === false;
+            editor.classList.toggle("hidden", showingHighlight);
+            if (showingHighlight) {
+                view.innerHTML = highlightJava(editor.value);
+                javaToggle.textContent = "Edit Raw Java";
+            } else {
+                javaToggle.textContent = "Syntax Highlighted View";
+            }
+        });
+    }
+
+    document.querySelectorAll(".chip[data-sample]").forEach(chip => {
+        chip.addEventListener("click", () => {
+            const sample = SAMPLE_STORIES[chip.dataset.sample];
+            $("story-id").value = sample.storyId || "";
+            $("story-stage").value = sample.stage || "in-dev";
+            $("story-capability").value = sample.capability;
+            $("story-dev-context").value = sample.devContext || "";
+            $("story-input").value = sample.story;
+        });
+    });
+
+    $("copy-contract-btn").addEventListener("click", async () => {
+        const items = Array.from($("list-dev-contract").querySelectorAll("li"))
+            .map(li => "- " + li.textContent)
+            .join("\n");
+        await navigator.clipboard.writeText("QA Testability Contract (data-test / API Hooks):\n" + items);
+        showToast("Copied Dev Testability Contract to clipboard");
+    });
+
+    $("refresh-workspace-btn").addEventListener("click", loadWorkspace);
+    $("analyst-team-mode").addEventListener("change", () => {
+        const isSingle = $("analyst-team-mode").value === "1";
+        $("analyst-roles-row").classList.toggle("hidden", isSingle);
+    });
+    $("story-form").addEventListener("submit", handleAnalyzeStory);
+    $("save-gherkin-btn").addEventListener("click", handleSaveFeature);
+    $("save-steps-btn").addEventListener("click", handleSaveSteps);
+    $("copy-gherkin-btn").addEventListener("click", async () => {
+        await navigator.clipboard.writeText($("gherkin-editor").value);
+        showToast("Copied Gherkin to clipboard");
+    });
+    $("copy-steps-btn").addEventListener("click", async () => {
+        await navigator.clipboard.writeText($("steps-editor").value);
+        showToast("Copied Java step definitions to clipboard");
+    });
+
+    $("step-search").addEventListener("input", e => {
+        if (workspaceData) {
+            renderStepList(workspaceData.stepPatterns, e.target.value);
+        }
+    });
+
+    $("run-form").addEventListener("submit", handleStartRun);
+    $("rerun-failed-btn").addEventListener("click", handleRerunFailed);
+    $("clone-analyst-btn").addEventListener("click", handleCloneAnalystNow);
+    $("stop-run-btn").addEventListener("click", handleStopRun);
+    $("scan-live-url-btn").addEventListener("click", handleScanLiveUrl);
+    $("copy-slack-summary-btn").addEventListener("click", () => handleCopyExport("slack"));
+    $("copy-md-summary-btn").addEventListener("click", () => handleCopyExport("markdown"));
+    $("refresh-debugger-btn").addEventListener("click", loadInsights);
+    $("refresh-insights-btn").addEventListener("click", loadInsights);
+    $("insights-rerun-failed-btn").addEventListener("click", handleRerunFailed);
+    $("run-quality-gates-btn").addEventListener("click", handleRunQualityGates);
+    $("load-sample-backlog-btn").addEventListener("click", () => {
+        $("backlog-input").value = SAMPLE_BACKLOG;
+    });
+    $("analyze-backlog-btn").addEventListener("click", handleAnalyzeBacklog);
+    $("save-all-backlog-btn").addEventListener("click", handleSaveAllBacklog);
+    if ($("generate-edge-data-btn")) {
+        $("generate-edge-data-btn").addEventListener("click", handleGenerateEdgeData);
+    }
+    if ($("impact-sample-btn")) {
+        $("impact-sample-btn").addEventListener("click", () => {
+            $("impact-diff-input").value = "src/test/java/automation/ui/CheckoutPage.java\nsrc/test/java/automation/stepdefinitions/ShoppingSteps.java";
+        });
+    }
+    if ($("impact-analyze-btn")) {
+        $("impact-analyze-btn").addEventListener("click", handleAnalyzeImpact);
+    }
+    if ($("impact-run-btn")) {
+        $("impact-run-btn").addEventListener("click", () => {
+            if (latestImpactResult) {
+                triggerTagRun(latestImpactResult.recommendedTagExpression);
+            }
+        });
+    }
+    if ($("impact-canvas-btn")) {
+        $("impact-canvas-btn").addEventListener("click", () => {
+            if (latestImpactResult && window.SerenityNodeCanvas) {
+                switchTab("canvas");
+                window.SerenityNodeCanvas.highlightImpact(
+                    latestImpactResult.impactedFeatures.map(f => f.featureTitle)
+                );
+            }
+        });
+    }
+    if ($("filmstrip-refresh-btn")) {
+        $("filmstrip-refresh-btn").addEventListener("click", loadFilmstrips);
+    }
+    if ($("filmstrip-scenario-select")) {
+        $("filmstrip-scenario-select").addEventListener("change", e => {
+            if (e.target.value !== "") {
+                selectFilmstrip(Number(e.target.value));
+            }
+        });
+    }
+    if ($("filmstrip-prev-btn")) {
+        $("filmstrip-prev-btn").addEventListener("click", () => {
+            stopFilmstripPlayback();
+            if (activeFilmstrip && filmstripFrameIdx > 0) {
+                filmstripFrameIdx--;
+                renderFilmstripFrame();
+            }
+        });
+    }
+    if ($("filmstrip-next-btn")) {
+        $("filmstrip-next-btn").addEventListener("click", () => {
+            stopFilmstripPlayback();
+            if (activeFilmstrip && filmstripFrameIdx < activeFilmstrip.frames.length - 1) {
+                filmstripFrameIdx++;
+                renderFilmstripFrame();
+            }
+        });
+    }
+    if ($("filmstrip-slider")) {
+        $("filmstrip-slider").addEventListener("input", e => {
+            stopFilmstripPlayback();
+            filmstripFrameIdx = Number(e.target.value);
+            renderFilmstripFrame();
+        });
+    }
+    if ($("filmstrip-play-btn")) {
+        $("filmstrip-play-btn").addEventListener("click", () => {
+            if (!activeFilmstrip) { return; }
+            if (filmstripTimer) {
+                stopFilmstripPlayback();
+                return;
+            }
+            $("filmstrip-play-btn").textContent = "Pause";
+            filmstripTimer = setInterval(() => {
+                filmstripFrameIdx = (filmstripFrameIdx + 1) % activeFilmstrip.frames.length;
+                renderFilmstripFrame();
+            }, 950);
+        });
+    }
+    if ($("sched-add-btn")) {
+        $("sched-add-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/schedules", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        action: "add",
+                        name: $("sched-name").value.trim() || "Recurring Smoke Check",
+                        tags: $("sched-tags").value.trim(),
+                        viewport: $("sched-viewport").value,
+                        intervalMinutes: Number($("sched-interval").value) || 15,
+                        webhookUrl: $("sched-webhook").value.trim()
+                    })
+                });
+                renderSchedules(res.schedules || []);
+                $("sched-name").value = "";
+                showToast("Schedule added!");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("sched-test-webhook-btn")) {
+        $("sched-test-webhook-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/schedules/test-webhook", {
+                    method: "POST",
+                    body: JSON.stringify({ webhookUrl: $("sched-webhook").value.trim() })
+                });
+                showToast(res.message);
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    $("run-include-pending").addEventListener("change", () => {
+        if (workspaceData) {
+            renderSprintStageBoard(workspaceData.sprintStages || [], latestRunStatus);
+        }
+    });
+    if ($("toggle-summary-preview-btn")) {
+        $("toggle-summary-preview-btn").addEventListener("click", () => {
+            switchTab("reporting");
+            switchReportingView("serenity-summary");
+        });
+    }
+    if ($("runner-open-reporting-btn")) {
+        $("runner-open-reporting-btn").addEventListener("click", () => switchTab("reporting"));
+    }
+    if ($("triage-open-reporting-btn")) {
+        $("triage-open-reporting-btn").addEventListener("click", () => {
+            switchTab("reporting");
+            switchReportingView("signoff");
+        });
+    }
+    document.querySelectorAll(".rep-subtab-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchReportingView(btn.dataset.repView));
+    });
+    document.querySelectorAll("#rep-status-filter .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll("#rep-status-filter .seg-btn").forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            repStatusFilter = btn.dataset.filter;
+            renderReportingHub();
+        });
+    });
+    if ($("rep-search-input")) {
+        $("rep-search-input").addEventListener("input", () => renderReportingHub());
+    }
+    if ($("rep-reload-full-btn")) {
+        $("rep-reload-full-btn").addEventListener("click", () => {
+            $("full-report-iframe").src = "/reports/index.html?t=" + Date.now();
+        });
+    }
+    if ($("refresh-report-iframe-btn")) {
+        $("refresh-report-iframe-btn").addEventListener("click", () => {
+            $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
+        });
+    }
+    if ($("rep-print-btn")) {
+        $("rep-print-btn").addEventListener("click", () => window.print());
+    }
+    if ($("env-profile-select")) {
+        $("env-profile-select").addEventListener("change", async e => {
+            try {
+                envState = await fetchJson("/api/environments", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "select", id: e.target.value })
+                });
+                renderEnvironmentSelector(envState);
+                const active = envState.profiles.find(p => p.id === envState.activeId);
+                showToast("Switched environment to " + (active ? active.name : e.target.value));
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("env-manage-btn")) {
+        $("env-manage-btn").addEventListener("click", () => {
+            const active = envState && envState.profiles
+                ? envState.profiles.find(p => p.id === envState.activeId) : null;
+            if (active) {
+                $("env-name-input").value = active.name;
+                $("env-url-input").value = active.baseUrl;
+                $("env-tags-input").value = active.defaultTags || "";
+                $("env-notes-input").value = active.notes || "";
+            }
+            $("env-modal-backdrop").classList.remove("hidden");
+        });
+    }
+    if ($("env-modal-close")) {
+        $("env-modal-close").addEventListener("click", () => $("env-modal-backdrop").classList.add("hidden"));
+    }
+    if ($("env-save-btn")) {
+        $("env-save-btn").addEventListener("click", async () => {
+            try {
+                envState = await fetchJson("/api/environments", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        action: "save",
+                        id: "",
+                        name: $("env-name-input").value.trim(),
+                        baseUrl: $("env-url-input").value.trim(),
+                        defaultTags: $("env-tags-input").value.trim(),
+                        notes: $("env-notes-input").value.trim()
+                    })
+                });
+                renderEnvironmentSelector(envState);
+                $("env-modal-backdrop").classList.add("hidden");
+                showToast("Saved & activated environment profile!");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("env-delete-btn")) {
+        $("env-delete-btn").addEventListener("click", async () => {
+            try {
+                const id = $("env-profile-select").value;
+                envState = await fetchJson("/api/environments", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "delete", id })
+                });
+                renderEnvironmentSelector(envState);
+                $("env-modal-backdrop").classList.add("hidden");
+                showToast("Deleted environment profile.");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("copilot-toggle-btn")) {
+        $("copilot-toggle-btn").addEventListener("click", () => toggleCopilotDrawer());
+    }
+    if ($("copilot-close-btn")) {
+        $("copilot-close-btn").addEventListener("click", () => toggleCopilotDrawer(false));
+    }
+    if ($("copilot-form")) {
+        $("copilot-form").addEventListener("submit", e => {
+            e.preventDefault();
+            const q = $("copilot-input").value;
+            $("copilot-input").value = "";
+            sendCopilotQuestion(q);
+        });
+    }
+    document.querySelectorAll(".copilot-quick").forEach(btn => {
+        btn.addEventListener("click", () => sendCopilotQuestion(btn.dataset.q));
+    });
+    $("generate-triage-btn").addEventListener("click", handleGenerateTriage);
+}
+
+initThemeAndSidebar();
+initCommandPalette();
+bindEvents();
+if (window.SerenityNodeCanvas) {
+    window.SerenityNodeCanvas.init();
+}
+if (window.SerenityPerfDashboard) {
+    window.SerenityPerfDashboard.init();
+}
+loadWorkspace();
+connectRunSseStream();
+fetchJson("/api/runs/status").then(status => {
+    wasRunning = !!status.running;
+    renderRunStatus(status);
+    if (status.running && !runEventSource) {
+        startPollingRun();
+    }
+}).catch(() => {});

@@ -1,0 +1,108 @@
+package automation.analyst;
+
+import automation.analyst.TestRunManager.RunRequest;
+import org.junit.jupiter.api.Test;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class TestAnalystAppTest {
+
+    @Test
+    void servesDashboardAndWorkspaceApi() throws Exception {
+        TestAnalystApp app = new TestAnalystApp(Path.of(""));
+        int port = app.start(0);
+        HttpClient client = HttpClient.newHttpClient();
+        try {
+            HttpResponse<String> htmlRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, htmlRes.statusCode());
+            assertTrue(htmlRes.body().contains("Serenity Test Analyst Studio"));
+
+            HttpResponse<String> wsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/workspace")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, wsRes.statusCode());
+            assertTrue(wsRes.body().contains("login.feature"));
+            assertTrue(wsRes.body().contains("stepPatterns"));
+
+            HttpResponse<String> canvasRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/node-canvas.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, canvasRes.statusCode());
+            assertTrue(canvasRes.body().contains("SerenityNodeCanvas"));
+
+            HttpResponse<String> perfJsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/perf-dashboard.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, perfJsRes.statusCode());
+            assertTrue(perfJsRes.body().contains("SerenityPerfDashboard"));
+
+            HttpResponse<String> perfApiRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/performance")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, perfApiRes.statusCode());
+            assertTrue(perfApiRes.body().contains("currentSystem"));
+        } finally {
+            app.stop();
+        }
+    }
+
+    @Test
+    void validatesRunRequestCommandSafely() {
+        List<String> cmd = TestRunManager.buildCommand(
+                new RunRequest("firefox", "@smoke", "ai-first", true, false, true));
+        assertTrue(cmd.contains("-Denvironment=firefox"));
+        assertTrue(cmd.contains("-Dcucumber.filter.tags=(@smoke) and not @pending and not @wip"));
+        assertTrue(cmd.contains("-Dself.healing.strategy=ai-first"));
+        assertTrue(cmd.contains("-Dstrict.features=true"));
+
+        List<String> includePendingCmd = TestRunManager.buildCommand(
+                new RunRequest("firefox", "", "heuristic-first", true, true, false),
+                new WorkspaceScanner(Path.of("")).scanSprintStages());
+        assertTrue(includePendingCmd.contains("-Dcucumber.filter.tags="));
+        assertTrue(includePendingCmd.stream().anyMatch(
+                arg -> arg.startsWith("-Dreport.customfields.Sprint_Stages=In Dev Backlog:")
+                        && arg.contains("Ready in QA:")
+                        && arg.contains("Shipped Regression:")));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                TestRunManager.buildCommand(
+                        new RunRequest("firefox", "@smoke; rm -rf /", "ai-first", true, false, false)));
+        assertThrows(IllegalArgumentException.class, () ->
+                TestRunManager.buildCommand(
+                        new RunRequest("invalid-browser", "", "heuristic-first", true, false, false)));
+
+        List<String> dualAnalystCmd = TestRunManager.buildCommand(
+                new RunRequest("firefox", "", "heuristic-first", true, false, false, "2", false),
+                List.of(),
+                WorkloadEvaluator.evaluateTestRun(10, "2", false)
+        );
+        assertTrue(dualAnalystCmd.contains("-Dcucumber.execution.parallel.config.fixed.parallelism=6"));
+        assertTrue(dualAnalystCmd.stream().anyMatch(
+                arg -> arg.startsWith("-Dreport.customfields.Test_Analysts=2 Analysts")));
+
+        List<String> singleAnalystCmd = TestRunManager.buildCommand(
+                new RunRequest("firefox", "@smoke", "heuristic-first", true, false, false, "1", false),
+                List.of(),
+                WorkloadEvaluator.evaluateTestRun(2, "1", false)
+        );
+        assertTrue(singleAnalystCmd.contains("-Dcucumber.execution.parallel.config.fixed.parallelism=2"));
+        assertTrue(singleAnalystCmd.stream().anyMatch(
+                arg -> arg.startsWith("-Dreport.customfields.Test_Analysts=1 Analyst")));
+    }
+}

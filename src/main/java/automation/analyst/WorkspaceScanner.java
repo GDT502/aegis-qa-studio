@@ -1,0 +1,681 @@
+package automation.analyst;
+
+import automation.analyst.AnalystModels.FeatureSummary;
+import automation.analyst.AnalystModels.HealingRecord;
+import automation.analyst.AnalystModels.OutcomeSummary;
+import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.StageSummary;
+import automation.analyst.AnalystModels.StepPattern;
+import automation.analyst.AnalystModels.WorkspaceSnapshot;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.reflect.TypeToken;
+
+import java.io.IOException;
+import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+public final class WorkspaceScanner {
+
+    private static final Gson GSON = new Gson();
+    private static final Pattern STEP_ANNOTATION =
+            Pattern.compile("@(Given|When|Then)\\(\"([^\"]+)\"\\)");
+    private static final Pattern TAG_PATTERN = Pattern.compile("@[A-Za-z0-9_:-]+");
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("^[a-z0-9][a-z0-9_-]*$");
+    private static final Pattern SAFE_STEP_CLASS = Pattern.compile("^[A-Z][A-Za-z0-9]{2,60}Steps$");
+    private static final Set<String> PROTECTED_STEP_CLASSES = Set.of(
+            "AuthenticationSteps",
+            "ShoppingSteps",
+            "ParameterDefinitions",
+            "SelfHealingSteps"
+    );
+
+    private final Path projectRoot;
+
+    public WorkspaceScanner(Path projectRoot) {
+        this.projectRoot = projectRoot.toAbsolutePath().normalize();
+    }
+
+    public WorkspaceSnapshot scan(boolean geminiConfigured, String geminiModel) {
+        List<FeatureSummary> features = scanFeatures();
+        List<StepPattern> steps = scanStepDefinitions();
+        Set<String> tags = new LinkedHashSet<>();
+        for (FeatureSummary feature : features) {
+            tags.addAll(feature.tags());
+        }
+        SerenityRunSummary latestRun = scanSerenityOutcomes();
+        List<StageSummary> sprintStages = buildSprintStageBreakdown(features, latestRun);
+        List<HealingRecord> healingEvents = readHealingEvents();
+        return new WorkspaceSnapshot(
+                geminiConfigured,
+                geminiModel,
+                features,
+                steps,
+                List.copyOf(tags),
+                sprintStages,
+                latestRun,
+                healingEvents
+        );
+    }
+
+    public List<StageSummary> scanSprintStages() {
+        return buildSprintStageBreakdown(
+                scanFeatures(),
+                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of())
+        );
+    }
+
+    public record WorkBatch(
+            String id,
+            String label,
+            List<String> featureTargets,
+            int scenarioCount) {
+    }
+
+    public List<WorkBatch> buildExecutionQueue(String rawTags, boolean includePending) {
+        List<FeatureSummary> features = scanFeatures();
+        List<WorkBatch> batches = new ArrayList<>();
+        int batchSeq = 1;
+
+        for (FeatureSummary feature : features) {
+            List<ScenarioEntry> matching = new ArrayList<>();
+            for (ScenarioEntry entry : parseScenarioEntries(feature.content())) {
+                if (matchesTagSelection(entry.tags(), rawTags, includePending)) {
+                    matching.add(entry);
+                }
+            }
+            if (matching.isEmpty()) {
+                continue;
+            }
+
+            String fullPath = "src/test/resources/features/" + feature.relativePath();
+            List<String> currentTargets = new ArrayList<>();
+            int currentCount = 0;
+            String firstLabel = "";
+
+            for (ScenarioEntry entry : matching) {
+                if (currentCount > 0 && currentCount + entry.weight() > 2) {
+                    batches.add(new WorkBatch(
+                            "B" + batchSeq++,
+                            feature.featureTitle() + " — " + firstLabel,
+                            List.copyOf(currentTargets),
+                            currentCount
+                    ));
+                    currentTargets.clear();
+                    currentCount = 0;
+                    firstLabel = "";
+                }
+                if (firstLabel.isBlank()) {
+                    firstLabel = entry.title();
+                }
+                currentTargets.add(fullPath + ":" + entry.lineNumber());
+                currentCount += entry.weight();
+            }
+
+            if (!currentTargets.isEmpty()) {
+                batches.add(new WorkBatch(
+                        "B" + batchSeq++,
+                        feature.featureTitle() + " — " + firstLabel,
+                        List.copyOf(currentTargets),
+                        currentCount
+                ));
+            }
+        }
+        return batches;
+    }
+
+    public int estimateExecutableScenarios(String rawTags, boolean includePending) {
+        int total = 0;
+        for (WorkBatch batch : buildExecutionQueue(rawTags, includePending)) {
+            total += batch.scenarioCount();
+        }
+        return Math.max(1, total);
+    }
+
+    private static boolean matchesTagSelection(List<String> scenarioTags, String rawTags, boolean includePending) {
+        String filter = rawTags == null ? "" : rawTags.trim().toLowerCase(Locale.ROOT);
+        boolean isPending = scenarioTags.stream()
+                .anyMatch(t -> "@pending".equalsIgnoreCase(t) || "@wip".equalsIgnoreCase(t));
+        if (isPending && !includePending && !filter.contains("@pending") && !filter.contains("@wip")) {
+            return false;
+        }
+        if (filter.isBlank()) {
+            return true;
+        }
+        Set<String> tagSet = new LinkedHashSet<>();
+        for (String tag : scenarioTags) {
+            tagSet.add(tag.toLowerCase(Locale.ROOT));
+        }
+        String[] orClauses = filter.split("\\s+or\\s+");
+        for (String orClause : orClauses) {
+            boolean andMatched = true;
+            String[] andTerms = orClause.replace("(", " ").replace(")", " ").trim().split("\\s+and\\s+");
+            for (String rawTerm : andTerms) {
+                String term = rawTerm.trim();
+                if (term.isEmpty()) {
+                    continue;
+                }
+                if (term.startsWith("not ")) {
+                    String negated = term.substring(4).trim();
+                    if (tagSet.contains(negated)) {
+                        andMatched = false;
+                        break;
+                    }
+                } else if (term.startsWith("@") && !tagSet.contains(term)) {
+                    andMatched = false;
+                    break;
+                }
+            }
+            if (andMatched) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private List<StageSummary> buildSprintStageBreakdown(
+            List<FeatureSummary> features,
+            SerenityRunSummary latestRun) {
+        int inDevTotal = 0;
+        int readyTotal = 0;
+        int shippedTotal = 0;
+        int healingTotal = 0;
+        Set<String> inDevFeatures = new LinkedHashSet<>();
+        Set<String> readyFeatures = new LinkedHashSet<>();
+        Set<String> shippedFeatures = new LinkedHashSet<>();
+        Set<String> healingFeatures = new LinkedHashSet<>();
+
+        for (FeatureSummary feature : features) {
+            for (ScenarioEntry entry : parseScenarioEntries(feature.content())) {
+                String stage = classifyTagsToStage(entry.tags());
+                switch (stage) {
+                    case "in_dev" -> {
+                        inDevTotal += entry.weight();
+                        inDevFeatures.add(feature.featureTitle());
+                    }
+                    case "ready_in_qa" -> {
+                        readyTotal += entry.weight();
+                        readyFeatures.add(feature.featureTitle());
+                    }
+                    case "self_healing" -> {
+                        healingTotal += entry.weight();
+                        healingFeatures.add(feature.featureTitle());
+                    }
+                    default -> {
+                        shippedTotal += entry.weight();
+                        shippedFeatures.add(feature.featureTitle());
+                    }
+                }
+            }
+        }
+
+        int[] inDevCounts = countOutcomesForStage(latestRun, "in_dev");
+        int[] readyCounts = countOutcomesForStage(latestRun, "ready_in_qa");
+        int[] shippedCounts = countOutcomesForStage(latestRun, "shipped");
+        int[] healingCounts = countOutcomesForStage(latestRun, "self_healing");
+
+        return List.of(
+                new StageSummary(
+                        "in_dev",
+                        "Stage 1: In Dev / Backlog",
+                        "@stage:In_Dev_Backlog",
+                        "Upcoming stories & unbuilt site features (@pending). Excluded from default green CI.",
+                        inDevTotal,
+                        inDevCounts[0],
+                        inDevCounts[1],
+                        inDevCounts[2],
+                        List.copyOf(inDevFeatures)
+                ),
+                new StageSummary(
+                        "ready_in_qa",
+                        "Stage 2: Ready in QA",
+                        "@stage:Ready_in_QA",
+                        "Current sprint handoff stories verified against live QA environment.",
+                        readyTotal,
+                        readyCounts[0],
+                        readyCounts[1],
+                        readyCounts[2],
+                        List.copyOf(readyFeatures)
+                ),
+                new StageSummary(
+                        "shipped",
+                        "Stage 3: Shipped Regression",
+                        "@stage:Shipped_Regression",
+                        "Core production customer journeys protected on every build.",
+                        shippedTotal,
+                        shippedCounts[0],
+                        shippedCounts[1],
+                        shippedCounts[2],
+                        List.copyOf(shippedFeatures)
+                ),
+                new StageSummary(
+                        "self_healing",
+                        "Self-Healing Resilience",
+                        "@stage:Self_Healing_Demo",
+                        "Automated locator recovery & Gemini AI healing verification.",
+                        healingTotal,
+                        healingCounts[0],
+                        healingCounts[1],
+                        healingCounts[2],
+                        List.copyOf(healingFeatures)
+                )
+        );
+    }
+
+    private static int[] countOutcomesForStage(SerenityRunSummary run, String stageKey) {
+        int passed = 0;
+        int failed = 0;
+        int pending = 0;
+        for (OutcomeSummary outcome : run.outcomes()) {
+            if (stageKey.equals(classifyTagsToStage(outcome.tags()))) {
+                switch (outcome.result()) {
+                    case "SUCCESS" -> passed++;
+                    case "FAILURE", "ERROR", "COMPROMISED" -> failed++;
+                    default -> pending++;
+                }
+            }
+        }
+        return new int[]{passed, failed, pending};
+    }
+
+    private static String classifyTagsToStage(List<String> tags) {
+        boolean isPending = false;
+        boolean isReady = false;
+        boolean isHealing = false;
+        for (String tag : tags) {
+            String lower = tag.toLowerCase(Locale.ROOT);
+            if (lower.equals("@pending") || lower.equals("@wip")
+                    || lower.contains("in_dev") || lower.contains("in dev")) {
+                isPending = true;
+            } else if (lower.equals("@self-healing") || lower.contains("self_healing")
+                    || lower.contains("self healing")) {
+                isHealing = true;
+            } else if (lower.contains("ready_in_qa") || lower.contains("ready in qa")
+                    || lower.equals("@automated") || lower.startsWith("@story:")) {
+                isReady = true;
+            }
+        }
+        if (isPending) {
+            return "in_dev";
+        }
+        if (isHealing) {
+            return "self_healing";
+        }
+        if (isReady) {
+            return "ready_in_qa";
+        }
+        return "shipped";
+    }
+
+    private static List<ScenarioEntry> parseScenarioEntries(String content) {
+        List<ScenarioEntry> entries = new ArrayList<>();
+        Set<String> featureTags = new LinkedHashSet<>();
+        Set<String> pendingTags = new LinkedHashSet<>();
+        boolean seenFeature = false;
+        boolean inExamples = false;
+        boolean skippedHeader = false;
+        ScenarioEntry currentOutline = null;
+        int exampleRows = 0;
+
+        int lineNum = 0;
+        for (String rawLine : content.split("\\R")) {
+            lineNum++;
+            String line = rawLine.trim();
+            if (line.isBlank() || line.startsWith("#")) {
+                continue;
+            }
+            if (line.startsWith("@")) {
+                if (currentOutline != null) {
+                    entries.add(new ScenarioEntry(
+                            currentOutline.tags(), Math.max(1, exampleRows),
+                            currentOutline.lineNumber(), currentOutline.title()));
+                    currentOutline = null;
+                    inExamples = false;
+                }
+                Matcher matcher = TAG_PATTERN.matcher(line);
+                while (matcher.find()) {
+                    if (!seenFeature) {
+                        featureTags.add(matcher.group());
+                    } else {
+                        pendingTags.add(matcher.group());
+                    }
+                }
+            } else if (line.startsWith("Feature:")) {
+                seenFeature = true;
+            } else if (line.startsWith("Scenario Outline:")) {
+                if (currentOutline != null) {
+                    entries.add(new ScenarioEntry(
+                            currentOutline.tags(), Math.max(1, exampleRows),
+                            currentOutline.lineNumber(), currentOutline.title()));
+                }
+                List<String> combined = new ArrayList<>(featureTags);
+                combined.addAll(pendingTags);
+                pendingTags.clear();
+                String title = line.substring("Scenario Outline:".length()).trim();
+                currentOutline = new ScenarioEntry(combined, 1, lineNum, title);
+                inExamples = false;
+                skippedHeader = false;
+                exampleRows = 0;
+            } else if (line.startsWith("Scenario:")) {
+                if (currentOutline != null) {
+                    entries.add(new ScenarioEntry(
+                            currentOutline.tags(), Math.max(1, exampleRows),
+                            currentOutline.lineNumber(), currentOutline.title()));
+                    currentOutline = null;
+                    inExamples = false;
+                }
+                List<String> combined = new ArrayList<>(featureTags);
+                combined.addAll(pendingTags);
+                pendingTags.clear();
+                String title = line.substring("Scenario:".length()).trim();
+                entries.add(new ScenarioEntry(combined, 1, lineNum, title));
+            } else if (line.startsWith("Examples:")) {
+                inExamples = true;
+                skippedHeader = false;
+            } else if (inExamples && line.startsWith("|")) {
+                if (!skippedHeader) {
+                    skippedHeader = true;
+                } else {
+                    exampleRows++;
+                }
+            }
+        }
+        if (currentOutline != null) {
+            entries.add(new ScenarioEntry(
+                    currentOutline.tags(), Math.max(1, exampleRows),
+                    currentOutline.lineNumber(), currentOutline.title()));
+        }
+        return entries;
+    }
+
+    private record ScenarioEntry(List<String> tags, int weight, int lineNumber, String title) {
+    }
+
+    public List<FeatureSummary> scanFeatures() {
+        Path featuresDir = projectRoot.resolve("src/test/resources/features");
+        if (!Files.isDirectory(featuresDir)) {
+            return List.of();
+        }
+        List<FeatureSummary> results = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(featuresDir)) {
+            walk.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".feature"))
+                    .sorted(Comparator.comparing(Path::toString))
+                    .forEach(path -> parseFeature(featuresDir, path).ifPresent(results::add));
+        } catch (IOException ignored) {
+            return List.of();
+        }
+        return results;
+    }
+
+    public List<StepPattern> scanStepDefinitions() {
+        Path stepsDir = projectRoot.resolve("src/test/java/automation/stepdefinitions");
+        if (!Files.isDirectory(stepsDir)) {
+            return List.of();
+        }
+        List<StepPattern> patterns = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(stepsDir)) {
+            walk.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
+                    .sorted(Comparator.comparing(Path::toString))
+                    .forEach(path -> extractStepsFromFile(path, patterns));
+        } catch (IOException ignored) {
+            return List.of();
+        }
+        return patterns;
+    }
+
+    public SerenityRunSummary scanSerenityOutcomes() {
+        Path serenityDir = projectRoot.resolve("target/site/serenity");
+        boolean interactiveAvailable = Files.isRegularFile(serenityDir.resolve("index.html"));
+        boolean summaryAvailable = Files.isRegularFile(serenityDir.resolve("serenity-summary.html"));
+        if (!Files.isDirectory(serenityDir)) {
+            return new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of());
+        }
+
+        List<OutcomeSummary> outcomes = new ArrayList<>();
+        int passed = 0;
+        int failed = 0;
+        int broken = 0;
+        int pending = 0;
+
+        try (Stream<Path> files = Files.list(serenityDir)) {
+            List<Path> jsonFiles = files
+                    .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
+                    .sorted(Comparator.comparing(Path::toString))
+                    .toList();
+
+            for (Path jsonFile : jsonFiles) {
+                OutcomeSummary outcome = parseSerenityOutcome(jsonFile);
+                if (outcome != null) {
+                    outcomes.add(outcome);
+                    switch (outcome.result()) {
+                        case "SUCCESS" -> passed++;
+                        case "FAILURE" -> failed++;
+                        case "ERROR", "COMPROMISED" -> broken++;
+                        default -> pending++;
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            return new SerenityRunSummary(0, 0, 0, 0, 0, interactiveAvailable, summaryAvailable, List.of());
+        }
+
+        return new SerenityRunSummary(
+                outcomes.size(),
+                passed,
+                failed,
+                broken,
+                pending,
+                interactiveAvailable,
+                summaryAvailable,
+                outcomes
+        );
+    }
+
+    public List<HealingRecord> readHealingEvents() {
+        Path reportFile = projectRoot.resolve("target/healing-report.json");
+        if (!Files.isRegularFile(reportFile)) {
+            return List.of();
+        }
+        try {
+            String raw = Files.readString(reportFile, StandardCharsets.UTF_8);
+            Type listType = new TypeToken<List<HealingRecord>>() {
+            }.getType();
+            List<HealingRecord> parsed = GSON.fromJson(raw, listType);
+            return parsed == null ? List.of() : parsed;
+        } catch (IOException | JsonParseException ignored) {
+            return List.of();
+        }
+    }
+
+    public Path saveFeatureFile(String capability, String filename, String content) throws IOException {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("Feature content must not be empty");
+        }
+        String safeCapability = sanitizeSegment(capability, "custom");
+        String baseName = filename == null ? "" : filename.trim().toLowerCase(Locale.ROOT);
+        if (baseName.endsWith(".feature")) {
+            baseName = baseName.substring(0, baseName.length() - ".feature".length());
+        }
+        String safeName = sanitizeSegment(baseName, "generated_feature");
+
+        Path featuresRoot = projectRoot.resolve("src/test/resources/features").normalize();
+        Path targetPath = featuresRoot.resolve(safeCapability).resolve(safeName + ".feature").normalize();
+        if (!targetPath.startsWith(featuresRoot)) {
+            throw new IllegalArgumentException("Invalid feature path");
+        }
+
+        Files.createDirectories(targetPath.getParent());
+        String normalizedContent = content.endsWith("\n") ? content : content + System.lineSeparator();
+        Files.writeString(targetPath, normalizedContent, StandardCharsets.UTF_8);
+        return projectRoot.relativize(targetPath);
+    }
+
+    public Path saveStepDefinitionFile(String className, String javaSource) throws IOException {
+        if (javaSource == null || javaSource.isBlank()) {
+            throw new IllegalArgumentException("Step definition Java source must not be empty");
+        }
+        String cleanedClass = className == null ? "" : className.trim().replaceAll("\\.java$", "");
+        if (!SAFE_STEP_CLASS.matcher(cleanedClass).matches()) {
+            throw new IllegalArgumentException(
+                    "Step class name must be PascalCase ending in 'Steps' (e.g. PasswordValidationSteps)");
+        }
+        if (PROTECTED_STEP_CLASSES.contains(cleanedClass)) {
+            throw new IllegalArgumentException(
+                    "Cannot overwrite core step definition class '" + cleanedClass
+                            + "'. Choose a new *Steps class name.");
+        }
+
+        Path stepsRoot = projectRoot.resolve("src/test/java/automation/stepdefinitions").normalize();
+        Path targetPath = stepsRoot.resolve(cleanedClass + ".java").normalize();
+        if (!targetPath.startsWith(stepsRoot)) {
+            throw new IllegalArgumentException("Invalid step definition path");
+        }
+
+        String targetFileName = cleanedClass + ".java";
+        List<StepPattern> existingOtherSteps = scanStepDefinitions().stream()
+                .filter(p -> !p.sourceFile().equals(targetFileName))
+                .toList();
+        Matcher incomingMatcher = STEP_ANNOTATION.matcher(javaSource);
+        while (incomingMatcher.find()) {
+            String expr = incomingMatcher.group(2).trim();
+            for (StepPattern existing : existingOtherSteps) {
+                if (StepDefinitionScaffolder.matchesExistingPattern(expr, existing.expression())) {
+                    throw new IllegalArgumentException(
+                            "Duplicate or ambiguous step \"" + expr + "\" conflicts with \""
+                                    + existing.expression() + "\" in "
+                                    + existing.sourceFile() + ". Remove it before saving.");
+                }
+            }
+        }
+
+        Files.createDirectories(stepsRoot);
+        String normalizedSource = javaSource.endsWith("\n") ? javaSource : javaSource + System.lineSeparator();
+        Files.writeString(targetPath, normalizedSource, StandardCharsets.UTF_8);
+        return projectRoot.relativize(targetPath);
+    }
+
+    private java.util.Optional<FeatureSummary> parseFeature(Path featuresRoot, Path file) {
+        try {
+            String content = Files.readString(file, StandardCharsets.UTF_8);
+            String title = file.getFileName().toString();
+            Set<String> tags = new LinkedHashSet<>();
+            List<String> scenarios = new ArrayList<>();
+
+            for (String rawLine : content.split("\\R")) {
+                String line = rawLine.trim();
+                if (line.startsWith("@")) {
+                    Matcher matcher = TAG_PATTERN.matcher(line);
+                    while (matcher.find()) {
+                        tags.add(matcher.group());
+                    }
+                } else if (line.startsWith("Feature:")) {
+                    title = line.substring("Feature:".length()).trim();
+                } else if (line.startsWith("Scenario Outline:")) {
+                    scenarios.add(line.substring("Scenario Outline:".length()).trim());
+                } else if (line.startsWith("Scenario:")) {
+                    scenarios.add(line.substring("Scenario:".length()).trim());
+                }
+            }
+
+            Path rel = featuresRoot.relativize(file);
+            String capability = rel.getNameCount() > 1 ? rel.getName(0).toString() : "root";
+            return java.util.Optional.of(new FeatureSummary(
+                    rel.toString().replace('\\', '/'),
+                    capability,
+                    title,
+                    List.copyOf(tags),
+                    scenarios,
+                    content
+            ));
+        } catch (IOException e) {
+            return java.util.Optional.empty();
+        }
+    }
+
+    private void extractStepsFromFile(Path javaFile, List<StepPattern> sink) {
+        try {
+            String source = Files.readString(javaFile, StandardCharsets.UTF_8);
+            Matcher matcher = STEP_ANNOTATION.matcher(source);
+            String fileName = javaFile.getFileName().toString();
+            while (matcher.find()) {
+                sink.add(new StepPattern(matcher.group(1), matcher.group(2), fileName));
+            }
+        } catch (IOException ignored) {
+            // Skip unreadable file
+        }
+    }
+
+    private OutcomeSummary parseSerenityOutcome(Path jsonFile) {
+        try {
+            String raw = Files.readString(jsonFile, StandardCharsets.UTF_8);
+            JsonObject obj = GSON.fromJson(raw, JsonObject.class);
+            if (obj == null || !obj.has("title") || !obj.has("result")) {
+                return null;
+            }
+            String name = stringField(obj, "title");
+            String result = stringField(obj, "result");
+            long duration = obj.has("duration") && obj.get("duration").isJsonPrimitive()
+                    ? obj.get("duration").getAsLong()
+                    : 0L;
+            String featureName = "";
+            if (obj.has("userStory") && obj.get("userStory").isJsonObject()) {
+                featureName = stringField(obj.getAsJsonObject("userStory"), "storyName");
+            }
+            String errorMessage = "";
+            if (obj.has("testFailureMessage") && !obj.get("testFailureMessage").isJsonNull()) {
+                errorMessage = obj.get("testFailureMessage").getAsString();
+            }
+            List<String> outcomeTags = new ArrayList<>();
+            if (obj.has("tags") && obj.get("tags").isJsonArray()) {
+                JsonArray tagArray = obj.getAsJsonArray("tags");
+                for (JsonElement tagEl : tagArray) {
+                    if (tagEl.isJsonObject()) {
+                        JsonObject tagObj = tagEl.getAsJsonObject();
+                        String typeVal = stringField(tagObj, "type");
+                        String nameVal = stringField(tagObj, "name");
+                        if (!nameVal.isBlank()) {
+                            if ("tag".equalsIgnoreCase(typeVal)) {
+                                outcomeTags.add("@" + nameVal.replaceFirst("^@+", ""));
+                            } else if ("stage".equalsIgnoreCase(typeVal) || "story".equalsIgnoreCase(typeVal)) {
+                                outcomeTags.add("@" + typeVal.toLowerCase(Locale.ROOT) + ":"
+                                        + nameVal.replace(' ', '_'));
+                            }
+                        }
+                    }
+                }
+            }
+            return new OutcomeSummary(name, featureName, result, duration, errorMessage, outcomeTags);
+        } catch (IOException | JsonParseException | IllegalStateException e) {
+            return null;
+        }
+    }
+
+    private static String sanitizeSegment(String input, String fallback) {
+        if (input == null || input.isBlank()) {
+            return fallback;
+        }
+        String cleaned = input.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9_-]+", "_")
+                .replaceAll("^_+|_+$", "");
+        return SAFE_SEGMENT.matcher(cleaned).matches() ? cleaned : fallback;
+    }
+
+    private static String stringField(JsonObject obj, String key) {
+        JsonElement el = obj.get(key);
+        return el == null || el.isJsonNull() ? "" : el.getAsString();
+    }
+}

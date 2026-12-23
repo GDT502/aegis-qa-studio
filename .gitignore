@@ -1,0 +1,7 @@
+target/
+.analyst-data/
+*.iml
+.idea/
+.vscode/
+.DS_Store
+*.log

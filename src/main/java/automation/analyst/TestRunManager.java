@@ -1,0 +1,1278 @@
+package automation.analyst;
+
+import automation.analyst.AnalystModels.HealingRecord;
+import automation.analyst.AnalystModels.OutcomeSummary;
+import automation.analyst.AnalystModels.ScalingDecision;
+import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.StageSummary;
+import automation.analyst.RunHistoryStore.RunHistoryEntry;
+import automation.analyst.RuntimeAutoscaler.CloneTrigger;
+import automation.analyst.RuntimeAutoscaler.RuntimeMetrics;
+import automation.analyst.WorkspaceScanner.WorkBatch;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.reflect.TypeToken;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.lang.reflect.Type;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+public final class TestRunManager {
+
+    private static final int MAX_LOG_LINES = 800;
+    private static final int THREADS_PER_ANALYST_WORKER = 2;
+    private static final Set<String> ALLOWED_BROWSERS = Set.of("firefox", "chrome", "edge", "remote");
+    private static final Pattern SAFE_TAG_EXPRESSION = Pattern.compile("^[A-Za-z0-9_:@()\\s-]+$");
+    private static final Path HOMEBREW_JDK =
+            Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home");
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+
+    private final Path projectRoot;
+    private final WorkspaceScanner scanner;
+    private final RunHistoryStore historyStore;
+    private volatile String activeBaseUrl = "https://www.saucedemo.com";
+    private volatile String activeEnvName = "QA — SauceDemo";
+    private final Deque<String> logBuffer = new ArrayDeque<>();
+    private final Set<Process> activeProcesses = ConcurrentHashMap.newKeySet();
+    private final List<WorkerState> workerStates = new CopyOnWriteArrayList<>();
+    private final List<Thread> workerThreads = new CopyOnWriteArrayList<>();
+    private final List<String> scalingTimeline = new CopyOnWriteArrayList<>();
+    private final List<String> cloneTimestamps = new CopyOnWriteArrayList<>();
+    private final List<Consumer<RunStatus>> statusListeners = new CopyOnWriteArrayList<>();
+
+    private volatile boolean stopRequested;
+    private boolean running;
+    private Integer lastExitCode;
+    private String lastCommand = "";
+    private String startedAt = "";
+    private String finishedAt = "";
+    private Instant startedInstant;
+    private Instant executionPhaseStart;
+    private Instant lastCloneInstant;
+    private Instant finishedInstant;
+
+    private String phase = "Idle";
+    private int progressPercent;
+    private int expectedScenarios;
+    private int completedScenarios;
+    private int passedScenarios;
+    private int failedScenarios;
+    private int pendingScenarios;
+    private String currentScenario = "";
+    private List<String> includedStages = List.of();
+    private List<String> excludedStages = List.of();
+    private ScalingDecision scalingDecision;
+    private int parallelThreads = THREADS_PER_ANALYST_WORKER;
+
+    private int queueTotal;
+    private long estimatedRemainingSeconds;
+    private int maxAnalysts = RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+    private int slaSeconds = RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
+    private boolean runtimeCloningEnabled = true;
+    private int clonesSpawned;
+
+    private RunRequest activeRequest;
+    private String activeClasspath = "";
+    private ConcurrentLinkedQueue<WorkBatch> activeQueue;
+    private final AtomicInteger runningWorkers = new AtomicInteger(0);
+    private final AtomicInteger workerProcessFailures = new AtomicInteger(0);
+
+    public TestRunManager(Path projectRoot) {
+        this.projectRoot = projectRoot.toAbsolutePath().normalize();
+        this.scanner = new WorkspaceScanner(this.projectRoot);
+        this.historyStore = new RunHistoryStore(this.projectRoot);
+    }
+
+    public RunHistoryStore historyStore() {
+        return historyStore;
+    }
+
+    public void setActiveEnvironment(String envName, String baseUrl) {
+        if (envName != null && !envName.isBlank()) {
+            this.activeEnvName = envName.trim();
+        }
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            this.activeBaseUrl = baseUrl.trim();
+        }
+    }
+
+    public void addStatusListener(Consumer<RunStatus> listener) {
+        statusListeners.add(listener);
+    }
+
+    public void removeStatusListener(Consumer<RunStatus> listener) {
+        statusListeners.remove(listener);
+    }
+
+    private void notifyListeners() {
+        if (statusListeners.isEmpty()) {
+            return;
+        }
+        RunStatus snapshot = status();
+        for (Consumer<RunStatus> listener : statusListeners) {
+            try {
+                listener.accept(snapshot);
+            } catch (RuntimeException ignored) {
+                // Ignore closed SSE listener
+            }
+        }
+    }
+
+    public record RunRequest(
+            String browser,
+            String tags,
+            String healingStrategy,
+            boolean headless,
+            boolean includePending,
+            boolean strictFeatures,
+            String analystMode,
+            boolean simulateSurge,
+            int autoCloneAfterSeconds,
+            int maxAnalysts,
+            String viewport,
+            String webhookUrl) {
+
+        public RunRequest(
+                String browser,
+                String tags,
+                String healingStrategy,
+                boolean headless,
+                boolean includePending,
+                boolean strictFeatures) {
+            this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
+                    "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "");
+        }
+
+        public RunRequest(
+                String browser,
+                String tags,
+                String healingStrategy,
+                boolean headless,
+                boolean includePending,
+                boolean strictFeatures,
+                String analystMode,
+                boolean simulateSurge) {
+            this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
+                    analystMode, simulateSurge, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "");
+        }
+
+        public RunRequest(
+                String browser,
+                String tags,
+                String healingStrategy,
+                boolean headless,
+                boolean includePending,
+                boolean strictFeatures,
+                String analystMode,
+                boolean simulateSurge,
+                int autoCloneAfterSeconds,
+                int maxAnalysts) {
+            this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
+                    analystMode, simulateSurge, autoCloneAfterSeconds, maxAnalysts, "desktop", "");
+        }
+    }
+
+    public record AnalystLane(
+            String analystId,
+            String name,
+            String status,
+            int browserThreads,
+            int completedScenarios,
+            String currentTask,
+            boolean clonedAtRuntime,
+            String clonedAt) {
+    }
+
+    public record RunStatus(
+            boolean running,
+            Integer exitCode,
+            String command,
+            String startedAt,
+            String finishedAt,
+            long elapsedSeconds,
+            String phase,
+            int progressPercent,
+            int expectedScenarios,
+            int completedScenarios,
+            int passedScenarios,
+            int failedScenarios,
+            int pendingScenarios,
+            String currentScenario,
+            List<String> includedStages,
+            List<String> excludedStages,
+            ScalingDecision scalingDecision,
+            int parallelThreads,
+            int queueTotal,
+            int queueRemaining,
+            long estimatedRemainingSeconds,
+            int activeAnalysts,
+            int maxAnalysts,
+            int clonesSpawned,
+            boolean canCloneNow,
+            List<String> scalingTimeline,
+            List<AnalystLane> analystLanes,
+            List<String> logs) {
+    }
+
+    private static final class WorkerState {
+        final int number;
+        final String analystId;
+        final String name;
+        final boolean clonedAtRuntime;
+        final String clonedAt;
+        volatile String status;
+        final AtomicInteger completed = new AtomicInteger(0);
+        volatile String currentTask;
+
+        WorkerState(int number, boolean clonedAtRuntime, String clonedAt) {
+            this.number = number;
+            this.analystId = "A" + number;
+            this.name = number == 1
+                    ? "Alex (Analyst 1 — Base)"
+                    : "Alex-Clone-" + number + " (Analyst " + number + ")";
+            this.clonedAtRuntime = clonedAtRuntime;
+            this.clonedAt = clonedAt;
+            this.status = clonedAtRuntime ? "Cloned at " + clonedAt + "!" : "Active";
+            this.currentTask = clonedAtRuntime
+                    ? "Cloned from Analyst 1 — stealing next batch..."
+                    : "Booting worker...";
+        }
+
+        AnalystLane toLane() {
+            return new AnalystLane(
+                    analystId,
+                    name,
+                    status,
+                    THREADS_PER_ANALYST_WORKER,
+                    completed.get(),
+                    currentTask,
+                    clonedAtRuntime,
+                    clonedAt
+            );
+        }
+    }
+
+    public synchronized RunStatus startRun(RunRequest request) {
+        List<WorkBatch> batches = scanner.buildExecutionQueue(
+                request == null ? "" : request.tags(),
+                request != null && request.includePending()
+        );
+        return startWithBatches(request, batches, "");
+    }
+
+    public synchronized RunStatus startRerunFailed(RunRequest request) {
+        SerenityRunSummary latest = scanner.scanSerenityOutcomes();
+        List<String> failedNames = new ArrayList<>();
+        for (OutcomeSummary outcome : latest.outcomes()) {
+            if ("FAILURE".equalsIgnoreCase(outcome.result())
+                    || "ERROR".equalsIgnoreCase(outcome.result())
+                    || "COMPROMISED".equalsIgnoreCase(outcome.result())) {
+                failedNames.add(outcome.name());
+            }
+        }
+        if (failedNames.isEmpty()) {
+            failedNames.addAll(historyStore.computeInsights().latestFailedScenarios());
+        }
+        if (failedNames.isEmpty()) {
+            throw new IllegalStateException("No failed scenarios found from the latest run to re-run.");
+        }
+
+        List<WorkBatch> allBatches = scanner.buildExecutionQueue("", true);
+        List<WorkBatch> failedBatches = new ArrayList<>();
+        for (WorkBatch batch : allBatches) {
+            String lowerLabel = batch.label().toLowerCase(Locale.ROOT);
+            boolean matches = failedNames.stream()
+                    .anyMatch(f -> lowerLabel.contains(f.toLowerCase(Locale.ROOT)));
+            if (matches) {
+                failedBatches.add(batch);
+            }
+        }
+        if (failedBatches.isEmpty()) {
+            throw new IllegalStateException("Could not match failed scenario names back to feature lines.");
+        }
+        return startWithBatches(request, failedBatches, "Re-run Failed Only (" + failedBatches.size() + " batch(es))");
+    }
+
+    private synchronized RunStatus startWithBatches(
+            RunRequest request,
+            List<WorkBatch> batches,
+            String customLabel) {
+        if (running) {
+            throw new IllegalStateException("A Serenity test run is already in progress.");
+        }
+        validateRequest(request);
+
+        expectedScenarios = batches.stream().mapToInt(WorkBatch::scenarioCount).sum();
+        queueTotal = batches.size();
+
+        String mode = normalizeMode(request == null ? "runtime-auto" : request.analystMode());
+        slaSeconds = request != null && request.autoCloneAfterSeconds() > 0
+                ? Math.max(5, request.autoCloneAfterSeconds())
+                : RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
+        int requestedMax = request != null && request.maxAnalysts() > 0
+                ? request.maxAnalysts()
+                : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+
+        int initialAnalysts = switch (mode) {
+            case "2", "dual" -> 2;
+            case "3" -> 3;
+            default -> 1;
+        };
+        runtimeCloningEnabled = !"1".equals(mode) && !"single".equals(mode);
+        maxAnalysts = runtimeCloningEnabled
+                ? Math.min(RuntimeAutoscaler.HARD_MAX_ANALYSTS, Math.max(initialAnalysts, requestedMax))
+                : 1;
+
+        logBuffer.clear();
+        workerStates.clear();
+        workerThreads.clear();
+        scalingTimeline.clear();
+        cloneTimestamps.clear();
+        activeProcesses.clear();
+        runningWorkers.set(0);
+        workerProcessFailures.set(0);
+
+        stopRequested = false;
+        running = true;
+        lastExitCode = null;
+        startedInstant = Instant.now();
+        executionPhaseStart = null;
+        lastCloneInstant = null;
+        finishedInstant = null;
+        startedAt = startedInstant.toString();
+        finishedAt = "";
+        phase = "Checkstyle, Compile & Unit Tests";
+        progressPercent = 5;
+        completedScenarios = 0;
+        passedScenarios = 0;
+        failedScenarios = 0;
+        pendingScenarios = 0;
+        currentScenario = "";
+        clonesSpawned = 0;
+        parallelThreads = initialAnalysts * THREADS_PER_ANALYST_WORKER;
+        estimatedRemainingSeconds = RuntimeAutoscaler.estimateRemainingSeconds(
+                0L, 0, Math.max(1, expectedScenarios), initialAnalysts);
+        activeRequest = request;
+        activeClasspath = "";
+        activeQueue = new ConcurrentLinkedQueue<>(batches);
+        computeStageScope(request);
+
+        String initReason = runtimeCloningEnabled
+                ? "Started with " + initialAnalysts + " full-stack Analyst(s) (auto-clones up to "
+                + maxAnalysts + " if run/ETA > " + slaSeconds + "s)."
+                : "Fixed 1 full-stack Analyst mode (runtime cloning disabled).";
+        scalingDecision = new ScalingDecision(
+                mode,
+                initialAnalysts,
+                Math.min(100, expectedScenarios * 6),
+                false,
+                initReason
+        );
+        scalingTimeline.add("00:00 — " + initReason);
+        lastCommand = (customLabel == null || customLabel.isBlank()
+                ? "Elastic Runtime Orchestrator"
+                : customLabel)
+                + " (" + batches.size() + " queued batches, "
+                + expectedScenarios + " scenarios, SLA " + slaSeconds + "s, max " + maxAnalysts + " analysts)";
+
+        appendLog("[ELASTIC-RUNTIME] " + initReason);
+        appendLog("[ELASTIC-RUNTIME] Queued " + batches.size() + " batch(es) covering "
+                + expectedScenarios + " executable scenario(s).");
+
+        int startCount = initialAnalysts;
+        Thread orchestratorThread = new Thread(
+                () -> orchestrateRun(request, startCount),
+                "elastic-orchestrator"
+        );
+        orchestratorThread.setDaemon(true);
+        orchestratorThread.start();
+        notifyListeners();
+        return status();
+    }
+
+    public synchronized RunStatus cloneAnalystNow() {
+        if (!running) {
+            throw new IllegalStateException("No active test run to clone an analyst into.");
+        }
+        if (activeClasspath.isBlank() || activeQueue == null) {
+            throw new IllegalStateException("Wait until compile completes and execution queue starts.");
+        }
+        if (workerStates.size() >= RuntimeAutoscaler.HARD_MAX_ANALYSTS) {
+            throw new IllegalStateException(
+                    "Maximum safety limit reached (" + RuntimeAutoscaler.HARD_MAX_ANALYSTS + " analysts).");
+        }
+        if (activeQueue.isEmpty()) {
+            throw new IllegalStateException("Queue is already empty — remaining scenarios are finishing up.");
+        }
+
+        int nextNumber = workerStates.size() + 1;
+        maxAnalysts = Math.max(maxAnalysts, nextNumber);
+        spawnAnalystWorker(
+                nextNumber,
+                true,
+                "User clicked '+ Clone Analyst Now' mid-run — cloning Analyst "
+                        + nextNumber + " to accelerate remaining " + activeQueue.size() + " batch(es)!"
+        );
+        return status();
+    }
+
+    public synchronized RunStatus stopRun() {
+        stopRequested = true;
+        if (running) {
+            appendLog("[ELASTIC-RUNTIME] Stopping all active analyst clones...");
+            phase = "Stopping";
+            if (activeQueue != null) {
+                activeQueue.clear();
+            }
+            for (Process proc : activeProcesses) {
+                proc.destroy();
+            }
+        }
+        return status();
+    }
+
+    public synchronized RunStatus status() {
+        long elapsed = 0L;
+        if (startedInstant != null) {
+            Instant end = running || finishedInstant == null ? Instant.now() : finishedInstant;
+            elapsed = Math.max(0L, Duration.between(startedInstant, end).toSeconds());
+        }
+        int remainingBatches = activeQueue == null ? 0 : activeQueue.size();
+        List<AnalystLane> lanes = new ArrayList<>();
+        for (WorkerState w : workerStates) {
+            lanes.add(w.toLane());
+        }
+        boolean canClone = running
+                && !activeClasspath.isBlank()
+                && remainingBatches > 0
+                && workerStates.size() < RuntimeAutoscaler.HARD_MAX_ANALYSTS;
+
+        return new RunStatus(
+                running,
+                lastExitCode,
+                lastCommand,
+                startedAt,
+                finishedAt,
+                elapsed,
+                phase,
+                progressPercent,
+                expectedScenarios,
+                completedScenarios,
+                passedScenarios,
+                failedScenarios,
+                pendingScenarios,
+                currentScenario,
+                includedStages,
+                excludedStages,
+                scalingDecision,
+                parallelThreads,
+                queueTotal,
+                remainingBatches,
+                estimatedRemainingSeconds,
+                workerStates.size(),
+                maxAnalysts,
+                clonesSpawned,
+                canClone,
+                List.copyOf(scalingTimeline),
+                lanes,
+                new ArrayList<>(logBuffer)
+        );
+    }
+
+    private void orchestrateRun(RunRequest request, int initialAnalysts) {
+        try {
+            cleanPreviousRunArtifacts();
+
+            // Phase 1: Checkstyle, Compile, Unit Tests & Export Test Classpath (without deleting target/classes)
+            List<String> prepCmd = List.of(
+                    "mvn",
+                    "--batch-mode",
+                    "test",
+                    "dependency:build-classpath",
+                    "-Dmdep.outputFile=target/test-classpath.txt",
+                    "-DincludeScope=test"
+            );
+            int prepCode = runSimpleProcess(prepCmd, "[PREP]");
+            if (stopRequested || prepCode != 0) {
+                completeRun(stopRequested ? -1 : prepCode);
+                return;
+            }
+
+            Path cpFile = projectRoot.resolve("target/test-classpath.txt");
+            if (!Files.isRegularFile(cpFile)) {
+                appendLog("[ELASTIC-RUNTIME] Could not read target/test-classpath.txt");
+                completeRun(-1);
+                return;
+            }
+            String depsCp = Files.readString(cpFile, StandardCharsets.UTF_8).trim();
+            String sep = File.pathSeparator;
+            activeClasspath = projectRoot.resolve("target/test-classes") + sep
+                    + projectRoot.resolve("target/classes") + sep + depsCp;
+
+            if (activeQueue.isEmpty()) {
+                appendLog("[ELASTIC-RUNTIME] No scenarios matched the selected tag filter.");
+                completeRun(0);
+                return;
+            }
+
+            // Phase 2: Start Base Analyst(s) & Runtime Autoscaler Watchdog
+            synchronized (this) {
+                executionPhaseStart = Instant.now();
+                lastCloneInstant = null;
+                phase = "Running Live Queue (" + initialAnalysts + " Analyst"
+                        + (initialAnalysts > 1 ? "s" : "") + ")";
+                progressPercent = 28;
+            }
+
+            for (int i = 1; i <= initialAnalysts; i++) {
+                spawnAnalystWorker(i, false, "Initial full-stack analyst started");
+            }
+
+            Thread watchdog = new Thread(() -> monitorAndAutoscale(request), "runtime-autoscaler");
+            watchdog.setDaemon(true);
+            watchdog.start();
+
+            // Wait for all dynamically spawned worker threads to finish
+            waitForAllWorkers();
+            watchdog.interrupt();
+
+            if (stopRequested) {
+                completeRun(-1);
+                return;
+            }
+
+            // Phase 3: Merge per-worker healing telemetry + Aggregate unified Serenity reports
+            mergeWorkerHealingReports();
+
+            synchronized (this) {
+                phase = "Generating Unified Serenity & Summary Reports";
+                progressPercent = 88;
+                estimatedRemainingSeconds = 0L;
+            }
+
+            List<StageSummary> stages = scanner.scanSprintStages();
+            List<String> reportCmd = buildSerenityReportCommand(request, stages);
+            int reportCode = runSimpleProcess(reportCmd, "[SERENITY]");
+
+            int finalCode = (reportCode == 0 && failedScenarios == 0 && workerProcessFailures.get() == 0) ? 0 : 1;
+            recordRunHistory(request);
+            completeRun(finalCode);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            appendLog("[ELASTIC-RUNTIME] Orchestration error: " + e.getMessage());
+            completeRun(-1);
+        }
+    }
+
+    private void monitorAndAutoscale(RunRequest request) {
+        boolean simulateSurge = request != null && request.simulateSurge();
+        while (running && !stopRequested && !Thread.currentThread().isInterrupted()) {
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            synchronized (this) {
+                if (!running || stopRequested || executionPhaseStart == null) {
+                    return;
+                }
+                int remainingBatches = activeQueue == null ? 0 : activeQueue.size();
+                if (remainingBatches == 0 && runningWorkers.get() == 0) {
+                    return;
+                }
+                long execElapsed = Math.max(0L, Duration.between(executionPhaseStart, Instant.now()).toSeconds());
+                long sinceLastClone = lastCloneInstant == null
+                        ? RuntimeAutoscaler.CLONE_COOLDOWN_SECONDS
+                        : Math.max(0L, Duration.between(lastCloneInstant, Instant.now()).toSeconds());
+
+                estimatedRemainingSeconds = RuntimeAutoscaler.estimateRemainingSeconds(
+                        execElapsed, completedScenarios, expectedScenarios, workerStates.size());
+
+                if (!runtimeCloningEnabled) {
+                    continue;
+                }
+
+                RuntimeMetrics metrics = new RuntimeMetrics(
+                        execElapsed,
+                        sinceLastClone,
+                        workerStates.size(),
+                        maxAnalysts,
+                        completedScenarios,
+                        expectedScenarios,
+                        remainingBatches,
+                        slaSeconds,
+                        simulateSurge
+                );
+                Optional<CloneTrigger> trigger = RuntimeAutoscaler.evaluate(metrics);
+                if (trigger.isPresent()) {
+                    CloneTrigger t = trigger.get();
+                    spawnAnalystWorker(t.newAnalystNumber(), true, t.reason());
+                }
+            }
+        }
+    }
+
+    private synchronized void spawnAnalystWorker(int number, boolean clonedAtRuntime, String reason) {
+        String elapsedStamp = formatElapsedStamp();
+        WorkerState worker = new WorkerState(number, clonedAtRuntime, clonedAtRuntime ? elapsedStamp : "");
+        workerStates.add(worker);
+        parallelThreads = workerStates.size() * THREADS_PER_ANALYST_WORKER;
+
+        if (clonedAtRuntime) {
+            clonesSpawned++;
+            lastCloneInstant = Instant.now();
+            cloneTimestamps.add(elapsedStamp);
+            scalingTimeline.add(elapsedStamp + " — " + reason);
+            scalingDecision = new ScalingDecision(
+                    "runtime-auto",
+                    workerStates.size(),
+                    Math.min(100, 60 + clonesSpawned * 20),
+                    true,
+                    reason
+            );
+            appendLog("[RUNTIME-CLONE] " + elapsedStamp + " | " + reason);
+        }
+
+        phase = "Running Live Queue (" + workerStates.size() + " Analyst"
+                + (workerStates.size() > 1 ? "s" : "") + " / " + parallelThreads + " threads)";
+
+        runningWorkers.incrementAndGet();
+        Thread t = new Thread(() -> runWorkerLoop(worker), "analyst-worker-" + number);
+        t.setDaemon(true);
+        workerThreads.add(t);
+        t.start();
+        notifyListeners();
+    }
+
+    private void runWorkerLoop(WorkerState worker) {
+        try {
+            while (!stopRequested) {
+                WorkBatch batch = activeQueue.poll();
+                if (batch == null) {
+                    break;
+                }
+                worker.currentTask = batch.label();
+                if (!worker.clonedAtRuntime || !worker.status.startsWith("Cloned")) {
+                    worker.status = "Active";
+                }
+                appendLog("[" + worker.analystId + "] Claimed batch " + batch.id()
+                        + " (" + batch.scenarioCount() + " scenario(s)): " + batch.label());
+
+                int exit = executeBatchJvm(worker, batch, activeRequest, activeClasspath);
+                if (exit != 0 && !stopRequested) {
+                    workerProcessFailures.incrementAndGet();
+                }
+                if (worker.clonedAtRuntime && worker.completed.get() > 0) {
+                    worker.status = "Active (Clone)";
+                }
+            }
+        } finally {
+            worker.status = "Completed";
+            worker.currentTask = "Finished (" + worker.completed.get() + " scenario(s))";
+            runningWorkers.decrementAndGet();
+        }
+    }
+
+    private int executeBatchJvm(
+            WorkerState worker,
+            WorkBatch batch,
+            RunRequest request,
+            String classpath) {
+        Path healingFile = projectRoot.resolve(
+                "target/healing-worker-" + worker.analystId + "-" + batch.id() + ".json");
+        List<String> cmd = buildWorkerJvmCommand(request, classpath, batch, healingFile);
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(projectRoot.toFile());
+        pb.redirectErrorStream(true);
+        configureJavaEnv(pb);
+
+        Process proc = null;
+        try {
+            proc = pb.start();
+            activeProcesses.add(proc);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    processWorkerLine(worker, line);
+                }
+            }
+            return proc.waitFor();
+        } catch (IOException e) {
+            appendLog("[" + worker.analystId + "] Failed to run batch " + batch.id() + ": " + e.getMessage());
+            return -1;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (proc != null) {
+                proc.destroy();
+            }
+            return -1;
+        } finally {
+            if (proc != null) {
+                activeProcesses.remove(proc);
+            }
+        }
+    }
+
+    private synchronized void processWorkerLine(WorkerState worker, String line) {
+        if (line.contains("Scenario:") || line.contains("Scenario Outline:")) {
+            int idx = line.indexOf("Scenario");
+            String name = line.substring(idx).replaceFirst("Scenario(?: Outline)?:\\s*", "");
+            int hashIdx = name.indexOf(" #");
+            String cleanName = (hashIdx > 0 ? name.substring(0, hashIdx) : name).trim();
+            currentScenario = cleanName;
+            worker.currentTask = cleanName;
+            appendLog("[" + worker.analystId + "] " + line.trim());
+        } else if (line.contains("[SELF-HEALING]") || line.contains("[FEATURE-GUARD]")
+                || line.contains("AssertionError") || line.contains("Exception:")) {
+            appendLog("[" + worker.analystId + "] " + line);
+        } else if (line.contains("|  _/  / _ \\  \\__ \\ \\__ \\")) {
+            passedScenarios++;
+            completedScenarios++;
+            worker.completed.incrementAndGet();
+            recomputeScenarioProgress();
+            notifyListeners();
+        } else if (line.contains("|  _/ | _|  | .` | | |) |")) {
+            pendingScenarios++;
+            completedScenarios++;
+            worker.completed.incrementAndGet();
+            recomputeScenarioProgress();
+            notifyListeners();
+        } else if (line.contains("| _|  / _ \\  | |  | |   | _|") || line.contains("| _| | _ \\ | _ \\")) {
+            failedScenarios++;
+            completedScenarios++;
+            worker.completed.incrementAndGet();
+            recomputeScenarioProgress();
+            notifyListeners();
+        }
+    }
+
+    private void waitForAllWorkers() throws InterruptedException {
+        int idx = 0;
+        while (idx < workerThreads.size()) {
+            workerThreads.get(idx).join();
+            idx++;
+        }
+    }
+
+    private int runSimpleProcess(List<String> command, String logPrefix)
+            throws IOException, InterruptedException {
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.directory(projectRoot.toFile());
+        pb.redirectErrorStream(true);
+        configureJavaEnv(pb);
+
+        Process proc = pb.start();
+        activeProcesses.add(proc);
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                appendLog(logPrefix + " " + line);
+                updatePrepOrReportProgress(line);
+            }
+            return proc.waitFor();
+        } finally {
+            activeProcesses.remove(proc);
+        }
+    }
+
+    private synchronized void updatePrepOrReportProgress(String line) {
+        if (line.contains("--- checkstyle:") || line.contains("--- compiler:")) {
+            phase = "Checkstyle & Compile";
+            progressPercent = Math.max(progressPercent, 12);
+        } else if (line.contains("--- surefire:")) {
+            phase = "Running Unit Tests";
+            progressPercent = Math.max(progressPercent, 20);
+        } else if (line.contains("GENERATING REPORTS FOR:")) {
+            phase = "Aggregating Serenity Reports";
+            progressPercent = Math.max(progressPercent, 91);
+        } else if (line.contains("Single Page HTML Summary:")) {
+            progressPercent = Math.max(progressPercent, 96);
+        }
+    }
+
+    private void cleanPreviousRunArtifacts() {
+        Path serenityDir = projectRoot.resolve("target/site/serenity");
+        if (Files.isDirectory(serenityDir)) {
+            try (Stream<Path> walk = Files.walk(serenityDir)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ignored) {
+                        // Best-effort cleanup
+                    }
+                });
+            } catch (IOException ignored) {
+                // Best-effort cleanup
+            }
+        }
+        Path targetDir = projectRoot.resolve("target");
+        if (Files.isDirectory(targetDir)) {
+            try (Stream<Path> files = Files.list(targetDir)) {
+                files.filter(p -> p.getFileName().toString().startsWith("healing-worker-")
+                        || "healing-report.json".equals(p.getFileName().toString()))
+                        .forEach(p -> {
+                            try {
+                                Files.deleteIfExists(p);
+                            } catch (IOException ignored) {
+                                // Best-effort cleanup
+                            }
+                        });
+            } catch (IOException ignored) {
+                // Best-effort cleanup
+            }
+        }
+    }
+
+    private void mergeWorkerHealingReports() {
+        Path targetDir = projectRoot.resolve("target");
+        if (!Files.isDirectory(targetDir)) {
+            return;
+        }
+        List<HealingRecord> merged = new ArrayList<>();
+        Type listType = new TypeToken<List<HealingRecord>>() {
+        }.getType();
+        try (Stream<Path> files = Files.list(targetDir)) {
+            List<Path> workerReports = files
+                    .filter(p -> p.getFileName().toString().startsWith("healing-worker-")
+                            && p.getFileName().toString().endsWith(".json"))
+                    .toList();
+            for (Path file : workerReports) {
+                try {
+                    String raw = Files.readString(file, StandardCharsets.UTF_8);
+                    List<HealingRecord> items = GSON.fromJson(raw, listType);
+                    if (items != null) {
+                        merged.addAll(items);
+                    }
+                    Files.deleteIfExists(file);
+                } catch (IOException | JsonParseException ignored) {
+                    // Skip malformed worker fragment
+                }
+            }
+            if (!merged.isEmpty()) {
+                merged.sort(Comparator.comparing(r -> r.timestamp() == null ? "" : r.timestamp()));
+                Path combined = targetDir.resolve("healing-report.json");
+                Files.writeString(combined, GSON.toJson(merged) + System.lineSeparator(), StandardCharsets.UTF_8);
+            }
+        } catch (IOException ignored) {
+            // Best-effort merge
+        }
+    }
+
+    private List<String> buildWorkerJvmCommand(
+            RunRequest request,
+            String classpath,
+            WorkBatch batch,
+            Path healingReportPath) {
+        String browser = request == null || request.browser() == null
+                ? "firefox"
+                : request.browser().trim().toLowerCase(Locale.ROOT);
+        List<String> cmd = new ArrayList<>();
+        cmd.add(resolveJavaExecutable());
+        cmd.add("-cp");
+        cmd.add(classpath);
+        cmd.add("-Denvironment=" + browser);
+        cmd.add("-Dwebdriver.base.url=" + activeBaseUrl);
+        cmd.add("-Dheadless.mode=" + (request == null || request.headless()));
+        cmd.add("-Dtest.viewport=" + normalizeViewport(request == null ? "desktop" : request.viewport()));
+        cmd.add("-Dself.healing.report.path=" + healingReportPath.toAbsolutePath());
+
+        String strategy = request == null || request.healingStrategy() == null
+                ? "heuristic-first"
+                : request.healingStrategy().trim().toLowerCase(Locale.ROOT);
+        if ("disabled".equals(strategy)) {
+            cmd.add("-Dself.healing.enabled=false");
+        } else if ("ai-first".equals(strategy)) {
+            cmd.add("-Dself.healing.strategy=ai-first");
+        } else {
+            cmd.add("-Dself.healing.strategy=heuristic-first");
+        }
+        if (request != null && request.strictFeatures()) {
+            cmd.add("-Dstrict.features=true");
+        }
+
+        cmd.add("io.cucumber.core.cli.Main");
+        cmd.add("--glue");
+        cmd.add("automation.stepdefinitions");
+        cmd.add("--plugin");
+        cmd.add("net.serenitybdd.cucumber.core.plugin.SerenityReporterParallel");
+        cmd.add("--plugin");
+        cmd.add("pretty");
+        cmd.add("--threads");
+        cmd.add(String.valueOf(THREADS_PER_ANALYST_WORKER));
+
+        String effectiveTags = resolveEffectiveTags(request);
+        if (!effectiveTags.isBlank()) {
+            cmd.add("--tags");
+            cmd.add(effectiveTags);
+        }
+        cmd.addAll(batch.featureTargets());
+        return cmd;
+    }
+
+    private List<String> buildSerenityReportCommand(RunRequest request, List<StageSummary> stages) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("mvn");
+        cmd.add("--batch-mode");
+        cmd.add("serenity:aggregate");
+        cmd.add("serenity:reports");
+        cmd.add("-Dreport.customfields.Run_Scope=" + buildScopeSummary(request));
+
+        String stageCountsSummary = formatStageCounts(stages);
+        if (!stageCountsSummary.isBlank()) {
+            cmd.add("-Dreport.customfields.Sprint_Stages=" + stageCountsSummary);
+        }
+
+        int totalAnalysts = Math.max(1, workerStates.size());
+        String analystSummary;
+        if (clonesSpawned > 0) {
+            analystSummary = String.format(
+                    "%d Analysts (%d Base + %d Runtime Clone%s; cloned at %s)",
+                    totalAnalysts,
+                    totalAnalysts - clonesSpawned,
+                    clonesSpawned,
+                    clonesSpawned > 1 ? "s" : "",
+                    String.join(", ", cloneTimestamps)
+            );
+        } else {
+            analystSummary = String.format("%d Analyst%s (%d parallel threads)",
+                    totalAnalysts, totalAnalysts > 1 ? "s" : "", parallelThreads);
+        }
+        cmd.add("-Dreport.customfields.Test_Analysts=" + analystSummary);
+        String vp = normalizeViewport(request == null ? "desktop" : request.viewport());
+        String vpLabel = switch (vp) {
+            case "mobile" -> "Mobile (390x844)";
+            case "tablet" -> "Tablet (768x1024)";
+            default -> "Desktop (1440x900)";
+        };
+        cmd.add("-Dreport.customfields.Viewport=" + vpLabel);
+
+        String strategy = request == null || request.healingStrategy() == null
+                ? "heuristic-first"
+                : request.healingStrategy().trim().toLowerCase(Locale.ROOT);
+        if ("disabled".equals(strategy)) {
+            cmd.add("-Dreport.customfields.Self_Healing=Disabled");
+        } else if ("ai-first".equals(strategy)) {
+            cmd.add("-Dreport.customfields.Self_Healing=AI-first (Gemini Free Tier -> Local DOM)");
+        } else {
+            cmd.add("-Dreport.customfields.Self_Healing=Heuristic-first (Local DOM -> Gemini Free Tier)");
+        }
+        return cmd;
+    }
+
+    static List<String> buildCommand(RunRequest request) {
+        return buildCommand(request, List.of(), null);
+    }
+
+    static List<String> buildCommand(RunRequest request, List<StageSummary> stages) {
+        return buildCommand(request, stages, null);
+    }
+
+    static List<String> buildCommand(
+            RunRequest request,
+            List<StageSummary> stages,
+            ScalingDecision decision) {
+        validateRequest(request);
+        String browser = request == null || request.browser() == null
+                ? "firefox"
+                : request.browser().trim().toLowerCase(Locale.ROOT);
+
+        int analystsActive = decision == null ? 1 : decision.analystsActive();
+        int threads = WorkloadEvaluator.threadsForAnalysts(analystsActive);
+
+        List<String> cmd = new ArrayList<>();
+        cmd.add("mvn");
+        cmd.add("--batch-mode");
+        cmd.add("clean");
+        cmd.add("verify");
+        cmd.add("-Denvironment=" + browser);
+        cmd.add("-Dheadless.mode=" + (request == null || request.headless()));
+        cmd.add("-Dcucumber.execution.parallel.config.fixed.parallelism=" + threads);
+        cmd.add("-Dcucumber.filter.tags=" + resolveEffectiveTags(request));
+
+        if (request != null && request.strictFeatures()) {
+            cmd.add("-Dstrict.features=true");
+        }
+        cmd.add("-Dreport.customfields.Run_Scope=" + buildScopeSummary(request));
+
+        String stageCountsSummary = formatStageCounts(stages);
+        if (!stageCountsSummary.isBlank()) {
+            cmd.add("-Dreport.customfields.Sprint_Stages=" + stageCountsSummary);
+        }
+
+        String analystSummary = analystsActive >= 2
+                ? String.format("2 Analysts (%s, %d parallel threads)",
+                        decision != null && decision.autoScaled() ? "Auto-Scaled" : "Manual", threads)
+                : String.format("1 Analyst (%d parallel threads)", threads);
+        cmd.add("-Dreport.customfields.Test_Analysts=" + analystSummary);
+        String vp = normalizeViewport(request == null ? "desktop" : request.viewport());
+        String vpLabel = switch (vp) {
+            case "mobile" -> "Mobile (390x844)";
+            case "tablet" -> "Tablet (768x1024)";
+            default -> "Desktop (1440x900)";
+        };
+        cmd.add("-Dreport.customfields.Viewport=" + vpLabel);
+
+        String strategy = request == null || request.healingStrategy() == null
+                ? "heuristic-first"
+                : request.healingStrategy().trim().toLowerCase(Locale.ROOT);
+        if ("disabled".equals(strategy)) {
+            cmd.add("-Dself.healing.enabled=false");
+            cmd.add("-Dreport.customfields.Self_Healing=Disabled");
+        } else if ("ai-first".equals(strategy)) {
+            cmd.add("-Dself.healing.strategy=ai-first");
+            cmd.add("-Dreport.customfields.Self_Healing=AI-first (Gemini Free Tier -> Local DOM)");
+        } else {
+            cmd.add("-Dself.healing.strategy=heuristic-first");
+            cmd.add("-Dreport.customfields.Self_Healing=Heuristic-first (Local DOM -> Gemini Free Tier)");
+        }
+        return cmd;
+    }
+
+    private static void validateRequest(RunRequest request) {
+        String browser = request == null || request.browser() == null
+                ? "firefox"
+                : request.browser().trim().toLowerCase(Locale.ROOT);
+        if (!ALLOWED_BROWSERS.contains(browser)) {
+            throw new IllegalArgumentException("Unsupported browser environment: " + browser);
+        }
+        String rawTags = request == null || request.tags() == null ? "" : request.tags().trim();
+        if (!rawTags.isBlank() && !SAFE_TAG_EXPRESSION.matcher(rawTags).matches()) {
+            throw new IllegalArgumentException("Invalid Cucumber tag filter: " + rawTags);
+        }
+    }
+
+    private static String resolveEffectiveTags(RunRequest request) {
+        boolean includePending = request != null && request.includePending();
+        String rawTags = request == null || request.tags() == null ? "" : request.tags().trim();
+        if (rawTags.isBlank()) {
+            return includePending ? "" : "not @pending and not @wip";
+        }
+        String lowerTags = rawTags.toLowerCase(Locale.ROOT);
+        if (!includePending && !lowerTags.contains("@pending") && !lowerTags.contains("@wip")) {
+            return "(" + rawTags + ") and not @pending and not @wip";
+        }
+        return rawTags;
+    }
+
+    private static String buildScopeSummary(RunRequest request) {
+        boolean includePending = request != null && request.includePending();
+        String rawTags = request == null || request.tags() == null ? "" : request.tags().trim();
+        String summary;
+        if (rawTags.isBlank()) {
+            summary = includePending
+                    ? "All Sprint Stages (including In Dev Backlog)"
+                    : "Ready in QA + Shipped Regression (In Dev Backlog excluded)";
+        } else {
+            String lowerTags = rawTags.toLowerCase(Locale.ROOT);
+            summary = (!includePending && !lowerTags.contains("@pending") && !lowerTags.contains("@wip"))
+                    ? "Filtered (" + rawTags + ") excluding In Dev Backlog"
+                    : "Filtered (" + rawTags + ")";
+        }
+        if (request != null && request.strictFeatures()) {
+            summary += " [Strict Release Gate]";
+        }
+        return summary;
+    }
+
+    static String formatStageCounts(List<StageSummary> stages) {
+        if (stages == null || stages.isEmpty()) {
+            return "";
+        }
+        int inDev = 0;
+        int readyInQa = 0;
+        int shipped = 0;
+        int selfHealing = 0;
+        for (StageSummary stage : stages) {
+            switch (stage.key()) {
+                case "in_dev" -> inDev = stage.totalScenarios();
+                case "ready_in_qa" -> readyInQa = stage.totalScenarios();
+                case "shipped" -> shipped = stage.totalScenarios();
+                case "self_healing" -> selfHealing = stage.totalScenarios();
+                default -> {
+                    // Ignore unknown stage keys
+                }
+            }
+        }
+        return String.format(
+                "In Dev Backlog: %d | Ready in QA: %d | Shipped Regression: %d | Self-Healing: %d",
+                inDev, readyInQa, shipped, selfHealing
+        );
+    }
+
+    private void computeStageScope(RunRequest request) {
+        boolean includePending = request != null && request.includePending();
+        String rawTags = request == null || request.tags() == null
+                ? ""
+                : request.tags().trim().toLowerCase(Locale.ROOT);
+        boolean mentionsPending = rawTags.contains("@pending") || rawTags.contains("@wip")
+                || rawTags.contains("in_dev");
+
+        List<String> included = new ArrayList<>();
+        List<String> excluded = new ArrayList<>();
+        if (includePending || mentionsPending) {
+            included.add("in_dev");
+        } else {
+            excluded.add("in_dev");
+        }
+        included.add("ready_in_qa");
+        included.add("shipped");
+        included.add("self_healing");
+        this.includedStages = List.copyOf(included);
+        this.excludedStages = List.copyOf(excluded);
+    }
+
+    private void recomputeScenarioProgress() {
+        int denom = Math.max(expectedScenarios, completedScenarios);
+        if (denom > 0) {
+            int scenarioBand = (int) Math.round(((double) completedScenarios / denom) * 58.0);
+            progressPercent = Math.min(86, Math.max(progressPercent, 28 + scenarioBand));
+        }
+    }
+
+    private String formatElapsedStamp() {
+        long secs = startedInstant == null
+                ? 0L
+                : Math.max(0L, Duration.between(startedInstant, Instant.now()).toSeconds());
+        return String.format("%02d:%02d", secs / 60, secs % 60);
+    }
+
+    private static String resolveJavaExecutable() {
+        Path homebrewJava = HOMEBREW_JDK.resolve("bin/java");
+        if (Files.isExecutable(homebrewJava)) {
+            return homebrewJava.toString();
+        }
+        String javaHome = System.getProperty("java.home", "");
+        if (!javaHome.isBlank()) {
+            Path homeJava = Path.of(javaHome, "bin", "java");
+            if (Files.isExecutable(homeJava)) {
+                return homeJava.toString();
+            }
+        }
+        return "java";
+    }
+
+    private static void configureJavaEnv(ProcessBuilder pb) {
+        if ((pb.environment().get("JAVA_HOME") == null || pb.environment().get("JAVA_HOME").isBlank())
+                && Files.isDirectory(HOMEBREW_JDK)) {
+            pb.environment().put("JAVA_HOME", HOMEBREW_JDK.toString());
+            String existingPath = pb.environment().getOrDefault("PATH", "");
+            pb.environment().put("PATH", HOMEBREW_JDK.resolve("bin") + ":" + existingPath);
+        }
+    }
+
+    private static String normalizeViewport(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "desktop";
+        }
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        return ("mobile".equals(lower) || "tablet".equals(lower)) ? lower : "desktop";
+    }
+
+    private static String normalizeMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "runtime-auto";
+        }
+        return raw.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private synchronized void appendLog(String line) {
+        if (logBuffer.size() >= MAX_LOG_LINES) {
+            logBuffer.removeFirst();
+        }
+        logBuffer.addLast(line);
+    }
+
+    private void recordRunHistory(RunRequest request) {
+        long duration = startedInstant == null
+                ? 0L
+                : Math.max(1L, Duration.between(startedInstant, Instant.now()).toSeconds());
+        SerenityRunSummary runSummary = scanner.scanSerenityOutcomes();
+        List<String> failedNames = new ArrayList<>();
+        Map<String, String> scenarioMap = new LinkedHashMap<>();
+        for (OutcomeSummary o : runSummary.outcomes()) {
+            scenarioMap.put(o.name(), o.result());
+            if ("FAILURE".equalsIgnoreCase(o.result())
+                    || "ERROR".equalsIgnoreCase(o.result())
+                    || "COMPROMISED".equalsIgnoreCase(o.result())) {
+                failedNames.add(o.name());
+            }
+        }
+        int total = Math.max(runSummary.total(), completedScenarios);
+        int passed = runSummary.total() > 0 ? runSummary.passed() : passedScenarios;
+        int failed = runSummary.total() > 0 ? (runSummary.failed() + runSummary.broken()) : failedScenarios;
+        int pending = runSummary.total() > 0 ? runSummary.pending() : pendingScenarios;
+        int healings = scanner.readHealingEvents().size();
+
+        RunHistoryEntry entry = RunHistoryStore.createEntry(
+                request == null ? "firefox" : request.browser(),
+                request == null ? "" : request.tags(),
+                total,
+                passed,
+                failed,
+                pending,
+                duration,
+                Math.max(1, workerStates.size()),
+                clonesSpawned,
+                healings,
+                failedNames,
+                scenarioMap
+        );
+        historyStore.recordRun(entry);
+    }
+
+    private synchronized void completeRun(int exitCode) {
+        this.running = false;
+        this.lastExitCode = exitCode;
+        this.finishedInstant = Instant.now();
+        this.finishedAt = this.finishedInstant.toString();
+        this.progressPercent = 100;
+        this.estimatedRemainingSeconds = 0L;
+        this.phase = exitCode == 0 ? "Completed — Unified Reports Ready" : "Completed with Failures";
+        notifyListeners();
+        if (activeRequest != null && activeRequest.webhookUrl() != null && !activeRequest.webhookUrl().isBlank()) {
+            String url = activeRequest.webhookUrl();
+            String msg = String.format(
+                    "Serenity QA Run %s: %d passed, %d failed, %d pending (%d analyst(s), %d clone(s)).",
+                    exitCode == 0 ? "PASSED" : "FAILED",
+                    passedScenarios, failedScenarios, pendingScenarios,
+                    Math.max(1, workerStates.size()), clonesSpawned
+            );
+            Thread hookThread = new Thread(() -> RunScheduler.sendWebhookNotification(url, msg), "webhook-notifier");
+            hookThread.setDaemon(true);
+            hookThread.start();
+        }
+    }
+}
