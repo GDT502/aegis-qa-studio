@@ -1497,6 +1497,14 @@ function initCommandPalette() {
             switchTab("workbench");
             handleAutopilotRun();
         } },
+        { label: "Import Stories from Excel (.xlsx) or CSV", sub: "Import", run: () => {
+            switchTab("workbench");
+            openStoryImportDrawer("excel");
+        } },
+        { label: "Connect & Fetch Jira Tickets", sub: "Jira", run: () => {
+            switchTab("workbench");
+            openStoryImportDrawer("jira");
+        } },
         { label: "Go to Story-to-Gherkin & Gaps", sub: "Tab 1", run: () => switchTab("workbench") },
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
         { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
@@ -3583,6 +3591,194 @@ function escapeHtml(value) {
         .replace(/"/g, "&quot;");
 }
 
+async function loadJiraEnvStatus() {
+    try {
+        const st = await fetchJson("/api/import/jira/status");
+        if (st.envConfigured) {
+            if ($("jira-base-url") && !$("jira-base-url").value) { $("jira-base-url").value = st.envBaseUrl || ""; }
+            if ($("jira-email") && !$("jira-email").value) { $("jira-email").value = st.envEmail || ""; }
+            if ($("jira-env-hint")) {
+                $("jira-env-hint").textContent = `Environment Jira credentials detected (${st.envBaseUrl}). Token is read securely from JIRA_API_TOKEN.`;
+            }
+        }
+    } catch {
+        // Non-blocking
+    }
+}
+
+function openStoryImportDrawer(tabKey) {
+    const drawer = $("story-import-drawer");
+    if (drawer) { drawer.open = true; }
+    switchStoryImportTab(tabKey || "excel");
+}
+
+function switchStoryImportTab(tabKey) {
+    document.querySelectorAll("#story-import-source-tabs .seg-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.importTab === tabKey);
+    });
+    if ($("import-pane-excel")) { $("import-pane-excel").classList.toggle("hidden", tabKey !== "excel"); }
+    if ($("import-pane-jira")) { $("import-pane-jira").classList.toggle("hidden", tabKey !== "jira"); }
+}
+
+async function handleExcelUploadValidate() {
+    const input = $("excel-file-input");
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        showToast("Choose an Excel (.xlsx) or CSV file first (or download the sample template).", true);
+        return;
+    }
+    const btn = $("excel-upload-validate-btn");
+    btn.disabled = true;
+    btn.textContent = "Validating upload...";
+    try {
+        const b64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Could not read file from browser."));
+            reader.readAsDataURL(file);
+        });
+        const report = await fetchJson("/api/import/spreadsheet", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name, contentBase64: b64 })
+        });
+        renderImportValidationReport(report);
+        showToast(`Upload validated: ${report.validCount} valid, ${report.warningCount} warning(s), ${report.invalidCount} invalid.`);
+    } catch (err) {
+        showToast("Upload validation error: " + err.message, true);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Validate & Preview Upload";
+    }
+}
+
+async function handleJiraAction(action, demoMode = false) {
+    const payload = {
+        action,
+        baseUrl: $("jira-base-url") ? $("jira-base-url").value.trim() : "",
+        email: $("jira-email") ? $("jira-email").value.trim() : "",
+        apiToken: $("jira-api-token") ? $("jira-api-token").value.trim() : "",
+        mode: $("jira-query-mode") ? $("jira-query-mode").value : "key",
+        query: $("jira-query-input") ? $("jira-query-input").value.trim() : "",
+        demoMode
+    };
+    const btn = demoMode ? $("jira-demo-btn") : (action === "test" ? $("jira-test-conn-btn") : $("jira-fetch-btn"));
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = action === "test" ? "Testing..." : "Fetching..."; }
+    try {
+        const report = await fetchJson("/api/import/jira", {
+            method: "POST",
+            body: JSON.stringify(payload)
+        });
+        renderImportValidationReport(report);
+        if (report.overallStatus === "FAILED") {
+            showToast("Jira check flagged errors — see validation checklist below.", true);
+        } else if (action === "test") {
+            showToast("Jira connection & credentials verified!");
+        } else {
+            showToast(`Fetched & validated ${report.totalRows} Jira ticket(s)!`);
+        }
+    } catch (err) {
+        showToast("Jira request failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+}
+
+function renderImportValidationReport(report) {
+    const box = $("story-import-validation");
+    if (!box || !report) { return; }
+    box.classList.remove("hidden");
+
+    const badge = $("import-overall-badge");
+    const statusMap = {
+        PASSED: { cls: "pill-green", txt: "VALIDATED — READY" },
+        PARTIAL: { cls: "pill-amber", txt: "VALIDATED WITH WARNINGS" },
+        FAILED: { cls: "pill-red", txt: "VALIDATION FAILED" }
+    };
+    const st = statusMap[report.overallStatus] || { cls: "pill-muted", txt: report.overallStatus };
+    if (badge) { badge.className = "pill " + st.cls; badge.textContent = st.txt; }
+    if ($("import-drawer-pill")) {
+        $("import-drawer-pill").className = "pill " + st.cls;
+        $("import-drawer-pill").textContent = report.totalRows
+            ? `${report.validCount}/${report.totalRows} Ready` : st.txt;
+    }
+    if ($("import-meta-text")) {
+        const bytesInfo = report.fileSizeBytes ? ` • ${report.fileSizeBytes} bytes` : "";
+        const shaInfo = report.checksumShort ? ` • SHA-256 ${report.checksumShort}` : "";
+        $("import-meta-text").textContent = `${report.sourceLabel}${bytesInfo}${shaInfo}`;
+    }
+
+    const checksEl = $("import-checks-list");
+    if (checksEl) {
+        checksEl.innerHTML = (report.checks || []).map(c => {
+            const pCls = c.status === "PASS" ? "pill-green" : (c.status === "WARN" ? "pill-amber" : "pill-red");
+            return `<div class="rec-action-row" style="grid-template-columns:72px 220px 1fr;">
+                <span class="pill ${pCls}">${escapeHtml(c.status)}</span>
+                <strong>${escapeHtml(c.name)}</strong>
+                <span>${escapeHtml(c.detail)}</span>
+            </div>`;
+        }).join("");
+    }
+
+    const wrap = $("import-stories-table-wrap");
+    if (!wrap) { return; }
+    const stories = report.stories || [];
+    if (!stories.length) {
+        wrap.innerHTML = "";
+        return;
+    }
+    const rowsHtml = stories.map((s, idx) => {
+        const pillCls = s.validationStatus === "VALID" ? "pill-green"
+            : (s.validationStatus === "WARNING" ? "pill-amber" : "pill-red");
+        const issuesHtml = (s.issues || []).length
+            ? `<div class="feature-meta" style="margin:3px 0 0; color:${s.validationStatus === "INVALID" ? "var(--danger)" : "#f59e0b"};">${s.issues.map(escapeHtml).join(" • ")}</div>`
+            : `<div class="feature-meta" style="margin:3px 0 0; color:#22c55e;">All required fields &amp; ACs verified</div>`;
+        const disabledAttr = s.validationStatus === "INVALID" ? "disabled" : "";
+        return `<tr>
+            <td><code>${escapeHtml(s.storyId)}</code><div class="feature-meta" style="margin:0;">Row ${s.rowNumber}</div></td>
+            <td><strong>${escapeHtml(s.title)}</strong>${issuesHtml}</td>
+            <td><code>${escapeHtml(s.targetUrl || "(active URL)")}</code><div class="feature-meta" style="margin:0;">${escapeHtml(s.sourceStatus || s.stage)}</div></td>
+            <td><span class="pill ${pillCls}">${escapeHtml(s.validationStatus)}</span></td>
+            <td style="white-space:nowrap;">
+                <button type="button" class="btn btn-secondary btn-sm import-load-btn" data-idx="${idx}" ${disabledAttr}>Load into Workbench</button>
+                <button type="button" class="btn btn-success btn-sm import-autopilot-btn" data-idx="${idx}" ${disabledAttr}>Autopilot</button>
+            </td>
+        </tr>`;
+    }).join("");
+    wrap.innerHTML = `<table class="data-table">
+        <thead><tr><th>Story ID</th><th>Summary &amp; Validation Notes</th><th>Target / Status</th><th>Check</th><th>Action</th></tr></thead>
+        <tbody>${rowsHtml}</tbody>
+    </table>`;
+
+    const applyStoryToForm = (s) => {
+        if ($("story-id")) { $("story-id").value = s.storyId || ""; }
+        if ($("story-url") && s.targetUrl) { $("story-url").value = s.targetUrl; }
+        if ($("story-capability") && s.capability) { $("story-capability").value = s.capability; }
+        if ($("story-stage") && s.stage) { $("story-stage").value = s.stage; }
+        if ($("story-input")) { $("story-input").value = s.acceptanceCriteria || ""; }
+        showToast(`Loaded ${s.storyId} into Story-to-Gherkin Workbench!`);
+    };
+
+    wrap.querySelectorAll(".import-load-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const s = stories[Number(btn.dataset.idx)];
+            if (s) {
+                applyStoryToForm(s);
+                $("story-form").scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+        });
+    });
+    wrap.querySelectorAll(".import-autopilot-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const s = stories[Number(btn.dataset.idx)];
+            if (s) {
+                applyStoryToForm(s);
+                handleAutopilotRun();
+            }
+        });
+    });
+}
+
 function bindEvents() {
     document.querySelectorAll(".tab").forEach(tab => {
         tab.addEventListener("click", () => {
@@ -3680,6 +3876,38 @@ function bindEvents() {
     $("story-form").addEventListener("submit", handleAnalyzeStory);
     if ($("autopilot-run-btn")) {
         $("autopilot-run-btn").addEventListener("click", handleAutopilotRun);
+    }
+    document.querySelectorAll("#story-import-source-tabs .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchStoryImportTab(btn.dataset.importTab));
+    });
+    if ($("excel-upload-validate-btn")) {
+        $("excel-upload-validate-btn").addEventListener("click", handleExcelUploadValidate);
+    }
+    if ($("excel-file-input")) {
+        $("excel-file-input").addEventListener("change", () => {
+            if ($("excel-file-input").files && $("excel-file-input").files.length) {
+                handleExcelUploadValidate();
+            }
+        });
+    }
+    if ($("jira-test-conn-btn")) {
+        $("jira-test-conn-btn").addEventListener("click", () => handleJiraAction("test", false));
+    }
+    if ($("jira-fetch-btn")) {
+        $("jira-fetch-btn").addEventListener("click", () => handleJiraAction("fetch", false));
+    }
+    if ($("jira-demo-btn")) {
+        $("jira-demo-btn").addEventListener("click", () => handleJiraAction("fetch", true));
+    }
+    if ($("import-clear-btn")) {
+        $("import-clear-btn").addEventListener("click", () => {
+            if ($("story-import-validation")) { $("story-import-validation").classList.add("hidden"); }
+            if ($("excel-file-input")) { $("excel-file-input").value = ""; }
+            if ($("import-drawer-pill")) {
+                $("import-drawer-pill").className = "pill pill-indigo";
+                $("import-drawer-pill").textContent = "Click to Import";
+            }
+        });
     }
     $("save-gherkin-btn").addEventListener("click", handleSaveFeature);
     $("save-steps-btn").addEventListener("click", handleSaveSteps);
@@ -4376,6 +4604,7 @@ if (window.SerenityTestDataGraph) {
     window.SerenityTestDataGraph.init();
 }
 loadWorkspace();
+loadJiraEnvStatus();
 connectRunSseStream();
 fetchJson("/api/runs/status").then(status => {
     wasRunning = !!status.running;

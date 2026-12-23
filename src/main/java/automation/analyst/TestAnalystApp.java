@@ -37,6 +37,7 @@ import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunScheduler.ScheduleEntry;
 import automation.analyst.SecurityAuditService.SecurityAuditReport;
 import automation.analyst.StakeholderExporter.ExportSummary;
+import automation.analyst.StoryImportValidationService.ImportValidationReport;
 import automation.analyst.StudioSelfTestAnalyst.SelfTestReport;
 import automation.analyst.TestDataGenerator.EdgeCaseDataset;
 import automation.analyst.TestDataGraphService.DataGraphResponse;
@@ -168,6 +169,10 @@ public final class TestAnalystApp {
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
         server.createContext("/api/autopilot", this::handleAutopilot);
+        server.createContext("/api/import/template", this::handleImportTemplate);
+        server.createContext("/api/import/spreadsheet", this::handleImportSpreadsheet);
+        server.createContext("/api/import/jira/status", this::handleJiraStatus);
+        server.createContext("/api/import/jira", this::handleImportJira);
         server.createContext("/api/inspect-url", this::handleInspectUrl);
         server.createContext("/api/features/save", this::handleSaveFeature);
         server.createContext("/api/steps/save", this::handleSaveSteps);
@@ -362,6 +367,65 @@ public final class TestAnalystApp {
             }
         }
         return "@autopilot " + uniqueTag + " @automated\n" + trimmed + "\n";
+    }
+
+    private void handleImportTemplate(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String query = exchange.getRequestURI().getQuery();
+        boolean isXlsx = query != null && query.toLowerCase(Locale.ROOT).contains("format=xlsx");
+        if (isXlsx) {
+            byte[] xlsx = StoryImportValidationService.generateSampleXlsxTemplate();
+            exchange.getResponseHeaders().set(
+                    "Content-Disposition", "attachment; filename=\"aegis-stories-template.xlsx\"");
+            sendBytes(exchange, 200,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx);
+        } else {
+            String csv = StoryImportValidationService.generateSampleCsvTemplate();
+            exchange.getResponseHeaders().set(
+                    "Content-Disposition", "attachment; filename=\"aegis-stories-template.csv\"");
+            sendText(exchange, 200, "text/csv; charset=UTF-8", csv);
+        }
+    }
+
+    private void handleImportSpreadsheet(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SpreadsheetImportRequest req = readJson(exchange, SpreadsheetImportRequest.class);
+            ImportValidationReport report = StoryImportValidationService.parseAndValidateSpreadsheet(
+                    req.filename(), req.contentBase64(), req.contentText());
+            sendJson(exchange, 200, report);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleJiraStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, StoryImportValidationService.jiraEnvironmentStatus());
+    }
+
+    private void handleImportJira(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            JiraImportRequest req = readJson(exchange, JiraImportRequest.class);
+            String action = req.action() == null ? "fetch" : req.action().trim().toLowerCase(Locale.ROOT);
+            ImportValidationReport report = "test".equals(action)
+                    ? StoryImportValidationService.testJiraConnection(req.baseUrl(), req.email(), req.apiToken())
+                    : StoryImportValidationService.fetchAndValidateJiraTickets(
+                            req.baseUrl(), req.email(), req.apiToken(),
+                            req.mode(), req.query(), Boolean.TRUE.equals(req.demoMode()));
+            sendJson(exchange, 200, report);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
     }
 
     private void handleInspectUrl(HttpExchange exchange) throws IOException {
@@ -1466,5 +1530,21 @@ public final class TestAnalystApp {
             String devContext,
             boolean scanLivePage,
             Boolean autoRun) {
+    }
+
+    private record SpreadsheetImportRequest(
+            String filename,
+            String contentBase64,
+            String contentText) {
+    }
+
+    private record JiraImportRequest(
+            String action,
+            String baseUrl,
+            String email,
+            String apiToken,
+            String mode,
+            String query,
+            Boolean demoMode) {
     }
 }

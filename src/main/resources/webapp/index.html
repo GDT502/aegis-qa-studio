@@ -177,6 +177,89 @@
         <main class="workspace-content">
             <!-- TAB 1: TEST ANALYST WORKBENCH -->
             <section id="tab-workbench" class="tab-panel active">
+                <details id="story-import-drawer" class="card" style="margin-bottom: 14px;">
+                    <summary style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:12px;">
+                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <strong style="font-size:15px;">Import Requirements: Excel (.xlsx / .csv) &amp; Jira Tickets</strong>
+                            <span class="feature-meta" style="margin:0;">Upload spreadsheets or connect live Jira with automatic completion &amp; quality validation</span>
+                        </div>
+                        <span id="import-drawer-pill" class="pill pill-indigo">Click to Import</span>
+                    </summary>
+
+                    <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:14px;">
+                        <div class="segmented" id="story-import-source-tabs" style="margin-bottom:12px; max-width:360px;">
+                            <button type="button" class="seg-btn active" data-import-tab="excel">Excel (.xlsx) / CSV</button>
+                            <button type="button" class="seg-btn" data-import-tab="jira">Jira Tickets</button>
+                        </div>
+
+                        <!-- EXCEL / CSV PANE -->
+                        <div id="import-pane-excel">
+                            <div class="form-row" style="align-items:end;">
+                                <div class="field" style="flex:2;">
+                                    <label for="excel-file-input">Upload Excel Workbook (.xlsx) or CSV File</label>
+                                    <input id="excel-file-input" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                                </div>
+                                <div class="header-controls" style="padding-bottom:2px;">
+                                    <button id="excel-upload-validate-btn" type="button" class="btn btn-primary btn-sm">Validate &amp; Preview Upload</button>
+                                    <a href="/api/import/template?format=xlsx" class="btn btn-secondary btn-sm" download="aegis-stories-template.xlsx">Download .xlsx Template</a>
+                                    <a href="/api/import/template?format=csv" class="btn btn-secondary btn-sm" download="aegis-stories-template.csv">Download .csv</a>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- JIRA CONNECTOR PANE -->
+                        <div id="import-pane-jira" class="hidden">
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="jira-base-url">Jira Base URL</label>
+                                    <input id="jira-base-url" type="text" placeholder="https://your-team.atlassian.net">
+                                </div>
+                                <div class="field">
+                                    <label for="jira-email">Jira Account Email</label>
+                                    <input id="jira-email" type="email" placeholder="qa-lead@company.com">
+                                </div>
+                                <div class="field">
+                                    <label for="jira-api-token">Jira API Token (session-only)</label>
+                                    <input id="jira-api-token" type="password" autocomplete="off" placeholder="Optional if JIRA_API_TOKEN env var is set">
+                                </div>
+                            </div>
+                            <div class="form-row" style="align-items:end;">
+                                <div class="field" style="max-width:190px;">
+                                    <label for="jira-query-mode">Lookup Mode</label>
+                                    <select id="jira-query-mode">
+                                        <option value="key" selected>Single Ticket Key</option>
+                                        <option value="jql">JQL Sprint Query</option>
+                                    </select>
+                                </div>
+                                <div class="field" style="flex:2;">
+                                    <label for="jira-query-input">Ticket Key or JQL</label>
+                                    <input id="jira-query-input" type="text" placeholder="e.g. PROJ-123 or project = QA AND status = &quot;Ready for QA&quot;">
+                                </div>
+                                <div class="header-controls" style="padding-bottom:2px;">
+                                    <button id="jira-test-conn-btn" type="button" class="btn btn-secondary btn-sm">Test Connection</button>
+                                    <button id="jira-fetch-btn" type="button" class="btn btn-primary btn-sm">Fetch &amp; Validate</button>
+                                    <button id="jira-demo-btn" type="button" class="btn btn-success btn-sm">Try Demo Jira Sprint</button>
+                                </div>
+                            </div>
+                            <div id="jira-env-hint" class="feature-meta" style="margin:4px 0 0;">Credentials are never stored to disk or git. Use Demo Jira Sprint to test immediately.</div>
+                        </div>
+
+                        <!-- SHARED VALIDATION REPORT & PREVIEW TABLE -->
+                        <div id="story-import-validation" class="hidden" style="margin-top:14px;">
+                            <div class="card-header" style="margin-bottom:8px;">
+                                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <h3 style="margin:0;">Upload &amp; Data Validation Report</h3>
+                                    <span id="import-overall-badge" class="pill pill-muted">--</span>
+                                    <span id="import-meta-text" class="feature-meta" style="margin:0;"></span>
+                                </div>
+                                <button id="import-clear-btn" type="button" class="chip">Clear Preview</button>
+                            </div>
+                            <div id="import-checks-list" class="stack-list" style="margin-bottom:12px;"></div>
+                            <div id="import-stories-table-wrap"></div>
+                        </div>
+                    </div>
+                </details>
+
                 <div class="grid-two">
                     <div class="card">
                         <div class="card-header">
