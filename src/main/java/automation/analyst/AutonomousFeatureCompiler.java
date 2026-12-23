@@ -1,5 +1,8 @@
 package automation.analyst;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,6 +26,7 @@ public final class AutonomousFeatureCompiler {
     private static final Pattern HTTP_STATUS_PAT = Pattern.compile("\\b(?:http|status)\\s+(\\d{3})\\b");
     private static final Pattern LATENCY_MS_PAT = Pattern.compile("\\b(\\d+)\\s*ms\\b");
     private static final Pattern HTTP_METHOD_PAT = Pattern.compile("\\b(GET|POST|PUT|PATCH|DELETE)\\b");
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 
     private AutonomousFeatureCompiler() {
     }
@@ -309,32 +313,64 @@ public final class AutonomousFeatureCompiler {
             Path root, Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
         Map<String, List<CompiledScenario>> byFeature = groupByFeature(scenarios);
         List<Path> files = new ArrayList<>();
+        boolean captureEveryStep = scenarios.size() <= 20;
         int idx = 1;
+        int globalSc = 1;
         for (Map.Entry<String, List<CompiledScenario>> entry : byFeature.entrySet()) {
             String slug = String.format("%02d_%s", idx++, toSlug(entry.getKey()));
             Path spec = outDir.resolve(slug + ".spec.ts");
             StringBuilder sb = new StringBuilder();
+            sb.append("import * as fs from 'fs';\n");
+            sb.append("import * as path from 'path';\n");
             sb.append("import { test, expect, Page } from '@playwright/test';\n");
             sb.append("const BASE = process.env.BASE_URL || '").append(escSingle(baseUrl)).append("';\n");
+            sb.append("const FS_DIR = path.resolve(process.cwd(), 'target/site/serenity/filmstrip');\n");
             sb.append("const toSlug = (n: string) => n.toLowerCase().replace(/ /g, '-');\n");
             sb.append("const slugOf = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-')")
                     .append(".replace(/^-|-$/g, '');\n");
             sb.append("const parseNum = (s: string | null) => { const m = (s || '').match(/(\\d+(?:\\.\\d+)?)/); ");
             sb.append("return m ? parseFloat(m[1]) : 0; };\n");
             sb.append(PW_SMART_HELPERS).append('\n');
+            sb.append(PW_FILMSTRIP_HELPERS).append('\n');
             sb.append("test.describe('").append(escSingle(entry.getKey())).append("', () => {\n");
             int scIdx = 1;
             for (CompiledScenario sc : entry.getValue()) {
+                String fsSlug = String.format("pw_%02d_%s", globalSc++, toSlug(sc.scenarioTitle()));
+                boolean isApiOnly = isPureApiScenario(sc);
                 sb.append("  test('#").append(scIdx++).append(" ").append(escSingle(sc.scenarioTitle()))
                         .append("', async ({ page, request }) => {\n");
                 sb.append("    let lastApiStatus = 200;\n");
                 sb.append("    let lastApiMs = 0;\n");
                 sb.append("    let lastApiBody = '';\n");
                 sb.append("    let expectedCartCount = 0;\n");
-                for (CompiledStep step : sc.steps()) {
+                sb.append("    const fsFrames: any[] = [];\n");
+                sb.append("    const fsT0 = Date.now();\n");
+                sb.append("    let fsRes = 'SUCCESS';\n");
+                sb.append("    try {\n");
+                for (int si = 0; si < sc.steps().size(); si++) {
+                    CompiledStep step = sc.steps().get(si);
                     sb.append("    // ").append(step.keyword()).append(" ").append(step.text()).append('\n');
                     sb.append(translateStepPlaywright(step));
+                    if (!isApiOnly && (captureEveryStep || si == sc.steps().size() - 1)) {
+                        String label = step.keyword() + " " + step.text();
+                        sb.append("    await snapStep(page, '").append(escSingle(fsSlug)).append("', '")
+                                .append(escSingle(label)).append("', 'SUCCESS', fsFrames);\n");
+                    }
                 }
+                sb.append("    } catch (err) {\n");
+                sb.append("      fsRes = 'FAILURE';\n");
+                if (!isApiOnly) {
+                    sb.append("      await snapStep(page, '").append(escSingle(fsSlug))
+                            .append("', 'Failure Screenshot', 'FAILURE', fsFrames);\n");
+                }
+                sb.append("      throw err;\n");
+                sb.append("    } finally {\n");
+                if (!isApiOnly) {
+                    sb.append("      saveFilmstrip('").append(escSingle(fsSlug)).append("', '")
+                            .append(escSingle(sc.scenarioTitle())).append("', '")
+                            .append(escSingle(sc.featureTitle())).append("', fsRes, Date.now() - fsT0, fsFrames);\n");
+                }
+                sb.append("    }\n");
                 sb.append("  });\n\n");
             }
             sb.append("});\n");
@@ -695,6 +731,9 @@ public final class AutonomousFeatureCompiler {
             Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
         Path spec = outDir.resolve("aegis_compiled.cy.js");
         Map<String, List<CompiledScenario>> byFeature = groupByFeature(scenarios);
+        Map<String, Map<String, Object>> filmstripLabels = new LinkedHashMap<>();
+        boolean captureEveryStep = scenarios.size() <= 15;
+        int globalSc = 1;
         StringBuilder sb = new StringBuilder();
         sb.append("// Auto-synthesized by Aegis QA Studio Autonomous Test Analyst\n");
         sb.append("const BASE = '").append(escSingle(baseUrl)).append("';\n");
@@ -709,20 +748,39 @@ public final class AutonomousFeatureCompiler {
             sb.append("describe('").append(escSingle(entry.getKey())).append("', () => {\n");
             int scIdx = 1;
             for (CompiledScenario sc : entry.getValue()) {
+                String fsSlug = String.format("cy_%02d_%s", globalSc++, toSlug(sc.scenarioTitle()).replace('-', '_'));
+                boolean isApiOnly = isPureApiScenario(sc);
+                List<String> stepLabels = new ArrayList<>();
                 sb.append("  it('#").append(scIdx++).append(" ").append(escSingle(sc.scenarioTitle()))
                         .append("', () => {\n");
                 sb.append("    let expectedCartCount = 0;\n");
                 sb.append("    let lastApiStatus = 200;\n");
                 sb.append("    let lastApiBody = '';\n");
-                for (CompiledStep step : sc.steps()) {
+                for (int si = 0; si < sc.steps().size(); si++) {
+                    CompiledStep step = sc.steps().get(si);
                     sb.append("    // ").append(step.keyword()).append(" ").append(step.text()).append('\n');
                     sb.append(translateStepCypress(step));
+                    if (!isApiOnly && (captureEveryStep || si == sc.steps().size() - 1)) {
+                        stepLabels.add(step.keyword() + " " + step.text());
+                        String shotName = String.format("aegis-fs__%s__%02d", fsSlug, stepLabels.size());
+                        sb.append("    cy.screenshot('").append(escSingle(shotName))
+                                .append("', { capture: 'viewport', overwrite: true });\n");
+                    }
+                }
+                if (!stepLabels.isEmpty()) {
+                    Map<String, Object> meta = new LinkedHashMap<>();
+                    meta.put("scenarioName", sc.scenarioTitle());
+                    meta.put("featureName", sc.featureTitle());
+                    meta.put("steps", stepLabels);
+                    filmstripLabels.put(fsSlug, meta);
                 }
                 sb.append("  });\n\n");
             }
             sb.append("});\n\n");
         }
         Files.writeString(spec, sb.toString(), StandardCharsets.UTF_8);
+        Files.writeString(outDir.resolve("filmstrip-labels.json"), GSON.toJson(filmstripLabels),
+                StandardCharsets.UTF_8);
         return List.of(spec);
     }
 
@@ -1043,24 +1101,29 @@ public final class AutonomousFeatureCompiler {
     private static List<Path> emitPytestSuite(
             Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
         Path spec = outDir.resolve("test_aegis_compiled.py");
+        boolean captureEveryStep = scenarios.size() <= 20;
         StringBuilder sb = new StringBuilder();
         sb.append("# Auto-synthesized by Aegis QA Studio Autonomous Test Analyst\n");
-        sb.append("import os\nimport re\nimport time\nimport urllib.error\nimport urllib.request\n");
-        sb.append("from playwright.sync_api import Page, expect\n\n");
-        sb.append("BASE = os.getenv('BASE_URL', '").append(escSingle(baseUrl)).append("').rstrip('/')\n\n");
+        sb.append("import json\nimport os\nimport re\nimport time\nimport urllib.error\nimport urllib.request\n");
+        sb.append("from pathlib import Path\nfrom playwright.sync_api import Page, expect\n\n");
+        sb.append("BASE = os.getenv('BASE_URL', '").append(escSingle(baseUrl)).append("').rstrip('/')\n");
+        sb.append("FS_DIR = Path.cwd() / 'target' / 'site' / 'serenity' / 'filmstrip'\n\n");
         sb.append("def _slug(name: str) -> str:\n    return name.lower().replace(' ', '-')\n\n");
         sb.append("def _slug_of(name: str) -> str:\n    return re.sub(r'[^a-z0-9]+', '-', (name or '').lower())")
                 .append(".strip('-')\n\n");
         sb.append("def _num(raw: str) -> float:\n    m = re.search(r'(\\d+(?:\\.\\d+)?)', raw or '')\n");
         sb.append("    return float(m.group(1)) if m else 0.0\n\n");
         sb.append(PY_SMART_HELPERS).append('\n');
+        sb.append(PY_FILMSTRIP_HELPERS).append('\n');
 
         int idx = 1;
         for (CompiledScenario sc : scenarios) {
+            String scSlug = String.format("py_%02d_%s", idx, toSlug(sc.scenarioTitle()).replace('-', '_'));
             String fn = String.format("test_%02d_%s", idx++, toSlug(sc.scenarioTitle()).replace('-', '_'));
             if (fn.length() > 64) {
                 fn = fn.substring(0, 64);
             }
+            boolean isApiOnly = isPureApiScenario(sc);
             sb.append("def ").append(fn).append("(page: Page) -> None:\n");
             sb.append("    \"\"\"").append(escDouble(sc.featureTitle())).append(" :: ")
                     .append(escDouble(sc.scenarioTitle())).append("\"\"\"\n");
@@ -1068,9 +1131,35 @@ public final class AutonomousFeatureCompiler {
             sb.append("    last_api_ms = 0.0\n");
             sb.append("    last_api_body = ''\n");
             sb.append("    expected_cart = 0\n");
-            for (CompiledStep step : sc.steps()) {
-                sb.append("    # ").append(step.keyword()).append(" ").append(step.text()).append('\n');
-                sb.append(translateStepPytest(step));
+            sb.append("    fs_frames = []\n");
+            sb.append("    fs_t0 = time.time()\n");
+            sb.append("    fs_res = 'SUCCESS'\n");
+            sb.append("    try:\n");
+            for (int si = 0; si < sc.steps().size(); si++) {
+                CompiledStep step = sc.steps().get(si);
+                sb.append("        # ").append(step.keyword()).append(" ").append(step.text()).append('\n');
+                sb.append(indentBlock(translateStepPytest(step), "    "));
+                if (!isApiOnly && (captureEveryStep || si == sc.steps().size() - 1)) {
+                    String label = step.keyword() + " " + step.text();
+                    sb.append("        _snap_step(page, \"").append(escDouble(scSlug)).append("\", \"")
+                            .append(escDouble(label)).append("\", 'SUCCESS', fs_frames)\n");
+                }
+            }
+            sb.append("    except Exception:\n");
+            sb.append("        fs_res = 'FAILURE'\n");
+            if (!isApiOnly) {
+                sb.append("        _snap_step(page, \"").append(escDouble(scSlug))
+                        .append("\", 'Failure Screenshot', 'FAILURE', fs_frames)\n");
+            }
+            sb.append("        raise\n");
+            sb.append("    finally:\n");
+            if (!isApiOnly) {
+                sb.append("        _save_filmstrip(\"").append(escDouble(scSlug)).append("\", \"")
+                        .append(escDouble(sc.scenarioTitle())).append("\", \"")
+                        .append(escDouble(sc.featureTitle())).append("\", fs_res, int((time.time() - fs_t0) * 1000),")
+                        .append(" fs_frames)\n");
+            } else {
+                sb.append("        pass\n");
             }
             sb.append('\n');
         }
@@ -1456,6 +1545,70 @@ public final class AutonomousFeatureCompiler {
         Files.writeString(feat, sb.toString(), StandardCharsets.UTF_8);
         return List.of(feat);
     }
+
+    private static boolean isPureApiScenario(CompiledScenario sc) {
+        if (sc.steps().isEmpty()) {
+            return false;
+        }
+        return sc.steps().stream().allMatch(s -> {
+            String low = s.text().toLowerCase(Locale.ROOT);
+            return low.contains("api") || low.contains("http ") || low.contains("response")
+                    || low.contains("payload") || low.contains("status ") || low.contains("endpoint");
+        });
+    }
+
+    private static String indentBlock(String block, String prefix) {
+        StringBuilder out = new StringBuilder();
+        for (String line : block.split("\\R")) {
+            out.append(prefix).append(line).append('\n');
+        }
+        return out.toString();
+    }
+
+    private static final String PW_FILMSTRIP_HELPERS = """
+            async function snapStep(page: Page, slug: string, desc: string, res: string, frames: any[]) {
+              try {
+                fs.mkdirSync(FS_DIR, { recursive: true });
+                const n = frames.length + 1;
+                const fname = `${slug}_${String(n).padStart(2, '0')}.png`;
+                await page.screenshot({ path: path.join(FS_DIR, fname), fullPage: false });
+                frames.push({ index: n, stepDescription: desc, stepResult: res,
+                  imageUrl: '/reports/filmstrip/' + fname });
+              } catch { /* non-fatal */ }
+            }
+            function saveFilmstrip(id: string, sc: string, feat: string, res: string, dur: number, frames: any[]) {
+              try {
+                if (!frames.length) return;
+                fs.mkdirSync(FS_DIR, { recursive: true });
+                const data = { id, scenarioName: sc, featureName: feat, result: res, durationMs: dur, frames };
+                fs.writeFileSync(path.join(FS_DIR, id + '.json'), JSON.stringify(data, null, 2));
+              } catch { /* non-fatal */ }
+            }
+            """;
+
+    private static final String PY_FILMSTRIP_HELPERS = """
+            def _snap_step(page: Page, slug: str, desc: str, res: str, frames: list) -> None:
+                try:
+                    FS_DIR.mkdir(parents=True, exist_ok=True)
+                    n = len(frames) + 1
+                    fname = f'{slug}_{n:02d}.png'
+                    page.screenshot(path=str(FS_DIR / fname), full_page=False)
+                    frames.append({'index': n, 'stepDescription': desc, 'stepResult': res,
+                                   'imageUrl': '/reports/filmstrip/' + fname})
+                except Exception:
+                    pass
+
+            def _save_filmstrip(fid: str, sc: str, feat: str, res: str, dur: int, frames: list) -> None:
+                try:
+                    if not frames:
+                        return
+                    FS_DIR.mkdir(parents=True, exist_ok=True)
+                    payload = {'id': fid, 'scenarioName': sc, 'featureName': feat,
+                               'result': res, 'durationMs': dur, 'frames': frames}
+                    (FS_DIR / f'{fid}.json').write_text(json.dumps(payload, indent=2), encoding='utf-8')
+                except Exception:
+                    pass
+            """;
 
     private static String extractHttpMethod(String text) {
         Matcher m = HTTP_METHOD_PAT.matcher(text == null ? "" : text);

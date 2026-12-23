@@ -71,6 +71,7 @@ let recorderPollTimer = null;
 let ciPackCache = null;
 let activeCiArtifactId = "dockerfile";
 let rtmCache = null;
+let rtmScopeFilter = "ALL";
 let lastJavaStepsBackup = "";
 let cloudGridCache = null;
 let cloudBlueprintsCache = null;
@@ -1774,7 +1775,7 @@ function renderFilmstripFrame() {
     if (!frame) {
         return;
     }
-    $("filmstrip-img").src = frame.imageUrl;
+    $("filmstrip-img").src = frame.imageUrl + (frame.imageUrl.includes("?") ? "&t=" : "?t=") + Date.now();
     $("filmstrip-slider").value = String(filmstripFrameIdx);
     $("filmstrip-counter").textContent = `${filmstripFrameIdx + 1} / ${activeFilmstrip.frames.length}`;
     const resPill = $("filmstrip-step-result");
@@ -3180,22 +3181,34 @@ async function loadRtmMatrix() {
 function renderRtmMatrix(rtm) {
     if (!rtm) { return; }
     if ($("rtm-kpi-row")) {
+        const engLabel = rtm.engine ? ` • ${escapeHtml(rtm.engine)}` : "";
         $("rtm-kpi-row").innerHTML = `
             <div class="chaos-kpi"><strong>${rtm.totalRequirements}</strong><span>Total Requirements</span></div>
-            <div class="chaos-kpi"><strong style="color:#22c55e;">${rtm.verifiedPassed}</strong><span>Verified Passed</span></div>
-            <div class="chaos-kpi"><strong style="color:#f59e0b;">${rtm.pendingInDev}</strong><span>In-Dev Specs</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${rtm.verifiedPassed}</strong><span>Verified Passed${engLabel}</span></div>
+            <div class="chaos-kpi"><strong style="color:${rtm.failedOrBroken ? "#ef4444" : "#22c55e"};">${rtm.failedOrBroken}</strong><span>Failed (Action Req)</span></div>
             <div class="chaos-kpi"><strong style="color:#38bdf8;">${rtm.coveragePercent}%</strong><span>Executable Coverage</span></div>
         `;
     }
     const wrap = $("rtm-table-wrap");
     if (!wrap) { return; }
     const q = ($("rtm-search-input") ? $("rtm-search-input").value : "").trim().toLowerCase();
-    const rows = (rtm.rows || []).filter(r => !q
-        || r.requirementId.toLowerCase().includes(q)
-        || r.featureTitle.toLowerCase().includes(q)
-        || r.scenarioTitle.toLowerCase().includes(q)
-        || r.sprintStage.toLowerCase().includes(q)
-        || r.latestResult.toLowerCase().includes(q));
+    const rows = (rtm.rows || []).filter(r => {
+        if (rtmScopeFilter === "EXECUTED" && r.latestResult !== "PASSED" && r.latestResult !== "FAILED") {
+            return false;
+        }
+        if (rtmScopeFilter === "PASSED" && r.latestResult !== "PASSED") {
+            return false;
+        }
+        if (rtmScopeFilter === "FAILED" && r.latestResult !== "FAILED") {
+            return false;
+        }
+        return !q
+            || r.requirementId.toLowerCase().includes(q)
+            || r.featureTitle.toLowerCase().includes(q)
+            || r.scenarioTitle.toLowerCase().includes(q)
+            || r.sprintStage.toLowerCase().includes(q)
+            || r.latestResult.toLowerCase().includes(q);
+    });
     if (!rows.length) {
         wrap.innerHTML = `<div class="empty-state">No matching requirements found.</div>`;
         return;
@@ -3958,6 +3971,14 @@ function bindEvents() {
         });
     }
     if ($("rtm-refresh-btn")) { $("rtm-refresh-btn").addEventListener("click", loadRtmMatrix); }
+    document.querySelectorAll("#rtm-scope-filter .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll("#rtm-scope-filter .seg-btn").forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            rtmScopeFilter = btn.dataset.rtmScope || "ALL";
+            renderRtmMatrix(rtmCache);
+        });
+    });
     if ($("rtm-search-input")) {
         $("rtm-search-input").addEventListener("input", () => renderRtmMatrix(rtmCache));
     }

@@ -422,6 +422,9 @@ public final class TestRunManager {
                 });
                 exitCode = imported.failed() > 0 ? 1 : 0;
             } else {
+                if ("cypress-js".equals(engine)) {
+                    cleanCypressScreenshots();
+                }
                 List<String> cmd = buildPolyglotCommand(engine, specFile, reportsDir, compiled);
                 Path junitPath = reportsDir.resolve(polyglotJunitFilename(engine));
                 Files.deleteIfExists(junitPath);
@@ -454,6 +457,9 @@ public final class TestRunManager {
                 if (Files.isRegularFile(junitPath)) {
                     String xml = Files.readString(junitPath, StandardCharsets.UTF_8);
                     imported = UniversalReportImporter.parseJunitXml(xml, engineLabel);
+                }
+                if ("cypress-js".equals(engine)) {
+                    FilmstripService.ingestCypressScreenshots(projectRoot, imported);
                 }
             }
 
@@ -1169,6 +1175,24 @@ public final class TestRunManager {
             progressPercent = Math.max(progressPercent, 91);
         } else if (line.contains("Single Page HTML Summary:")) {
             progressPercent = Math.max(progressPercent, 96);
+        }
+    }
+
+    private void cleanCypressScreenshots() {
+        Path cyShots = projectRoot.resolve("cypress/screenshots");
+        if (!Files.isDirectory(cyShots)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(cyShots)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup
+                }
+            });
+        } catch (IOException ignored) {
+            // Best-effort cleanup
         }
     }
 

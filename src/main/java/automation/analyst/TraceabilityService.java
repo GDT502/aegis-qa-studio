@@ -6,6 +6,7 @@ import automation.analyst.AnalystModels.WorkspaceSnapshot;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,7 +18,8 @@ import java.util.regex.Pattern;
 
 public final class TraceabilityService {
 
-    private static final Pattern STORY_TAG = Pattern.compile("@(story[-_][a-zA-Z0-9_-]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern STORY_TAG = Pattern.compile(
+            "@(?:story[:_-])?([A-Za-z]{2,12}[-_]\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern AC_PREFIX = Pattern.compile("\\b(AC\\d+[a-z]?)\\b", Pattern.CASE_INSENSITIVE);
 
     private TraceabilityService() {
@@ -38,6 +40,8 @@ public final class TraceabilityService {
 
     public record RtmSnapshot(
             String generatedAt,
+            String engine,
+            String targetUrl,
             int totalRequirements,
             int uniqueStories,
             int verifiedPassed,
@@ -109,11 +113,20 @@ public final class TraceabilityService {
             }
         }
 
+        rows.sort(Comparator.comparingInt(r -> resultPriority(r.latestResult())));
+
         int runnable = Math.max(1, rows.size() - pending);
         int coveragePct = Math.min(100, (int) Math.round((passed * 100.0) / runnable));
+        String engine = snapshot.latestRun() != null && snapshot.latestRun().engine() != null
+                && !snapshot.latestRun().engine().isBlank()
+                ? snapshot.latestRun().engine() : "Java • BDD";
+        String targetUrl = snapshot.latestRun() != null && snapshot.latestRun().targetUrl() != null
+                ? snapshot.latestRun().targetUrl() : "";
 
         return new RtmSnapshot(
                 Instant.now().toString(),
+                engine,
+                targetUrl,
                 rows.size(),
                 stories.size(),
                 passed,
@@ -123,6 +136,18 @@ public final class TraceabilityService {
                 coveragePct,
                 rows
         );
+    }
+
+    private static int resultPriority(String result) {
+        if (result == null) {
+            return 3;
+        }
+        return switch (result) {
+            case "FAILED" -> 0;
+            case "PASSED" -> 1;
+            case "PENDING" -> 2;
+            default -> 3;
+        };
     }
 
     public static String toCsv(RtmSnapshot rtm) {
@@ -155,6 +180,8 @@ public final class TraceabilityService {
         sb.append(".NOT_RUN{color:#64748b;}</style></head><body>");
         sb.append("<h1>Requirements Traceability Matrix (RTM)</h1>");
         sb.append("<div class=\"meta\">Generated: ").append(escHtml(rtm.generatedAt()))
+                .append(" | Engine: ").append(escHtml(rtm.engine()))
+                .append(rtm.targetUrl().isBlank() ? "" : " | Target: " + escHtml(rtm.targetUrl()))
                 .append(" | Total Scenarios: ").append(rtm.totalRequirements())
                 .append(" | Verified Passed: ").append(rtm.verifiedPassed())
                 .append(" | Failed: ").append(rtm.failedOrBroken())

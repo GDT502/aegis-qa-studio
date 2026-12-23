@@ -1228,6 +1228,12 @@ STORY-302: As a shopper..."></textarea>
                                 <p class="subtitle">Maps Story / Requirement IDs &rarr; Feature &rarr; Scenario &rarr; Sprint Stage &rarr; Latest Pass/Fail Evidence for compliance sign-off</p>
                             </div>
                             <div class="header-controls">
+                                <div class="segmented" id="rtm-scope-filter">
+                                    <button type="button" class="seg-btn active" data-rtm-scope="ALL">All</button>
+                                    <button type="button" class="seg-btn" data-rtm-scope="EXECUTED">Current Run</button>
+                                    <button type="button" class="seg-btn" data-rtm-scope="PASSED">Passed</button>
+                                    <button type="button" class="seg-btn" data-rtm-scope="FAILED">Failed</button>
+                                </div>
                                 <input id="rtm-search-input" type="search" class="compact-input wide" placeholder="Filter by Req ID, feature, stage, status...">
                                 <button id="rtm-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh RTM</button>
                                 <a href="/api/rtm/export?format=csv" class="btn btn-success btn-sm" download="aegis-rtm-audit.csv">Export CSV</a>
