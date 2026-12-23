@@ -165,10 +165,12 @@ window.loadWorkspace = loadWorkspace;
 function updateHeaderAndMetrics(data) {
     const aiPill = $("ai-status-pill");
     if (data.geminiConfigured) {
-        aiPill.textContent = `Gemini Free Tier Active (${data.geminiModel})`;
+        aiPill.textContent = "Gemini AI";
+        aiPill.title = `Gemini Free Tier Active (${data.geminiModel})`;
         aiPill.className = "pill pill-green";
     } else {
-        aiPill.textContent = "Local Mode (set GEMINI_API_KEY for AI)";
+        aiPill.textContent = "Local ($0)";
+        aiPill.title = "Running in $0 Local Mode — export GEMINI_API_KEY to enable Gemini Free Tier AI";
         aiPill.className = "pill pill-amber";
     }
 

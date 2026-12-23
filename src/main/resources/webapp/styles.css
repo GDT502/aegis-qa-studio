@@ -4,12 +4,15 @@
     --sidebar-bg: #0f172a;
     --surface: #151f33;
     --surface-2: #0f172a;
+    --bg-soft: #0f172a;
     --surface-hover: #1e2b45;
     --border: #26334d;
     --text: #f1f5f9;
     --text-soft: #cbd5e1;
     --muted: #94a3b8;
     --primary: #6366f1;
+    --accent: #6366f1;
+    --accent-soft: #38bdf8;
     --primary-hover: #4f46e5;
     --cyan: #06b6d4;
     --success: #10b981;
@@ -35,12 +38,15 @@
     --sidebar-bg: #ffffff;
     --surface: #ffffff;
     --surface-2: #f8fafc;
+    --bg-soft: #f8fafc;
     --surface-hover: #eef2ff;
     --border: #cbd5e1;
     --text: #0f172a;
     --text-soft: #334155;
     --muted: #64748b;
     --primary: #4f46e5;
+    --accent: #4f46e5;
+    --accent-soft: #0891b2;
     --primary-hover: #4338ca;
     --cyan: #0891b2;
     --success: #059669;
@@ -102,6 +108,7 @@ body {
 .sidebar.collapsed .brand-text,
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .nav-badge,
+.sidebar.collapsed .nav-section-label,
 .sidebar.collapsed .kbd {
     display: none;
 }
@@ -151,8 +158,25 @@ body {
 .sidebar-nav {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 2px;
     flex: 1;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.nav-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+    opacity: 0.72;
+    padding: 10px 10px 3px;
+    user-select: none;
+}
+
+.nav-section-label:first-child {
+    padding-top: 2px;
 }
 
 .nav-item {
@@ -160,7 +184,7 @@ body {
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 9px 10px;
+    padding: 7.5px 10px;
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
@@ -357,8 +381,27 @@ body {
 .report-links {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     flex-wrap: wrap;
+}
+
+.topbar-divider {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+    margin: 0 2px;
+}
+
+.subtab-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: thin;
+}
+
+.subtab-strip .seg-btn {
+    white-space: nowrap;
+    padding: 6px 11px;
 }
 
 /* === PERSISTENT LIVE RUN DOCK === */
@@ -456,9 +499,59 @@ h3 {
 
 .grid-two {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(440px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr));
     gap: 16px;
     margin-bottom: 16px;
+}
+
+/* === UNIFIED TABLE POLISH === */
+.data-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12.5px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.data-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+}
+
+.data-table tbody td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+    color: var(--text-soft);
+}
+
+.data-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.data-table tbody tr:hover td {
+    background: var(--surface-hover);
+}
+
+#rtm-table-wrap,
+#sec-findings-table,
+#tqa-features-table,
+#ct-results-table,
+#rep-outcomes-table {
+    max-height: 460px;
+    overflow: auto;
+    border-radius: 10px;
 }
 
 .card {
@@ -2268,8 +2361,10 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
 
 @media (max-width: 960px) {
     .sidebar { width: 64px; flex-basis: 64px; }
-    .sidebar .brand-text, .sidebar .nav-label, .sidebar .nav-badge, .sidebar .kbd { display: none; }
+    .sidebar .brand-text, .sidebar .nav-label, .sidebar .nav-badge, .sidebar .nav-section-label, .sidebar .kbd { display: none; }
     .canvas-workspace { flex-direction: column; height: auto; }
     .canvas-v-splitter, .canvas-w-resizer { display: none; }
     .canvas-inspector { width: 100% !important; min-height: 260px; }
+    .form-row { grid-template-columns: 1fr; }
+    .chaos-kpi-grid { grid-template-columns: repeat(2, 1fr); }
 }

@@ -22,6 +22,7 @@
         </div>
 
         <nav class="sidebar-nav" role="tablist">
+            <div class="nav-section-label">Design</div>
             <button class="nav-item tab active" data-tab="workbench" role="tab" data-title="Story-to-Gherkin & Gaps">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
@@ -37,6 +38,14 @@
                 <span id="nav-badge-features" class="nav-badge">0</span>
             </button>
 
+            <button class="nav-item tab" data-tab="testdata" role="tab" data-title="Synthetic Test Data — Upstream & Downstream Lineage">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="7" r="2.5"/><circle cx="20" cy="7" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="6.3" y1="8.2" x2="9.4" y2="10.4"/><line x1="17.7" y1="8.2" x2="14.6" y2="10.4"/><line x1="7.1" y1="16.5" x2="9.6" y2="13.9"/><line x1="16.9" y1="16.5" x2="14.4" y2="13.9"/></svg>
+                </span>
+                <span class="nav-label">Test Data Graph</span>
+            </button>
+
+            <div class="nav-section-label">Execute</div>
             <button class="nav-item tab" data-tab="runner" role="tab" data-title="Test Runner & Reports">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -53,20 +62,29 @@
                 <span id="nav-badge-analysts" class="nav-badge nav-badge-cyan">1A</span>
             </button>
 
-            <button class="nav-item tab" data-tab="testdata" role="tab" data-title="Synthetic Test Data — Upstream & Downstream Lineage">
-                <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="4" cy="7" r="2.5"/><circle cx="20" cy="7" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/><line x1="6.3" y1="8.2" x2="9.4" y2="10.4"/><line x1="17.7" y1="8.2" x2="14.6" y2="10.4"/><line x1="7.1" y1="16.5" x2="9.6" y2="13.9"/><line x1="16.9" y1="16.5" x2="14.4" y2="13.9"/></svg>
-                </span>
-                <span class="nav-label">Test Data Graph</span>
-                <span id="nav-badge-testdata" class="nav-badge nav-badge-cyan">DATA</span>
-            </button>
-
             <button class="nav-item tab" data-tab="triage" role="tab" data-title="Self-Healing & Failure Debugger">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </span>
-                <span class="nav-label">Self-Healing &amp; Debug</span>
+                <span class="nav-label">Self-Healing</span>
                 <span id="nav-badge-healing" class="nav-badge nav-badge-amber hidden">0</span>
+            </button>
+
+            <div class="nav-section-label">Observe</div>
+            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance Observability (Grafana View)">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                </span>
+                <span class="nav-label">Performance</span>
+                <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — In-House, RTM & Serenity BDD">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2v4H8z"/><path d="M12 11h2v6h-2z"/><path d="M16 14h2v3h-2z"/></svg>
+                </span>
+                <span class="nav-label">Reporting</span>
+                <span id="nav-badge-report" class="nav-badge">--</span>
             </button>
 
             <button class="nav-item tab" data-tab="insights" role="tab" data-title="Insights, Quality Gates & Backlog">
@@ -77,28 +95,12 @@
                 <span id="nav-badge-runs" class="nav-badge">0</span>
             </button>
 
-            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance Observability (Grafana View)">
-                <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                </span>
-                <span class="nav-label">Performance</span>
-                <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
-            </button>
-
-            <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — In-House & Serenity BDD Reports">
-                <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2v4H8z"/><path d="M12 11h2v6h-2z"/><path d="M16 14h2v3h-2z"/></svg>
-                </span>
-                <span class="nav-label">Reporting</span>
-                <span id="nav-badge-report" class="nav-badge">--</span>
-            </button>
-
-            <button class="nav-item tab" data-tab="labs" role="tab" data-title="QA Labs — Recorder, Chaos Proxy, OWASP Security & CI Pack">
+            <div class="nav-section-label">Labs</div>
+            <button class="nav-item tab" data-tab="labs" role="tab" data-title="QA Labs — Recorder, Chaos, OWASP, Mutation & Contracts">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
                 </span>
                 <span class="nav-label">QA Labs &amp; Security</span>
-                <span id="nav-badge-labs" class="nav-badge nav-badge-cyan">LABS</span>
             </button>
         </nav>
 
@@ -136,12 +138,13 @@
                     <select id="env-profile-select" class="gf-select" title="Active Target Environment"></select>
                     <button id="env-manage-btn" class="icon-btn" type="button" title="Add or Edit Environment Profile">+</button>
                 </div>
-                <span id="ai-status-pill" class="pill pill-muted">Checking Gemini AI...</span>
+                <span id="ai-status-pill" class="pill pill-muted" title="AI Engine Status">AI...</span>
+                <span class="topbar-divider" aria-hidden="true"></span>
                 <button id="wallboard-open-btn" class="btn btn-secondary btn-sm" type="button" title="Executive Go / No-Go Release Wallboard (TV Mode)">Wallboard</button>
-                <button id="demo-tour-btn" class="btn btn-secondary btn-sm" type="button" title="Launch Guided Stakeholder Demo Tour">Demo Tour</button>
-                <button id="copilot-toggle-btn" class="btn btn-primary btn-sm" type="button">Ask AI Copilot</button>
-                <button id="header-cmd-btn" class="btn btn-secondary btn-sm" type="button" title="Open Command Palette (Cmd+K)">&#8984;K</button>
-                <button id="refresh-workspace-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+                <button id="demo-tour-btn" class="btn btn-secondary btn-sm" type="button" title="Launch Guided Stakeholder Demo Tour">Tour</button>
+                <button id="copilot-toggle-btn" class="btn btn-primary btn-sm" type="button">AI Copilot</button>
+                <button id="header-cmd-btn" class="icon-btn" type="button" title="Open Command Palette (Cmd+K)">&#8984;</button>
+                <button id="refresh-workspace-btn" class="icon-btn" type="button" title="Refresh Workspace">&#8635;</button>
             </div>
         </header>
 
@@ -902,13 +905,13 @@ STORY-302: As a shopper..."></textarea>
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom: 0;">
                         <div class="header-controls">
-                            <div class="segmented" id="reporting-subtabs">
-                                <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">In-House Dashboard</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Serenity Full Report</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Serenity Summary</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Screenshot Filmstrip</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Release Sign-Off</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit Export</button>
+                            <div class="segmented subtab-strip" id="reporting-subtabs">
+                                <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">Dashboard</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Serenity Full</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Summary</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Filmstrip</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Sign-Off</button>
                             </div>
                         </div>
                         <div class="header-controls">
@@ -1199,17 +1202,17 @@ STORY-302: As a shopper..."></textarea>
             <section id="tab-labs" class="tab-panel">
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom:0;">
-                        <div class="segmented" id="labs-subtab-bar" style="flex-wrap:wrap;">
-                            <button type="button" class="seg-btn labs-subtab-btn active" data-labs-view="recorder">Click-to-Gherkin Recorder</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="chaos">Chaos &amp; Fault Proxy</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="security">OWASP Security</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="quality">Test Quality / Mutation</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="contract">API Contract Drift</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="exploratory">Exploratory Charter</button>
-                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="cipack">Docker &amp; CI Pack</button>
+                        <div class="segmented subtab-strip" id="labs-subtab-bar">
+                            <button type="button" class="seg-btn labs-subtab-btn active" data-labs-view="recorder">Recorder</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="chaos">Chaos Proxy</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="security">OWASP</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="quality">Test Quality</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="contract">API Contracts</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="exploratory">Exploratory</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="cipack">Docker &amp; CI</button>
                         </div>
                         <div class="header-controls">
-                            <span id="labs-status-pill" class="pill pill-indigo">7 QA Labs Ready</span>
+                            <span id="labs-status-pill" class="pill pill-indigo">7 Labs Active</span>
                         </div>
                     </div>
                 </div>
