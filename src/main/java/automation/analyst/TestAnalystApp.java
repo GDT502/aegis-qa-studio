@@ -13,6 +13,9 @@ import automation.analyst.ChaosProxyService.ChaosConfig;
 import automation.analyst.ChaosProxyService.ChaosProbeResult;
 import automation.analyst.ChaosProxyService.ChaosSnapshot;
 import automation.analyst.CiPackService.CiPackSnapshot;
+import automation.analyst.CloudDeploymentPackService.BlueprintPackSnapshot;
+import automation.analyst.CloudDeploymentPackService.CloudBlueprint;
+import automation.analyst.CloudGridProfileService.CloudGridSnapshot;
 import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
 import automation.analyst.EnvironmentProfileStore.EnvironmentState;
 import automation.analyst.ExploratorySessionService.ConvertedArtifacts;
@@ -23,6 +26,7 @@ import automation.analyst.ImpactAnalyzer.ImpactAnalysisResult;
 import automation.analyst.LivePageInspector.PageInspectionResult;
 import automation.analyst.LocatorPatcher.PatchPreview;
 import automation.analyst.LocatorPatcher.PatchResult;
+import automation.analyst.MultiFrameworkCodegenService.GeneratedCodeArtifact;
 import automation.analyst.PerformanceMonitorService.LoadProbeResult;
 import automation.analyst.PerformanceMonitorService.PerformanceSnapshot;
 import automation.analyst.QaCopilotService.CopilotReply;
@@ -39,6 +43,7 @@ import automation.analyst.TestQualityAuditorService.TestQualityReport;
 import automation.analyst.TestRunManager.RunRequest;
 import automation.analyst.TestRunManager.RunStatus;
 import automation.analyst.TraceabilityService.RtmSnapshot;
+import automation.analyst.UniversalReportImporter.ImportedReportSummary;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
@@ -89,6 +94,8 @@ public final class TestAnalystApp {
     private final CiPackService ciPackService;
     private final TestQualityAuditorService testQualityAuditor;
     private final ExploratorySessionService exploratoryService;
+    private final CloudGridProfileService cloudGridService;
+    private final CloudDeploymentPackService cloudDeploymentPack;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -116,6 +123,8 @@ public final class TestAnalystApp {
         this.ciPackService = new CiPackService(this.projectRoot);
         this.testQualityAuditor = new TestQualityAuditorService(this.projectRoot);
         this.exploratoryService = new ExploratorySessionService(this.projectRoot);
+        this.cloudGridService = new CloudGridProfileService(this.projectRoot);
+        this.cloudDeploymentPack = new CloudDeploymentPackService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -192,6 +201,10 @@ public final class TestAnalystApp {
         server.createContext("/api/contracts/validate", this::handleContractValidate);
         server.createContext("/api/exploratory", this::handleExploratory);
         server.createContext("/api/wallboard", this::handleWallboard);
+        server.createContext("/api/codegen/convert", this::handleCodegenConvert);
+        server.createContext("/api/cloud-grids", this::handleCloudGrids);
+        server.createContext("/api/reports/universal", this::handleUniversalReports);
+        server.createContext("/api/cloud-blueprints", this::handleCloudBlueprints);
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/reports", this::handleSerenityReports);
@@ -920,6 +933,85 @@ public final class TestAnalystApp {
         sendJson(exchange, 200, wb);
     }
 
+    private void handleCodegenConvert(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, Map.of("frameworks", MultiFrameworkCodegenService.supportedFrameworks()));
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            CodegenConvertRequest req = readJson(exchange, CodegenConvertRequest.class);
+            String url = (req.targetUrl() == null || req.targetUrl().isBlank())
+                    ? environmentStore.activeProfile().baseUrl() : req.targetUrl().trim();
+            GeneratedCodeArtifact artifact = "recorder".equalsIgnoreCase(req.sourceMode())
+                    ? MultiFrameworkCodegenService.generateFromRecordedActions(
+                    req.framework(), url, recorderService.snapshot().actions())
+                    : MultiFrameworkCodegenService.generateFromGherkin(
+                    req.framework(), req.gherkin(), url, req.devContext());
+            sendJson(exchange, 200, artifact);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleCloudGrids(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, cloudGridService.snapshot());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            CloudGridSelectRequest req = readJson(exchange, CloudGridSelectRequest.class);
+            CloudGridSnapshot snap = cloudGridService.select(
+                    req.providerId(), req.matrixId(), req.customRemoteHubUrl());
+            sendJson(exchange, 200, snap);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleUniversalReports(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            ImportedReportSummary summary = UniversalReportImporter.scanLocalJunitReports(projectRoot);
+            sendJson(exchange, 200, summary);
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            UniversalReportRequest req = readJson(exchange, UniversalReportRequest.class);
+            ImportedReportSummary summary = "scan-local".equalsIgnoreCase(req.mode())
+                    ? UniversalReportImporter.scanLocalJunitReports(projectRoot)
+                    : UniversalReportImporter.importRaw(req.rawContent(), req.sourceLabel());
+            sendJson(exchange, 200, summary);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleCloudBlueprints(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            BlueprintPackSnapshot snap = cloudDeploymentPack.listBlueprints();
+            sendJson(exchange, 200, snap);
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            BlueprintSaveRequest req = readJson(exchange, BlueprintSaveRequest.class);
+            CloudBlueprint saved = cloudDeploymentPack.saveBlueprint(req.blueprintId());
+            sendJson(exchange, 200, saved);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
     private void handleSelfTest(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
@@ -1159,5 +1251,25 @@ public final class TestAnalystApp {
             String area,
             String note,
             String noteId) {
+    }
+
+    private record CodegenConvertRequest(
+            String framework,
+            String sourceMode,
+            String gherkin,
+            String targetUrl,
+            String devContext) {
+    }
+
+    private record CloudGridSelectRequest(
+            String providerId,
+            String matrixId,
+            String customRemoteHubUrl) {
+    }
+
+    private record UniversalReportRequest(String mode, String rawContent, String sourceLabel) {
+    }
+
+    private record BlueprintSaveRequest(String blueprintId) {
     }
 }

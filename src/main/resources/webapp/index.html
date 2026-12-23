@@ -364,16 +364,24 @@ Acceptance Criteria:
                 <div id="steps-gen-card" class="card hidden">
                     <div class="card-header">
                         <div class="header-controls">
-                            <h2>Generated Java Step Definitions</h2>
+                            <h2 id="wb-code-heading">Generated Automation Code</h2>
+                            <select id="wb-target-framework" class="gf-select" title="Cross-compile to target framework">
+                                <option value="java-screenplay" selected>Java • BDD Screenplay</option>
+                                <option value="playwright-ts">TypeScript • Playwright</option>
+                                <option value="cypress-js">JavaScript • Cypress</option>
+                                <option value="pytest-playwright">Python • Pytest + Playwright</option>
+                                <option value="karate-api">Karate DSL • API</option>
+                            </select>
                             <button id="toggle-java-highlight" type="button" class="chip">Syntax Highlighted View</button>
                         </div>
                         <div class="header-controls">
                             <input id="save-step-class" type="text" class="compact-input wide" placeholder="NewStorySteps">
-                            <span class="slash">.java</span>
-                            <button id="copy-steps-btn" type="button" class="btn btn-secondary btn-sm">Copy Java</button>
+                            <span id="wb-file-ext" class="slash">.java</span>
+                            <button id="copy-steps-btn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
                             <button id="save-steps-btn" type="button" class="btn btn-success btn-sm">Save Step Definitions</button>
                         </div>
                     </div>
+                    <div id="wb-codegen-meta" class="feature-meta" style="margin:-4px 0 8px;">Run command: <code>mvn clean verify -Denvironment=firefox</code></div>
                     <textarea id="steps-editor" class="code-editor" rows="15" spellcheck="false"></textarea>
                     <pre id="java-highlight-view" class="code-editor syntax-box hidden"></pre>
                 </div>
@@ -455,6 +463,34 @@ Acceptance Criteria:
                                 <button id="stop-run-btn" type="button" class="btn btn-danger" disabled>Stop</button>
                             </div>
                         </div>
+
+                        <details class="advanced-drawer" style="margin-bottom: 10px;">
+                            <summary>Cloud Browser &amp; Device Farm Connector (Local, BrowserStack, Sauce Labs, LambdaTest, Selenium Grid)</summary>
+                            <div class="advanced-drawer-body">
+                                <div class="form-row">
+                                    <div class="field">
+                                        <label for="grid-provider-select">Execution Cloud Provider</label>
+                                        <select id="grid-provider-select"></select>
+                                    </div>
+                                    <div class="field">
+                                        <label for="grid-matrix-select">OS / Browser / Device Matrix</label>
+                                        <select id="grid-matrix-select"></select>
+                                    </div>
+                                </div>
+                                <div class="form-row">
+                                    <div class="field">
+                                        <label for="grid-hub-input">Custom Remote Grid URL (when using Self-Hosted Grid)</label>
+                                        <input id="grid-hub-input" type="text" value="http://localhost:4444/wd/hub">
+                                    </div>
+                                    <div class="field" style="display:flex; align-items:flex-end; gap:8px;">
+                                        <button id="grid-apply-btn" type="button" class="btn btn-primary btn-sm">Save Cloud Target</button>
+                                        <button id="grid-copy-flags-btn" type="button" class="btn btn-secondary btn-sm">Copy CLI Flags</button>
+                                        <span id="grid-cred-pill" class="pill pill-green">Ready</span>
+                                    </div>
+                                </div>
+                                <div id="grid-flags-box" class="summary-box" style="margin-bottom:0;"></div>
+                            </div>
+                        </details>
 
                         <details class="advanced-drawer" style="margin-bottom: 14px;">
                             <summary>Advanced Runner Settings (Browser, SLA, Max Clones, Self-Healing, Gates)</summary>
@@ -912,6 +948,7 @@ STORY-302: As a shopper..."></textarea>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Executive Summary</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Filmstrip</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Sign-Off</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="importer">Universal Importer</button>
                             </div>
                         </div>
                         <div class="header-controls">
@@ -1107,6 +1144,34 @@ STORY-302: As a shopper..."></textarea>
                         <div id="rtm-table-wrap"></div>
                     </div>
                 </div>
+
+                <!-- SUB-VIEW 7: UNIVERSAL TEST RESULT IMPORTER (JUNIT XML / CUCUMBER JSON / PLAYWRIGHT JSON) -->
+                <div id="rep-view-importer" class="rep-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Universal Test Result Importer (JUnit XML, Cucumber JSON &amp; Playwright JSON)</h2>
+                                <p class="subtitle">Ingest test results from Playwright, Cypress, Pytest, TestNG, Karate, or Reqnroll into Aegis QA Studio</p>
+                            </div>
+                            <div class="header-controls">
+                                <button id="imp-scan-local-btn" type="button" class="btn btn-success btn-sm">Scan Local JUnit XML</button>
+                                <button id="imp-sample-pw-btn" type="button" class="btn btn-secondary btn-sm">Sample Playwright XML</button>
+                                <button id="imp-sample-cuke-btn" type="button" class="btn btn-secondary btn-sm">Sample Cucumber JSON</button>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="imp-raw-input">Paste JUnit XML (&lt;testsuite&gt;) or Cucumber / Playwright JSON</label>
+                            <textarea id="imp-raw-input" rows="5" class="code-editor" spellcheck="false" placeholder="Paste JUnit XML or JSON test results here, or click Scan Local JUnit XML..."></textarea>
+                        </div>
+                        <div class="form-actions" style="margin-bottom:12px;">
+                            <button id="imp-parse-btn" type="button" class="btn btn-primary btn-sm">Import &amp; Analyze Report</button>
+                            <span id="imp-format-pill" class="pill pill-muted">Ready</span>
+                        </div>
+                        <div id="imp-summary-box" class="summary-box">Click Scan Local JUnit XML or load a sample to view cross-framework test results.</div>
+                        <div id="imp-kpi-row" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
+                        <div id="imp-table-wrap"></div>
+                    </div>
+                </div>
             </section>
             <!-- TAB 9: FLOATING SYNTHETIC TEST DATA LINEAGE GRAPH -->
             <section id="tab-testdata" class="tab-panel">
@@ -1258,8 +1323,17 @@ STORY-302: As a shopper..."></textarea>
                         </div>
                         <div class="card">
                             <div class="card-header">
-                                <h3>Generated Screenplay Page Targets (Java)</h3>
-                                <button id="rec-copy-java-btn" type="button" class="btn btn-secondary btn-sm">Copy Java</button>
+                                <h3>Generated Automation Code</h3>
+                                <div class="header-controls">
+                                    <select id="rec-target-framework" class="gf-select" title="Target test framework">
+                                        <option value="java-screenplay" selected>Java Screenplay</option>
+                                        <option value="playwright-ts">Playwright TS</option>
+                                        <option value="cypress-js">Cypress JS</option>
+                                        <option value="pytest-playwright">Pytest Python</option>
+                                        <option value="karate-api">Karate API</option>
+                                    </select>
+                                    <button id="rec-copy-java-btn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
+                                </div>
                             </div>
                             <textarea id="rec-java-output" rows="12" class="code-editor" spellcheck="false"></textarea>
                         </div>
@@ -1551,6 +1625,25 @@ STORY-302: As a shopper..."></textarea>
                             <button id="ci-copy-file-btn" type="button" class="btn btn-primary btn-sm">Copy File Contents</button>
                         </div>
                         <textarea id="ci-preview-editor" rows="14" class="code-editor" spellcheck="false" readonly></textarea>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Multi-Cloud &amp; Multi-CI Blueprints (AWS, GCP, Azure, GitLab, Jenkins)</h2>
+                                <p class="subtitle">Preview, copy, or save production deployment &amp; pipeline templates directly into your repository</p>
+                            </div>
+                            <span id="bp-count-pill" class="pill pill-indigo">6 Blueprints</span>
+                        </div>
+                        <div id="bp-cards-grid" class="grid-three" style="margin-bottom:12px;"></div>
+                        <div class="card-header">
+                            <h3 id="bp-preview-title">Blueprint Preview</h3>
+                            <div class="header-controls">
+                                <button id="bp-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Blueprint</button>
+                                <button id="bp-save-btn" type="button" class="btn btn-success btn-sm">Save to Repo</button>
+                            </div>
+                        </div>
+                        <textarea id="bp-preview-editor" rows="12" class="code-editor" spellcheck="false" readonly></textarea>
                     </div>
                 </div>
             </section>

@@ -468,6 +468,25 @@ public final class StudioSelfTestAnalyst {
                     + quality.grade() + " & API Contract validator healthy.");
         }));
 
+        tasks.add(new CheckTask(
+                "Observability & Tools", "Universal Multi-Framework, Cloud Grids & JUnit Importer", () -> {
+            var pw = MultiFrameworkCodegenService.generateFromGherkin(
+                    "playwright-ts", "Feature: Demo\nScenario: Login\nGiven user logs in\n",
+                    "https://www.saucedemo.com", "");
+            var grids = new CloudGridProfileService(projectRoot).snapshot();
+            var junit = UniversalReportImporter.parseJunitXml(
+                    "<testsuite name=\"pw\"><testcase classname=\"auth\" name=\"login\" time=\"0.2\"/></testsuite>",
+                    "self-test");
+            var bps = new CloudDeploymentPackService(projectRoot).listBlueprints();
+            if (!pw.code().contains("@playwright/test") || grids.providers().size() < 5
+                    || junit.passed() != 1 || bps.totalBlueprints() < 6) {
+                return CheckOutcome.fail("Universal multi-framework/cloud architecture check failed.");
+            }
+            return CheckOutcome.pass("5 frameworks, " + grids.providers().size()
+                    + " cloud grids, JUnit/JSON importer & " + bps.totalBlueprints()
+                    + " AWS/Azure/GCP/CI blueprints ready.");
+        }));
+
         // === SUITE 5: LIVE STUDIO HTTP API PROBES ===
         if (livePort > 0) {
             tasks.add(new CheckTask(
@@ -486,7 +505,9 @@ public final class StudioSelfTestAnalyst {
                     probeEndpoints(livePort, List.of(
                             "/api/performance", "/api/testdata/graph", "/api/filmstrip",
                             "/api/recorder", "/api/chaos", "/api/security/audit", "/api/ci-pack",
-                            "/api/rtm", "/api/quality-audit", "/api/exploratory", "/api/wallboard"))));
+                            "/api/rtm", "/api/quality-audit", "/api/exploratory", "/api/wallboard",
+                            "/api/codegen/convert", "/api/cloud-grids", "/api/reports/universal",
+                            "/api/cloud-blueprints"))));
         }
 
         // === SUITE 6: BUILD TOOLCHAIN, CI PACK & REPORT ARTIFACTS ===

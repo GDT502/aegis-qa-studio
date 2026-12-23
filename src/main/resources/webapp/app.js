@@ -71,6 +71,10 @@ let recorderPollTimer = null;
 let ciPackCache = null;
 let activeCiArtifactId = "dockerfile";
 let rtmCache = null;
+let lastJavaStepsBackup = "";
+let cloudGridCache = null;
+let cloudBlueprintsCache = null;
+let activeBlueprintId = "aws-ecs";
 let expCountdownTimer = null;
 let expRemainingSecs = 900;
 let wallboardTimer = null;
@@ -155,6 +159,7 @@ async function loadWorkspace() {
         await loadFilmstrips();
         await loadSchedules();
         await loadEnvironments();
+        await loadCloudGrids();
         renderReportingHub();
     } catch (err) {
         showToast("Failed to load workspace: " + err.message, true);
@@ -563,6 +568,10 @@ async function handleAnalyzeStory(event) {
             $("steps-gen-card").classList.remove("hidden");
             $("save-step-class").value = result.recommendedStepClassName || "GeneratedStorySteps";
             $("steps-editor").value = result.stepDefinitionJava;
+            lastJavaStepsBackup = result.stepDefinitionJava;
+            if ($("wb-target-framework")) { $("wb-target-framework").value = "java-screenplay"; }
+            if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
+            if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
         } else {
             $("steps-gen-card").classList.add("hidden");
             $("steps-editor").value = "";
@@ -1384,6 +1393,14 @@ function initCommandPalette() {
         { label: "Toggle Dark / Light Theme", sub: "Appearance", run: () => {
             const cur = document.documentElement.getAttribute("data-theme") || "dark";
             applyTheme(cur === "dark" ? "light" : "dark");
+        } },
+        { label: "Open Universal Report Importer (JUnit XML / Playwright / Cucumber)", sub: "Reports", run: () => {
+            switchTab("reporting");
+            switchReportingView("importer");
+        } },
+        { label: "Open Multi-Cloud & Multi-CI Blueprints (AWS, GCP, Azure, GitLab)", sub: "Cloud", run: () => {
+            switchTab("labs");
+            switchLabsView("cipack");
         } },
         { label: "Open Executive Go / No-Go Release Wallboard (TV Mode)", sub: "Wallboard", run: () => openWallboard() },
         { label: "Open Requirements Traceability Matrix (RTM) & Audit Export", sub: "RTM", run: () => {
@@ -2333,7 +2350,7 @@ function switchLabsView(viewKey) {
     if (viewKey === "security") { loadSecurityState(); }
     if (viewKey === "quality") { loadTestQualityAudit(); }
     if (viewKey === "exploratory") { loadExploratorySession(); }
-    if (viewKey === "cipack") { loadCiPackState(); }
+    if (viewKey === "cipack") { loadCiPackState(); loadCloudBlueprints(); }
 }
 
 function loadLabsTab() {
@@ -2343,6 +2360,7 @@ function loadLabsTab() {
     loadTestQualityAudit();
     loadExploratorySession();
     loadCiPackState();
+    loadCloudBlueprints();
 }
 
 async function loadRecorderState() {
@@ -2365,7 +2383,12 @@ function renderRecorderSnapshot(snap) {
     if ($("rec-stop-btn")) { $("rec-stop-btn").disabled = !snap.recording; }
     if ($("rec-status-msg")) { $("rec-status-msg").textContent = snap.statusMessage; }
     if ($("rec-gherkin-output")) { $("rec-gherkin-output").value = snap.generatedFeature || ""; }
-    if ($("rec-java-output")) { $("rec-java-output").value = snap.generatedScreenplayJava || ""; }
+    const recFw = $("rec-target-framework") ? $("rec-target-framework").value : "java-screenplay";
+    if (recFw === "java-screenplay") {
+        if ($("rec-java-output")) { $("rec-java-output").value = snap.generatedScreenplayJava || ""; }
+    } else {
+        convertRecorderCode(recFw);
+    }
 
     const listEl = $("rec-actions-list");
     if (listEl) {
@@ -2623,6 +2646,222 @@ function renderCiPack(pack) {
     if (selected) {
         if ($("ci-preview-title")) { $("ci-preview-title").textContent = `${selected.title} (${selected.relativePath})`; }
         if ($("ci-preview-editor")) { $("ci-preview-editor").value = selected.content || ""; }
+    }
+}
+
+/* === UNIVERSAL ARCHITECTURE: MULTI-FRAMEWORK CODEGEN, CLOUD GRIDS, IMPORTER & CLOUD BLUEPRINTS === */
+async function convertWorkbenchFramework(framework) {
+    if (framework === "java-screenplay") {
+        if ($("steps-editor") && lastJavaStepsBackup) { $("steps-editor").value = lastJavaStepsBackup; }
+        if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
+        if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
+        if ($("wb-codegen-meta")) {
+            $("wb-codegen-meta").innerHTML = "Run command: <code>mvn clean verify -Denvironment=firefox</code>";
+        }
+        return;
+    }
+    try {
+        const res = await fetchJson("/api/codegen/convert", {
+            method: "POST",
+            body: JSON.stringify({
+                framework,
+                sourceMode: "gherkin",
+                gherkin: $("gherkin-editor") ? $("gherkin-editor").value : "",
+                targetUrl: $("story-url") ? $("story-url").value : "",
+                devContext: $("story-dev-context") ? $("story-dev-context").value : ""
+            })
+        });
+        if ($("steps-editor")) { $("steps-editor").value = res.code; }
+        if ($("wb-file-ext")) { $("wb-file-ext").textContent = res.filename; }
+        if ($("save-steps-btn")) { $("save-steps-btn").classList.add("hidden"); }
+        if ($("wb-codegen-meta")) {
+            $("wb-codegen-meta").innerHTML = `Target: <strong>${escapeHtml(res.frameworkLabel)}</strong> &bull; `
+                + `File: <code>${escapeHtml(res.filename)}</code> &bull; Run: <code>${escapeHtml(res.runCommand)}</code>`;
+        }
+        showToast("Transpiled to " + res.frameworkLabel);
+    } catch (err) {
+        showToast("Codegen error: " + err.message, true);
+    }
+}
+
+async function convertRecorderCode(framework) {
+    try {
+        const res = await fetchJson("/api/codegen/convert", {
+            method: "POST",
+            body: JSON.stringify({
+                framework,
+                sourceMode: "recorder",
+                targetUrl: $("rec-url-input") ? $("rec-url-input").value : ""
+            })
+        });
+        if ($("rec-java-output")) { $("rec-java-output").value = res.code; }
+    } catch {
+        // Ignore transient conversion errors.
+    }
+}
+
+async function loadCloudGrids() {
+    try {
+        cloudGridCache = await fetchJson("/api/cloud-grids");
+        renderCloudGrids(cloudGridCache);
+    } catch {
+        // Ignore.
+    }
+}
+
+function renderCloudGrids(snap) {
+    if (!snap) { return; }
+    const provSel = $("grid-provider-select");
+    const matSel = $("grid-matrix-select");
+    if (provSel) {
+        provSel.innerHTML = (snap.providers || []).map(p =>
+            `<option value="${escapeHtml(p.id)}" ${p.id === snap.activeProviderId ? "selected" : ""}>${escapeHtml(p.name)}</option>`
+        ).join("");
+    }
+    if (matSel) {
+        matSel.innerHTML = (snap.matrices || []).map(m =>
+            `<option value="${escapeHtml(m.id)}" ${m.id === snap.activeMatrixId ? "selected" : ""}>${escapeHtml(m.label)}</option>`
+        ).join("");
+    }
+    if ($("grid-hub-input") && snap.customRemoteHubUrl) {
+        $("grid-hub-input").value = snap.customRemoteHubUrl;
+    }
+    const activeProv = (snap.providers || []).find(p => p.id === snap.activeProviderId);
+    const credPill = $("grid-cred-pill");
+    if (credPill && activeProv) {
+        credPill.textContent = activeProv.credentialsConfigured ? "Ready" : "Env Vars Needed";
+        credPill.className = "pill " + (activeProv.credentialsConfigured ? "pill-green" : "pill-amber");
+        credPill.title = activeProv.statusNote;
+    }
+    if ($("grid-flags-box")) {
+        const note = activeProv ? activeProv.statusNote : "";
+        $("grid-flags-box").innerHTML = `<strong>${escapeHtml(note)}</strong><br>CLI Flags: <code>${escapeHtml(snap.resolvedCliFlags)}</code>`;
+    }
+}
+
+const SAMPLE_PLAYWRIGHT_JUNIT = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Playwright E2E Suite" tests="4" failures="1" time="4.82">
+  <testcase classname="checkout.spec.ts" name="standard user completes backpack purchase" time="1.45"/>
+  <testcase classname="auth.spec.ts" name="locked user receives explicit error banner" time="0.82"/>
+  <testcase classname="catalog.spec.ts" name="sorts inventory by price low to high" time="1.15"/>
+  <testcase classname="promo.spec.ts" name="applies expired promo code shows validation error" time="1.40">
+    <failure message="Expected locator '[data-test=promo-error]' to be visible"/>
+  </testcase>
+</testsuite>`;
+
+const SAMPLE_CUCUMBER_JSON = JSON.stringify([
+    {
+        name: "Shopping Cart Checkout (Cypress/Cucumber)",
+        elements: [
+            {
+                name: "Add item and verify cart badge",
+                steps: [{ result: { status: "passed", duration: 420000000 } }]
+            },
+            {
+                name: "Reject empty postal code at checkout",
+                steps: [{ result: { status: "passed", duration: 310000000 } }]
+            },
+            {
+                name: "Apply VIP coupon code",
+                steps: [{ result: { status: "skipped", duration: 0 } }]
+            }
+        ]
+    }
+], null, 2);
+
+async function runUniversalImport(mode, sourceLabel) {
+    try {
+        const body = mode === "scan-local"
+            ? { mode: "scan-local" }
+            : { mode: "raw", rawContent: $("imp-raw-input").value, sourceLabel: sourceLabel || "Pasted Report" };
+        const res = await fetchJson("/api/reports/universal", {
+            method: "POST",
+            body: JSON.stringify(body)
+        });
+        renderUniversalImport(res);
+        showToast(res.summary);
+    } catch (err) {
+        showToast("Import failed: " + err.message, true);
+    }
+}
+
+function renderUniversalImport(res) {
+    if (!res) { return; }
+    if ($("imp-format-pill")) {
+        $("imp-format-pill").textContent = res.detectedFormat || "Imported";
+        $("imp-format-pill").className = "pill pill-indigo";
+    }
+    if ($("imp-summary-box")) { $("imp-summary-box").textContent = res.summary || ""; }
+    if ($("imp-kpi-row")) {
+        $("imp-kpi-row").innerHTML = `
+            <div class="chaos-kpi"><strong>${res.total}</strong><span>Total Cases</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${res.passed} (${res.passRatePercent}%)</strong><span>Passed</span></div>
+            <div class="chaos-kpi"><strong style="color:#ef4444;">${res.failed}</strong><span>Failed</span></div>
+            <div class="chaos-kpi"><strong style="color:#f59e0b;">${res.skipped}</strong><span>Skipped</span></div>
+        `;
+    }
+    const wrap = $("imp-table-wrap");
+    if (!wrap) { return; }
+    const cases = res.cases || [];
+    if (!cases.length) {
+        wrap.innerHTML = `<div class="empty-state">No test cases found in report.</div>`;
+        return;
+    }
+    const rows = cases.map(c => {
+        const cls = c.status === "PASSED" ? "pill-green" : (c.status === "FAILED" ? "pill-red" : "pill-amber");
+        return `
+            <tr>
+                <td><span class="pill ${cls}">${escapeHtml(c.status)}</span></td>
+                <td><code>${escapeHtml(c.suite)}</code></td>
+                <td><strong>${escapeHtml(c.name)}</strong>${c.failureMessage ? `<div class="feature-meta" style="color:#f87171;margin:2px 0 0;">${escapeHtml(c.failureMessage)}</div>` : ""}</td>
+                <td>${c.durationSeconds}s</td>
+            </tr>
+        `;
+    }).join("");
+    wrap.innerHTML = `<table class="data-table">
+        <thead><tr><th>Status</th><th>Suite / File</th><th>Test Case</th><th>Duration</th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
+}
+
+async function loadCloudBlueprints() {
+    try {
+        cloudBlueprintsCache = await fetchJson("/api/cloud-blueprints");
+        renderCloudBlueprints(cloudBlueprintsCache);
+    } catch {
+        // Ignore.
+    }
+}
+
+function renderCloudBlueprints(pack) {
+    if (!pack) { return; }
+    if ($("bp-count-pill")) {
+        $("bp-count-pill").textContent = `${pack.totalBlueprints} Blueprints (${pack.savedCount} in Repo)`;
+    }
+    const grid = $("bp-cards-grid");
+    if (!grid) { return; }
+    const list = pack.blueprints || [];
+    grid.innerHTML = list.map(b => `
+        <div class="ci-artifact-card ${b.id === activeBlueprintId ? "active" : ""}" data-bp-id="${escapeHtml(b.id)}">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong>${escapeHtml(b.title)}</strong>
+                <span class="pill ${b.savedInRepo ? "pill-green" : "pill-indigo"}">${b.savedInRepo ? "In Repo" : escapeHtml(b.category)}</span>
+            </div>
+            <div class="feature-meta" style="margin:0 0 4px;"><code>${escapeHtml(b.targetPath)}</code></div>
+            <div class="feature-meta" style="margin:0;">${escapeHtml(b.description)}</div>
+        </div>
+    `).join("");
+
+    grid.querySelectorAll(".ci-artifact-card").forEach(card => {
+        card.addEventListener("click", () => {
+            activeBlueprintId = card.dataset.bpId;
+            renderCloudBlueprints(pack);
+        });
+    });
+
+    const sel = list.find(b => b.id === activeBlueprintId) || list[0];
+    if (sel) {
+        if ($("bp-preview-title")) { $("bp-preview-title").textContent = `${sel.title} — ${sel.targetPath}`; }
+        if ($("bp-preview-editor")) { $("bp-preview-editor").value = sel.content || ""; }
     }
 }
 
@@ -3248,6 +3487,9 @@ function bindEvents() {
             if (btn.dataset.repView === "rtm") {
                 loadRtmMatrix();
             }
+            if (btn.dataset.repView === "importer") {
+                runUniversalImport("scan-local");
+            }
         });
     });
     document.querySelectorAll("#rep-status-filter .seg-btn").forEach(btn => {
@@ -3571,6 +3813,82 @@ function bindEvents() {
         $("ci-copy-file-btn").addEventListener("click", async () => {
             await navigator.clipboard.writeText($("ci-preview-editor").value);
             showToast("Copied CI artifact contents!");
+        });
+    }
+    if ($("wb-target-framework")) {
+        $("wb-target-framework").addEventListener("change", e => convertWorkbenchFramework(e.target.value));
+    }
+    if ($("rec-target-framework")) {
+        $("rec-target-framework").addEventListener("change", e => {
+            if (e.target.value === "java-screenplay") {
+                loadRecorderState();
+            } else {
+                convertRecorderCode(e.target.value);
+            }
+        });
+    }
+    if ($("grid-apply-btn")) {
+        $("grid-apply-btn").addEventListener("click", async () => {
+            try {
+                cloudGridCache = await fetchJson("/api/cloud-grids", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        providerId: $("grid-provider-select").value,
+                        matrixId: $("grid-matrix-select").value,
+                        customRemoteHubUrl: $("grid-hub-input").value.trim()
+                    })
+                });
+                renderCloudGrids(cloudGridCache);
+                showToast("Saved Cloud Grid target!");
+            } catch (err) {
+                showToast("Cloud Grid error: " + err.message, true);
+            }
+        });
+    }
+    if ($("grid-copy-flags-btn")) {
+        $("grid-copy-flags-btn").addEventListener("click", async () => {
+            if (cloudGridCache && cloudGridCache.resolvedCliFlags) {
+                await navigator.clipboard.writeText(cloudGridCache.resolvedCliFlags);
+                showToast("Copied Cloud Grid CLI flags!");
+            }
+        });
+    }
+    if ($("imp-scan-local-btn")) {
+        $("imp-scan-local-btn").addEventListener("click", () => runUniversalImport("scan-local"));
+    }
+    if ($("imp-sample-pw-btn")) {
+        $("imp-sample-pw-btn").addEventListener("click", () => {
+            $("imp-raw-input").value = SAMPLE_PLAYWRIGHT_JUNIT;
+            runUniversalImport("raw", "Playwright JUnit XML Sample");
+        });
+    }
+    if ($("imp-sample-cuke-btn")) {
+        $("imp-sample-cuke-btn").addEventListener("click", () => {
+            $("imp-raw-input").value = SAMPLE_CUCUMBER_JSON;
+            runUniversalImport("raw", "Cucumber JSON Sample");
+        });
+    }
+    if ($("imp-parse-btn")) {
+        $("imp-parse-btn").addEventListener("click", () => runUniversalImport("raw", "Pasted Report"));
+    }
+    if ($("bp-copy-btn")) {
+        $("bp-copy-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText($("bp-preview-editor").value);
+            showToast("Copied Cloud/CI Blueprint!");
+        });
+    }
+    if ($("bp-save-btn")) {
+        $("bp-save-btn").addEventListener("click", async () => {
+            try {
+                const saved = await fetchJson("/api/cloud-blueprints", {
+                    method: "POST",
+                    body: JSON.stringify({ blueprintId: activeBlueprintId })
+                });
+                showToast("Saved blueprint to " + saved.targetPath);
+                await loadCloudBlueprints();
+            } catch (err) {
+                showToast("Save failed: " + err.message, true);
+            }
         });
     }
     $("generate-triage-btn").addEventListener("click", handleGenerateTriage);

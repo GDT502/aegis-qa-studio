@@ -132,6 +132,23 @@ class TestAnalystAppTest {
             assertEquals(200, wbRes.statusCode());
             assertTrue(wbRes.body().contains("readinessScore"));
             assertTrue(wbRes.body().contains("signals"));
+
+            HttpResponse<String> gridsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/cloud-grids")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, gridsRes.statusCode());
+            assertTrue(gridsRes.body().contains("browserstack"));
+            assertTrue(gridsRes.body().contains("saucelabs"));
+
+            HttpResponse<String> bpRes = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/cloud-blueprints")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, bpRes.statusCode());
+            assertTrue(bpRes.body().contains("aws-ecs"));
+            assertTrue(bpRes.body().contains("gcp-cloudrun"));
         } finally {
             app.stop();
         }
