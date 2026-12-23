@@ -57,6 +57,22 @@ class TestAnalystAppTest {
             );
             assertEquals(200, perfApiRes.statusCode());
             assertTrue(perfApiRes.body().contains("currentSystem"));
+
+            HttpResponse<String> tdJsRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/testdata-graph.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, tdJsRes.statusCode());
+            assertTrue(tdJsRes.body().contains("SerenityTestDataGraph"));
+
+            HttpResponse<String> tdApiRes = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/testdata/graph")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, tdApiRes.statusCode());
+            assertTrue(tdApiRes.body().contains("UPSTREAM"));
+            assertTrue(tdApiRes.body().contains("DOWNSTREAM"));
         } finally {
             app.stop();
         }

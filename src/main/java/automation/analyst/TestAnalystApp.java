@@ -22,6 +22,7 @@ import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunScheduler.ScheduleEntry;
 import automation.analyst.StakeholderExporter.ExportSummary;
 import automation.analyst.TestDataGenerator.EdgeCaseDataset;
+import automation.analyst.TestDataGraphService.DataGraphResponse;
 import automation.analyst.TestRunManager.RunRequest;
 import automation.analyst.TestRunManager.RunStatus;
 import com.google.gson.Gson;
@@ -67,6 +68,7 @@ public final class TestAnalystApp {
     private final PerformanceMonitorService performanceMonitor;
     private final EnvironmentProfileStore environmentStore;
     private final QaCopilotService copilotService;
+    private final TestDataGraphService testDataGraphService;
     private HttpServer server;
 
     public TestAnalystApp(Path projectRoot) {
@@ -86,6 +88,7 @@ public final class TestAnalystApp {
         this.performanceMonitor = new PerformanceMonitorService(this.scanner, this.runManager);
         this.environmentStore = new EnvironmentProfileStore(this.projectRoot);
         this.copilotService = new QaCopilotService(this.analystClient);
+        this.testDataGraphService = new TestDataGraphService(this.projectRoot);
         EnvironmentProfile active = this.environmentStore.activeProfile();
         this.runManager.setActiveEnvironment(active.name(), active.baseUrl());
     }
@@ -134,6 +137,9 @@ public final class TestAnalystApp {
         server.createContext("/api/performance", this::handlePerformanceSnapshot);
         server.createContext("/api/environments", this::handleEnvironments);
         server.createContext("/api/copilot/chat", this::handleCopilotChat);
+        server.createContext("/api/testdata/graph", this::handleTestDataGraph);
+        server.createContext("/api/testdata/generate", this::handleTestDataGenerate);
+        server.createContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
         server.createContext("/reports", this::handleSerenityReports);
         server.createContext("/", this::handleStaticWebApp);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -579,6 +585,44 @@ public final class TestAnalystApp {
         }
     }
 
+    private void handleTestDataGraph(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, testDataGraphService.currentOrGenerate());
+    }
+
+    private void handleTestDataGenerate(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            TestDataGraphRequest req = readJson(exchange, TestDataGraphRequest.class);
+            DataGraphResponse resp = testDataGraphService.generate(
+                    req.domain(), req.count(), req.includeFuzz(), req.customPrompt());
+            sendJson(exchange, 200, resp);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleTestDataSaveFixture(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SaveFixtureRequest req = readJson(exchange, SaveFixtureRequest.class);
+            Path saved = testDataGraphService.saveFixture(req.filename(), req.content());
+            sendJson(exchange, 200, Map.of(
+                    "saved", true,
+                    "path", saved.toString().replace('\\', '/'),
+                    "savedFixtures", testDataGraphService.listSavedFixtures()
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
     private void handleSerenityReports(HttpExchange exchange) throws IOException {
         if (!requireMethod(exchange, "GET")) {
             return;
@@ -610,6 +654,7 @@ public final class TestAnalystApp {
             case "/app.js" -> "/webapp/app.js";
             case "/node-canvas.js" -> "/webapp/node-canvas.js";
             case "/perf-dashboard.js" -> "/webapp/perf-dashboard.js";
+            case "/testdata-graph.js" -> "/webapp/testdata-graph.js";
             default -> "";
         };
         if (resourcePath.isEmpty()) {
@@ -753,5 +798,11 @@ public final class TestAnalystApp {
     }
 
     private record CopilotRequest(String question) {
+    }
+
+    private record TestDataGraphRequest(String domain, int count, boolean includeFuzz, String customPrompt) {
+    }
+
+    private record SaveFixtureRequest(String filename, String content) {
     }
 }

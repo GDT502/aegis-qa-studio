@@ -142,4 +142,24 @@ class NextGenPlatformTest {
         );
         assertTrue(reply.answer().contains("Release Readiness Verdict"));
     }
+
+    @Test
+    void synthesizesNeo4jTestDataGraphWithUpstreamAndDownstreamLineage(@TempDir Path tempDir) throws IOException {
+        TestDataGraphService service = new TestDataGraphService(Path.of(""));
+        TestDataGraphService.DataGraphResponse graph = service.generate("ecommerce", 3, true, "Sprint checkout");
+
+        assertTrue(graph.nodes().stream().anyMatch(n -> "UPSTREAM".equals(n.tier())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> "DATA".equals(n.tier())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> "DOWNSTREAM".equals(n.tier())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> ":FuzzCustomer".equals(n.neoLabel())));
+        assertTrue(graph.relationships().stream().anyMatch(r -> "PLACES_ORDER".equals(r.type())));
+        assertTrue(graph.relationships().stream().anyMatch(r -> "FEEDS_SCENARIO".equals(r.type())));
+        assertTrue(graph.gherkinExamples().contains("Examples:"));
+
+        TestDataGraphService tempService = new TestDataGraphService(tempDir);
+        Path saved = tempService.saveFixture("checkout_fixture.json", graph.jsonFixture());
+        assertEquals("src/test/resources/testdata/checkout_fixture.json", saved.toString().replace('\\', '/'));
+        assertTrue(Files.isRegularFile(tempDir.resolve(saved)));
+        assertTrue(tempService.listSavedFixtures().contains("checkout_fixture.json"));
+    }
 }

@@ -1342,6 +1342,11 @@ function initCommandPalette() {
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
         { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
         { label: "Go to Live Node Canvas", sub: "Tab 4", run: () => switchTab("canvas") },
+        { label: "Go to Test Data Graph (Neo4j Lineage)", sub: "Data", run: () => switchTab("testdata") },
+        { label: "Generate Fresh Synthetic Test Data Graph", sub: "Data", run: () => {
+            switchTab("testdata");
+            if (window.SerenityTestDataGraph) { window.SerenityTestDataGraph.generate(); }
+        } },
         { label: "Go to Self-Healing & Failure Debugger", sub: "Tab 5", run: () => switchTab("triage") },
         { label: "Go to Insights, Quality Gates & Backlog", sub: "Tab 6", run: () => switchTab("insights") },
         { label: "Go to Performance Monitor (Grafana View)", sub: "Tab 7", run: () => switchTab("performance") },
@@ -1951,6 +1956,9 @@ function bindEvents() {
             if (tab.dataset.tab === "performance" && window.SerenityPerfDashboard) {
                 window.SerenityPerfDashboard.refresh();
             }
+            if (tab.dataset.tab === "testdata" && window.SerenityTestDataGraph) {
+                window.SerenityTestDataGraph.refresh();
+            }
         });
     });
 
@@ -2307,6 +2315,9 @@ if (window.SerenityNodeCanvas) {
 }
 if (window.SerenityPerfDashboard) {
     window.SerenityPerfDashboard.init();
+}
+if (window.SerenityTestDataGraph) {
+    window.SerenityTestDataGraph.init();
 }
 loadWorkspace();
 connectRunSseStream();
