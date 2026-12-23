@@ -44,12 +44,13 @@ public final class StudioSelfTestAnalyst {
             "/webapp/app.js",
             "/webapp/node-canvas.js",
             "/webapp/perf-dashboard.js",
-            "/webapp/testdata-graph.js"
+            "/webapp/testdata-graph.js",
+            "/webapp/demo-tour.js"
     );
 
     private static final List<String> EXPECTED_TABS = List.of(
             "workbench", "coverage", "runner", "canvas", "testdata",
-            "triage", "insights", "performance", "reporting"
+            "triage", "insights", "performance", "reporting", "labs"
     );
 
     private static final HttpClient LOOPBACK_HTTP = HttpClient.newBuilder()
@@ -208,7 +209,7 @@ public final class StudioSelfTestAnalyst {
         List<CheckTask> tasks = new ArrayList<>();
 
         // === SUITE 1: UI ASSETS & WORKSPACE TAB WIRING ===
-        tasks.add(new CheckTask("Studio UI & Assets", "All 6 web assets present in classpath", () -> {
+        tasks.add(new CheckTask("Studio UI & Assets", "All 7 web assets present in classpath", () -> {
             List<String> missing = new ArrayList<>();
             for (String asset : REQUIRED_ASSETS) {
                 try (InputStream in = StudioSelfTestAnalyst.class.getResourceAsStream(asset)) {
@@ -223,7 +224,7 @@ public final class StudioSelfTestAnalyst {
             return CheckOutcome.pass("Verified all " + REQUIRED_ASSETS.size() + " static web assets.");
         }));
 
-        tasks.add(new CheckTask("Studio UI & Assets", "All 9 sidebar tabs wired to matching panels", () -> {
+        tasks.add(new CheckTask("Studio UI & Assets", "All 10 sidebar tabs wired to matching panels", () -> {
             String html = readClasspathText("/webapp/index.html");
             List<String> broken = new ArrayList<>();
             for (String tab : EXPECTED_TABS) {
@@ -431,13 +432,33 @@ public final class StudioSelfTestAnalyst {
             return CheckOutcome.warn("Running in $0 Local Mode — export GEMINI_API_KEY to enable cloud AI.");
         }));
 
+        tasks.add(new CheckTask(
+                "Observability & Tools", "QA Labs: Click-to-Gherkin, Chaos Proxy & OWASP Auditor", () -> {
+            BrowserRecorderService rec = new BrowserRecorderService(projectRoot);
+            var sample = rec.recordSampleCheckoutFlow("https://www.saucedemo.com");
+            var sec = SecurityAuditService.evaluateResponse(
+                    "https://www.saucedemo.com", 200, 15L, java.util.Map.of(
+                            "strict-transport-security", List.of("max-age=31536000"),
+                            "content-security-policy", List.of("default-src 'self'"),
+                            "x-frame-options", List.of("DENY"),
+                            "x-content-type-options", List.of("nosniff")
+                    ), "<html><body>ok</body></html>");
+            if (!sample.generatedFeature().contains("Scenario:")
+                    || !sample.generatedScreenplayJava().contains("Target ")
+                    || sec.score() < 80) {
+                return CheckOutcome.fail("QA Labs engine self-check failed.");
+            }
+            return CheckOutcome.pass("Recorder (" + sample.actionCount()
+                    + " steps), Chaos Proxy & OWASP Auditor (grade " + sec.grade() + ") verified.");
+        }));
+
         // === SUITE 5: LIVE STUDIO HTTP API PROBES ===
         if (livePort > 0) {
             tasks.add(new CheckTask(
                     "Live Studio HTTP Probes", "UI bundle endpoints serve HTTP 200 live", () ->
                     probeEndpoints(livePort, List.of(
                             "/", "/styles.css", "/app.js", "/node-canvas.js",
-                            "/perf-dashboard.js", "/testdata-graph.js"))));
+                            "/perf-dashboard.js", "/testdata-graph.js", "/demo-tour.js"))));
 
             tasks.add(new CheckTask(
                     "Live Studio HTTP Probes", "Workspace, Insights, Schedules & Env APIs live", () ->
@@ -445,12 +466,23 @@ public final class StudioSelfTestAnalyst {
                             "/api/workspace", "/api/insights", "/api/environments", "/api/schedules"))));
 
             tasks.add(new CheckTask(
-                    "Live Studio HTTP Probes", "Performance, Filmstrip & Test Data Graph APIs live", () ->
+                    "Live Studio HTTP Probes", "Performance, Test Data & QA Labs APIs live", () ->
                     probeEndpoints(livePort, List.of(
-                            "/api/performance", "/api/testdata/graph", "/api/filmstrip"))));
+                            "/api/performance", "/api/testdata/graph", "/api/filmstrip",
+                            "/api/recorder", "/api/chaos", "/api/security/audit", "/api/ci-pack"))));
         }
 
-        // === SUITE 6: BUILD TOOLCHAIN & REPORT ARTIFACTS ===
+        // === SUITE 6: BUILD TOOLCHAIN, CI PACK & REPORT ARTIFACTS ===
+        tasks.add(new CheckTask(
+                "Toolchain & Reports", "Docker & GitHub Actions CI Pack readiness", () -> {
+            CiPackService.CiPackSnapshot ci = new CiPackService(projectRoot).inspect();
+            if (!ci.ready()) {
+                return CheckOutcome.fail("Missing CI Pack files ("
+                        + ci.presentCount() + "/" + ci.totalCount() + ").");
+            }
+            return CheckOutcome.pass("All " + ci.totalCount()
+                    + " CI artifacts ready (Dockerfile, docker-compose.yml, qa-pipeline.yml).");
+        }));
         tasks.add(new CheckTask(
                 "Toolchain & Reports", "Compiled classes & Serenity report readiness", () -> {
             WorkspaceSnapshot snapshot = getOrScan(snapshotRef);

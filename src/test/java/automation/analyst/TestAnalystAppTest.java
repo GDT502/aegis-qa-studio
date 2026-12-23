@@ -94,6 +94,21 @@ class TestAnalystAppTest {
             assertTrue(selfTestStream.body().contains("\"type\":\"check_start\""));
             assertTrue(selfTestStream.body().contains("\"type\":\"check_done\""));
             assertTrue(selfTestStream.body().contains("\"type\":\"complete\""));
+
+            HttpResponse<String> tourJs = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/demo-tour.js")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, tourJs.statusCode());
+            assertTrue(tourJs.body().contains("SerenityDemoTour"));
+
+            HttpResponse<String> ciRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/ci-pack")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, ciRes.statusCode());
+            assertTrue(ciRes.body().contains("Dockerfile"));
+            assertTrue(ciRes.body().contains("qa-pipeline.yml"));
         } finally {
             app.stop();
         }

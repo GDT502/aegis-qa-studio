@@ -1,10 +1,29 @@
 services:
-  selenium-chrome:
-    image: selenium/standalone-chrome:latest
-    shm_size: 2gb
+  serenity-studio:
+    build: .
+    container_name: serenity-test-analyst-studio
     ports:
-      - "4444:4444"
-      - "7900:7900"
+      - "8080:8080"
     environment:
-      SE_NODE_MAX_SESSIONS: "4"
-      SE_NODE_OVERRIDE_MAX_SESSIONS: "true"
+      ANALYST_PORT: "8080"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    volumes:
+      - ./target:/workspace/target
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/self-test/run"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  serenity-ci-suite:
+    build: .
+    profiles: ["ci"]
+    environment:
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    volumes:
+      - ./target:/workspace/target
+    command: >
+      mvn --batch-mode clean verify
+      -Denvironment=firefox
+      -Dself.healing.strategy=heuristic-first
+      -Dcucumber.filter.tags="not @pending and not @wip"

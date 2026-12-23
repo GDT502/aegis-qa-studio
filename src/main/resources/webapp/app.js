@@ -67,6 +67,9 @@ let latestInsightsData = null;
 let envState = null;
 let latestSelfTestReport = null;
 let selfTestEventSource = null;
+let recorderPollTimer = null;
+let ciPackCache = null;
+let activeCiArtifactId = "dockerfile";
 let repStatusFilter = "ALL";
 let filmstripScenarios = [];
 let activeFilmstrip = null;
@@ -1376,6 +1379,15 @@ function initCommandPalette() {
             const cur = document.documentElement.getAttribute("data-theme") || "dark";
             applyTheme(cur === "dark" ? "light" : "dark");
         } },
+        { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
+        { label: "Start Guided Stakeholder Demo Tour (10 Stops)", sub: "Demo", run: () => {
+            if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
+        } },
+        { label: "Run OWASP Security Audit Scan", sub: "Security", run: () => {
+            switchTab("labs");
+            switchLabsView("security");
+            runSecurityAuditScan();
+        } },
         { label: "Run Serenity Studio Self-Test Analyst (Full Health Audit)", sub: "Self-Test", run: () => openSelfTestModal(true) },
         { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
         { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
@@ -2285,6 +2297,308 @@ async function copySelfTestReport() {
     showToast("Copied Self-Test Health Report to clipboard");
 }
 
+/* === QA LABS: RECORDER, CHAOS PROXY, OWASP SECURITY & CI PACK === */
+function switchLabsView(viewKey) {
+    document.querySelectorAll(".labs-subtab-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.labsView === viewKey);
+    });
+    document.querySelectorAll(".labs-subview").forEach(panel => {
+        panel.classList.toggle("hidden", panel.id !== "labs-view-" + viewKey);
+    });
+    if (viewKey === "recorder") { loadRecorderState(); }
+    if (viewKey === "chaos") { loadChaosState(); }
+    if (viewKey === "security") { loadSecurityState(); }
+    if (viewKey === "cipack") { loadCiPackState(); }
+}
+
+function loadLabsTab() {
+    loadRecorderState();
+    loadChaosState();
+    loadSecurityState();
+    loadCiPackState();
+}
+
+async function loadRecorderState() {
+    try {
+        const snap = await fetchJson("/api/recorder");
+        renderRecorderSnapshot(snap);
+    } catch {
+        // Ignore transient poll errors.
+    }
+}
+
+function renderRecorderSnapshot(snap) {
+    if (!snap) { return; }
+    const pill = $("rec-state-pill");
+    if (pill) {
+        pill.textContent = snap.recording ? `RECORDING (${snap.actionCount})` : `Idle (${snap.actionCount} steps)`;
+        pill.className = "pill " + (snap.recording ? "pill-red" : "pill-muted");
+    }
+    if ($("rec-start-btn")) { $("rec-start-btn").disabled = !!snap.recording; }
+    if ($("rec-stop-btn")) { $("rec-stop-btn").disabled = !snap.recording; }
+    if ($("rec-status-msg")) { $("rec-status-msg").textContent = snap.statusMessage; }
+    if ($("rec-gherkin-output")) { $("rec-gherkin-output").value = snap.generatedFeature || ""; }
+    if ($("rec-java-output")) { $("rec-java-output").value = snap.generatedScreenplayJava || ""; }
+
+    const listEl = $("rec-actions-list");
+    if (listEl) {
+        if (!snap.actions || !snap.actions.length) {
+            listEl.innerHTML = `<div class="empty-state">No browser actions recorded yet. Launch Firefox Recorder or click Capture Sample Flow.</div>`;
+        } else {
+            listEl.innerHTML = snap.actions.map(a => `
+                <div class="rec-action-row">
+                    <strong>#${a.stepNumber}</strong>
+                    <span class="pill pill-indigo">${escapeHtml(a.action)}</span>
+                    <div>
+                        <div><strong>${escapeHtml(a.label || a.selector)}</strong>${a.value ? ` = <code>${escapeHtml(a.value)}</code>` : ""}</div>
+                        <div class="feature-meta" style="margin:0;">${escapeHtml(a.selector || a.url)}</div>
+                    </div>
+                    <span class="feature-meta" style="margin:0;">${escapeHtml(a.tag)}</span>
+                </div>
+            `).join("");
+        }
+    }
+
+    if (snap.recording && !recorderPollTimer) {
+        recorderPollTimer = setInterval(loadRecorderState, 900);
+    } else if (!snap.recording && recorderPollTimer) {
+        clearInterval(recorderPollTimer);
+        recorderPollTimer = null;
+    }
+}
+
+async function sendRecorderCommand(action) {
+    try {
+        const url = $("rec-url-input") ? $("rec-url-input").value.trim() : "";
+        const snap = await fetchJson("/api/recorder", {
+            method: "POST",
+            body: JSON.stringify({ action, url })
+        });
+        renderRecorderSnapshot(snap);
+        showToast(snap.statusMessage);
+    } catch (err) {
+        showToast("Recorder error: " + err.message, true);
+    }
+}
+
+async function loadChaosState() {
+    try {
+        const snap = await fetchJson("/api/chaos");
+        renderChaosSnapshot(snap);
+    } catch {
+        // Ignore transient errors.
+    }
+}
+
+function renderChaosSnapshot(snap) {
+    if (!snap) { return; }
+    const pill = $("chaos-state-pill");
+    if (pill) {
+        pill.textContent = snap.running ? "PROXY ACTIVE" : "Stopped";
+        pill.className = "pill " + (snap.running ? "pill-amber" : "pill-muted");
+    }
+    const cfg = snap.config || {};
+    if ($("chaos-enabled-checkbox")) { $("chaos-enabled-checkbox").checked = !!snap.running; }
+    if ($("chaos-offline-checkbox")) { $("chaos-offline-checkbox").checked = !!cfg.offlineMode; }
+    if ($("chaos-latency-range")) {
+        $("chaos-latency-range").value = cfg.latencyMs || 0;
+        $("chaos-latency-val").textContent = (cfg.latencyMs || 0) + " ms";
+    }
+    if ($("chaos-error-range")) {
+        $("chaos-error-range").value = cfg.errorRatePercent || 0;
+        $("chaos-error-val").textContent = (cfg.errorRatePercent || 0) + "%";
+    }
+    if ($("chaos-status-select") && cfg.faultStatusCode) {
+        $("chaos-status-select").value = String(cfg.faultStatusCode);
+    }
+    if ($("chaos-proxy-url-box")) {
+        $("chaos-proxy-url-box").innerHTML = snap.running
+            ? `Live Chaos Proxy listening at <code>${escapeHtml(snap.proxyUrl)}</code> &rarr; <strong>${escapeHtml(cfg.upstreamBaseUrl)}</strong>`
+            : "Proxy stopped. Check Proxy Active + Apply Chaos Rules, or run a Live Chaos Probe.";
+    }
+    if ($("chaos-telemetry-summary")) {
+        $("chaos-telemetry-summary").textContent = `${snap.totalRequests} req(s)`;
+    }
+    if ($("chaos-kpi-grid")) {
+        $("chaos-kpi-grid").innerHTML = `
+            <div class="chaos-kpi"><strong>${snap.totalRequests}</strong><span>Intercepted</span></div>
+            <div class="chaos-kpi"><strong style="color:#f59e0b;">${snap.injectedFaults}</strong><span>Faults Injected</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${snap.passedThrough}</strong><span>Passed Through</span></div>
+            <div class="chaos-kpi"><strong>${snap.avgAddedLatencyMs}ms</strong><span>Avg Delay</span></div>
+        `;
+    }
+    const logEl = $("chaos-log-list");
+    if (logEl) {
+        const logs = snap.recentLogs || [];
+        logEl.innerHTML = logs.length ? logs.map(l => {
+            const bad = l.statusCode >= 400;
+            return `
+                <div class="rec-action-row">
+                    <span class="pill ${bad ? "pill-red" : "pill-green"}">${l.statusCode}</span>
+                    <span class="pill ${bad ? "pill-amber" : "pill-muted"}">${escapeHtml(l.action)}</span>
+                    <div><strong>${escapeHtml(l.method)} ${escapeHtml(l.path)}</strong> — ${escapeHtml(l.note)}</div>
+                    <span class="feature-meta" style="margin:0;">${l.durationMs} ms</span>
+                </div>
+            `;
+        }).join("") : `<div class="empty-state">No chaos traffic yet. Configure rules and click Run Live Chaos Probe.</div>`;
+    }
+}
+
+async function applyChaosConfig() {
+    try {
+        const snap = await fetchJson("/api/chaos", {
+            method: "POST",
+            body: JSON.stringify({
+                action: "configure",
+                enabled: $("chaos-enabled-checkbox").checked,
+                upstreamBaseUrl: $("chaos-upstream-input").value.trim(),
+                urlPattern: $("chaos-pattern-input").value.trim() || "*",
+                latencyMs: Number($("chaos-latency-range").value) || 0,
+                errorRatePercent: Number($("chaos-error-range").value) || 0,
+                faultStatusCode: Number($("chaos-status-select").value) || 503,
+                offlineMode: $("chaos-offline-checkbox").checked
+            })
+        });
+        renderChaosSnapshot(snap);
+        showToast(snap.running ? "Chaos Proxy active at " + snap.proxyUrl : "Chaos Proxy rules updated");
+    } catch (err) {
+        showToast("Chaos error: " + err.message, true);
+    }
+}
+
+async function runChaosProbe() {
+    const btn = $("chaos-probe-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Probing..."; }
+    try {
+        const res = await fetchJson("/api/chaos/probe", {
+            method: "POST",
+            body: JSON.stringify({ count: 6 })
+        });
+        showToast(res.summary);
+        await loadChaosState();
+    } catch (err) {
+        showToast("Chaos probe failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Run Live Chaos Probe (6x)"; }
+    }
+}
+
+async function loadSecurityState() {
+    try {
+        const report = await fetchJson("/api/security/audit");
+        renderSecurityReport(report);
+    } catch {
+        // Ignore.
+    }
+}
+
+async function runSecurityAuditScan() {
+    const btn = $("sec-scan-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Scanning OWASP..."; }
+    try {
+        const url = $("sec-url-input") ? $("sec-url-input").value.trim() : "";
+        const report = await fetchJson("/api/security/audit", {
+            method: "POST",
+            body: JSON.stringify({ url })
+        });
+        renderSecurityReport(report);
+        showToast(report.summary);
+    } catch (err) {
+        showToast("Security audit failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Run OWASP Security Scan"; }
+    }
+}
+
+function renderSecurityReport(report) {
+    if (!report) { return; }
+    const badge = $("sec-grade-badge");
+    if (badge) {
+        badge.textContent = report.grade || "--";
+        badge.className = "labs-grade-badge " + (report.score >= 80
+            ? "grade-good" : (report.score >= 55 ? "grade-mid" : (report.findings && report.findings.length ? "grade-bad" : "")));
+    }
+    if ($("sec-summary-text")) { $("sec-summary-text").textContent = report.summary || ""; }
+    if ($("sec-counters")) {
+        $("sec-counters").innerHTML = report.findings && report.findings.length ? `
+            <span class="pill pill-indigo">Score: ${report.score}/100</span>
+            <span class="pill pill-green">${report.passed} Passed</span>
+            <span class="pill pill-amber">${report.warnings} Warning(s)</span>
+            <span class="pill ${report.failed > 0 ? "pill-red" : "pill-muted"}">${report.failed} Failed</span>
+            <span class="pill pill-muted">HTTP ${report.httpStatus} (${report.latencyMs} ms)</span>
+        ` : "";
+    }
+    const tableEl = $("sec-findings-table");
+    if (!tableEl) { return; }
+    if (!report.findings || !report.findings.length) {
+        tableEl.innerHTML = `<div class="empty-state">No scan results yet. Click Run OWASP Security Scan above.</div>`;
+        return;
+    }
+    const rows = report.findings.map(f => {
+        const cls = f.status === "PASS" ? "pill-green" : (f.status === "WARN" ? "pill-amber" : "pill-red");
+        return `
+            <tr>
+                <td><span class="pill ${cls}">${escapeHtml(f.status)}</span></td>
+                <td><strong>${escapeHtml(f.check)}</strong><div class="feature-meta" style="margin:0;">${escapeHtml(f.category)} • ${escapeHtml(f.severity)}</div></td>
+                <td>${escapeHtml(f.detail)}</td>
+                <td><code>${escapeHtml(f.remediation)}</code></td>
+            </tr>
+        `;
+    }).join("");
+    tableEl.innerHTML = `
+        <table class="data-table">
+            <thead><tr><th>Status</th><th>OWASP Check</th><th>Observation</th><th>Remediation</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+}
+
+async function loadCiPackState() {
+    try {
+        ciPackCache = await fetchJson("/api/ci-pack");
+        renderCiPack(ciPackCache);
+    } catch {
+        // Ignore.
+    }
+}
+
+function renderCiPack(pack) {
+    if (!pack) { return; }
+    const badge = $("ci-pack-badge");
+    if (badge) {
+        badge.textContent = pack.ready
+            ? `${pack.presentCount}/${pack.totalCount} CI Artifacts Ready`
+            : `${pack.presentCount}/${pack.totalCount} Present`;
+        badge.className = "pill " + (pack.ready ? "pill-green" : "pill-amber");
+    }
+    const grid = $("ci-artifacts-grid");
+    if (!grid) { return; }
+    const artifacts = pack.artifacts || [];
+    grid.innerHTML = artifacts.map(a => `
+        <div class="ci-artifact-card ${a.id === activeCiArtifactId ? "active" : ""}" data-ci-id="${escapeHtml(a.id)}">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong>${escapeHtml(a.title)}</strong>
+                <span class="pill ${a.present ? "pill-green" : "pill-red"}">${a.present ? a.lineCount + " lines" : "Missing"}</span>
+            </div>
+            <div class="feature-meta" style="margin:0 0 4px;"><code>${escapeHtml(a.relativePath)}</code></div>
+            <div class="feature-meta" style="margin:0;">${escapeHtml(a.description)}</div>
+        </div>
+    `).join("");
+
+    grid.querySelectorAll(".ci-artifact-card").forEach(card => {
+        card.addEventListener("click", () => {
+            activeCiArtifactId = card.dataset.ciId;
+            renderCiPack(pack);
+        });
+    });
+
+    const selected = artifacts.find(a => a.id === activeCiArtifactId) || artifacts[0];
+    if (selected) {
+        if ($("ci-preview-title")) { $("ci-preview-title").textContent = `${selected.title} (${selected.relativePath})`; }
+        if ($("ci-preview-editor")) { $("ci-preview-editor").value = selected.content || ""; }
+    }
+}
+
 function escapeHtml(value) {
     return String(value ?? "")
         .replace(/&/g, "&amp;")
@@ -2311,6 +2625,9 @@ function bindEvents() {
             }
             if (tab.dataset.tab === "testdata" && window.SerenityTestDataGraph) {
                 window.SerenityTestDataGraph.refresh();
+            }
+            if (tab.dataset.tab === "labs") {
+                loadLabsTab();
             }
         });
     });
@@ -2687,6 +3004,83 @@ function bindEvents() {
             closeSelfTestModal();
         }
     });
+    if ($("demo-tour-btn")) {
+        $("demo-tour-btn").addEventListener("click", () => {
+            if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
+        });
+    }
+    document.querySelectorAll(".labs-subtab-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchLabsView(btn.dataset.labsView));
+    });
+    if ($("rec-start-btn")) { $("rec-start-btn").addEventListener("click", () => sendRecorderCommand("start")); }
+    if ($("rec-stop-btn")) { $("rec-stop-btn").addEventListener("click", () => sendRecorderCommand("stop")); }
+    if ($("rec-sample-btn")) { $("rec-sample-btn").addEventListener("click", () => sendRecorderCommand("sample")); }
+    if ($("rec-clear-btn")) { $("rec-clear-btn").addEventListener("click", () => sendRecorderCommand("clear")); }
+    if ($("rec-copy-feature-btn")) {
+        $("rec-copy-feature-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText($("rec-gherkin-output").value);
+            showToast("Copied recorded Gherkin feature!");
+        });
+    }
+    if ($("rec-copy-java-btn")) {
+        $("rec-copy-java-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText($("rec-java-output").value);
+            showToast("Copied Screenplay Targets Java!");
+        });
+    }
+    if ($("rec-save-feature-btn")) {
+        $("rec-save-feature-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/features/save", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        capability: "shopping",
+                        filename: "recorded_user_journey.feature",
+                        content: $("rec-gherkin-output").value
+                    })
+                });
+                showToast("Saved recorded feature: " + res.path);
+                loadWorkspace();
+            } catch (err) {
+                showToast("Save failed: " + err.message, true);
+            }
+        });
+    }
+    if ($("chaos-latency-range")) {
+        $("chaos-latency-range").addEventListener("input", e => {
+            $("chaos-latency-val").textContent = e.target.value + " ms";
+        });
+    }
+    if ($("chaos-error-range")) {
+        $("chaos-error-range").addEventListener("input", e => {
+            $("chaos-error-val").textContent = e.target.value + "%";
+        });
+    }
+    if ($("chaos-apply-btn")) { $("chaos-apply-btn").addEventListener("click", applyChaosConfig); }
+    if ($("chaos-probe-btn")) { $("chaos-probe-btn").addEventListener("click", runChaosProbe); }
+    if ($("chaos-reset-btn")) {
+        $("chaos-reset-btn").addEventListener("click", async () => {
+            const snap = await fetchJson("/api/chaos", {
+                method: "POST",
+                body: JSON.stringify({ action: "reset" })
+            });
+            renderChaosSnapshot(snap);
+            showToast("Chaos counters reset");
+        });
+    }
+    if ($("sec-scan-btn")) { $("sec-scan-btn").addEventListener("click", runSecurityAuditScan); }
+    if ($("ci-copy-cmd-btn")) {
+        $("ci-copy-cmd-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText("docker compose up --build");
+            showToast("Copied Docker Compose quick-start command!");
+        });
+    }
+    if ($("ci-copy-file-btn")) {
+        $("ci-copy-file-btn").addEventListener("click", async () => {
+            await navigator.clipboard.writeText($("ci-preview-editor").value);
+            showToast("Copied CI artifact contents!");
+        });
+    }
     $("generate-triage-btn").addEventListener("click", handleGenerateTriage);
 }
 

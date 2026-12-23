@@ -6,6 +6,11 @@ import automation.analyst.AnalystModels.TriageReport;
 import automation.analyst.AnalystModels.TriageRequest;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.BacklogBatchAnalyzer.BatchAnalysisResponse;
+import automation.analyst.BrowserRecorderService.RecorderSnapshot;
+import automation.analyst.ChaosProxyService.ChaosConfig;
+import automation.analyst.ChaosProxyService.ChaosProbeResult;
+import automation.analyst.ChaosProxyService.ChaosSnapshot;
+import automation.analyst.CiPackService.CiPackSnapshot;
 import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
 import automation.analyst.EnvironmentProfileStore.EnvironmentState;
 import automation.analyst.FailureDebugger.FailureDiagnosis;
@@ -20,6 +25,7 @@ import automation.analyst.QaCopilotService.CopilotReply;
 import automation.analyst.QualityGateService.QualitySnapshot;
 import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunScheduler.ScheduleEntry;
+import automation.analyst.SecurityAuditService.SecurityAuditReport;
 import automation.analyst.StakeholderExporter.ExportSummary;
 import automation.analyst.StudioSelfTestAnalyst.SelfTestReport;
 import automation.analyst.TestDataGenerator.EdgeCaseDataset;
@@ -70,6 +76,10 @@ public final class TestAnalystApp {
     private final EnvironmentProfileStore environmentStore;
     private final QaCopilotService copilotService;
     private final TestDataGraphService testDataGraphService;
+    private final BrowserRecorderService recorderService;
+    private final ChaosProxyService chaosProxyService;
+    private final SecurityAuditService securityAuditService;
+    private final CiPackService ciPackService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -91,6 +101,10 @@ public final class TestAnalystApp {
         this.environmentStore = new EnvironmentProfileStore(this.projectRoot);
         this.copilotService = new QaCopilotService(this.analystClient);
         this.testDataGraphService = new TestDataGraphService(this.projectRoot);
+        this.recorderService = new BrowserRecorderService(this.projectRoot);
+        this.chaosProxyService = new ChaosProxyService();
+        this.securityAuditService = new SecurityAuditService(this.projectRoot);
+        this.ciPackService = new CiPackService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -156,6 +170,11 @@ public final class TestAnalystApp {
         server.createContext("/api/testdata/graph", this::handleTestDataGraph);
         server.createContext("/api/testdata/generate", this::handleTestDataGenerate);
         server.createContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
+        server.createContext("/api/recorder", this::handleRecorder);
+        server.createContext("/api/chaos/probe", this::handleChaosProbe);
+        server.createContext("/api/chaos", this::handleChaos);
+        server.createContext("/api/security/audit", this::handleSecurityAudit);
+        server.createContext("/api/ci-pack", this::handleCiPack);
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/reports", this::handleSerenityReports);
@@ -170,6 +189,8 @@ public final class TestAnalystApp {
     public void stop() {
         runScheduler.stop();
         performanceMonitor.stop();
+        recorderService.stopRecording();
+        chaosProxyService.stopProxy();
         if (server != null) {
             server.stop(0);
         }
@@ -661,6 +682,117 @@ public final class TestAnalystApp {
         sendBytes(exchange, 200, contentTypeFor(file.getFileName().toString()), bytes);
     }
 
+    private void handleRecorder(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, recorderService.snapshot());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            RecorderActionRequest req = readJson(exchange, RecorderActionRequest.class);
+            String action = req.action() == null ? "status" : req.action().trim().toLowerCase();
+            String url = (req.url() == null || req.url().isBlank())
+                    ? environmentStore.activeProfile().baseUrl() : req.url().trim();
+            RecorderSnapshot snap = switch (action) {
+                case "start" -> recorderService.startLiveRecording(url);
+                case "stop" -> recorderService.stopRecording();
+                case "sample" -> recorderService.recordSampleCheckoutFlow(url);
+                case "add" -> recorderService.addManualAction(
+                        req.stepAction(), req.selector(), req.label(), req.value(), url);
+                case "clear" -> recorderService.clearActions();
+                default -> recorderService.snapshot();
+            };
+            sendJson(exchange, 200, snap);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleChaos(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, chaosProxyService.snapshot());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ChaosActionRequest req = readJson(exchange, ChaosActionRequest.class);
+            if ("reset".equalsIgnoreCase(req.action())) {
+                sendJson(exchange, 200, chaosProxyService.resetCounters());
+                return;
+            }
+            String upstream = (req.upstreamBaseUrl() == null || req.upstreamBaseUrl().isBlank())
+                    ? environmentStore.activeProfile().baseUrl() : req.upstreamBaseUrl().trim();
+            ChaosSnapshot snap = chaosProxyService.configure(new ChaosConfig(
+                    req.enabled(),
+                    upstream,
+                    req.urlPattern(),
+                    req.latencyMs(),
+                    req.errorRatePercent(),
+                    req.faultStatusCode(),
+                    req.offlineMode()
+            ));
+            sendJson(exchange, 200, snap);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleChaosProbe(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        int count = 6;
+        try {
+            String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (!raw.isBlank()) {
+                ChaosProbeRequest req = GSON.fromJson(raw, ChaosProbeRequest.class);
+                if (req != null && req.count() > 0) {
+                    count = req.count();
+                }
+            }
+        } catch (JsonParseException ignored) {
+            count = 6;
+        }
+        ChaosProbeResult result = chaosProxyService.runResilienceProbe(count);
+        sendJson(exchange, 200, result);
+    }
+
+    private void handleSecurityAudit(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, securityAuditService.latestOrEmpty());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            String raw = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String targetUrl = environmentStore.activeProfile().baseUrl();
+            if (!raw.isBlank()) {
+                SecurityAuditRequest req = GSON.fromJson(raw, SecurityAuditRequest.class);
+                if (req != null && req.url() != null && !req.url().isBlank()) {
+                    targetUrl = req.url().trim();
+                }
+            }
+            SecurityAuditReport report = securityAuditService.auditUrl(targetUrl);
+            sendJson(exchange, 200, report);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleCiPack(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        CiPackSnapshot snap = ciPackService.inspect();
+        sendJson(exchange, 200, snap);
+    }
+
     private void handleSelfTest(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
@@ -712,6 +844,7 @@ public final class TestAnalystApp {
             case "/node-canvas.js" -> "/webapp/node-canvas.js";
             case "/perf-dashboard.js" -> "/webapp/perf-dashboard.js";
             case "/testdata-graph.js" -> "/webapp/testdata-graph.js";
+            case "/demo-tour.js" -> "/webapp/demo-tour.js";
             default -> "";
         };
         if (resourcePath.isEmpty()) {
@@ -861,5 +994,31 @@ public final class TestAnalystApp {
     }
 
     private record SaveFixtureRequest(String filename, String content) {
+    }
+
+    private record RecorderActionRequest(
+            String action,
+            String url,
+            String stepAction,
+            String selector,
+            String label,
+            String value) {
+    }
+
+    private record ChaosActionRequest(
+            String action,
+            boolean enabled,
+            String upstreamBaseUrl,
+            String urlPattern,
+            int latencyMs,
+            int errorRatePercent,
+            int faultStatusCode,
+            boolean offlineMode) {
+    }
+
+    private record ChaosProbeRequest(int count) {
+    }
+
+    private record SecurityAuditRequest(String url) {
     }
 }

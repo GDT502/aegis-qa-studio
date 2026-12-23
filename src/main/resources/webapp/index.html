@@ -92,6 +92,14 @@
                 <span class="nav-label">Reporting</span>
                 <span id="nav-badge-report" class="nav-badge">--</span>
             </button>
+
+            <button class="nav-item tab" data-tab="labs" role="tab" data-title="QA Labs — Recorder, Chaos Proxy, OWASP Security & CI Pack">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
+                </span>
+                <span class="nav-label">QA Labs &amp; Security</span>
+                <span id="nav-badge-labs" class="nav-badge nav-badge-cyan">LABS</span>
+            </button>
         </nav>
 
         <div class="sidebar-footer">
@@ -129,6 +137,7 @@
                     <button id="env-manage-btn" class="icon-btn" type="button" title="Add or Edit Environment Profile">+</button>
                 </div>
                 <span id="ai-status-pill" class="pill pill-muted">Checking Gemini AI...</span>
+                <button id="demo-tour-btn" class="btn btn-secondary btn-sm" type="button" title="Launch Guided Stakeholder Demo Tour">Demo Tour</button>
                 <button id="copilot-toggle-btn" class="btn btn-primary btn-sm" type="button">Ask AI Copilot</button>
                 <button id="header-cmd-btn" class="btn btn-secondary btn-sm" type="button" title="Open Command Palette (Cmd+K)">&#8984;K</button>
                 <button id="refresh-workspace-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
@@ -1163,6 +1172,198 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                 </div>
             </section>
+
+            <!-- TAB 10: QA LABS — RECORDER, CHAOS PROXY, OWASP SECURITY & CI PACK -->
+            <section id="tab-labs" class="tab-panel">
+                <div class="card rep-header-card">
+                    <div class="card-header" style="margin-bottom:0;">
+                        <div class="segmented" id="labs-subtab-bar">
+                            <button type="button" class="seg-btn labs-subtab-btn active" data-labs-view="recorder">Click-to-Gherkin Recorder</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="chaos">Chaos &amp; Fault Proxy</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="security">OWASP Security Audit</button>
+                            <button type="button" class="seg-btn labs-subtab-btn" data-labs-view="cipack">Docker &amp; CI/CD Pack</button>
+                        </div>
+                        <div class="header-controls">
+                            <span id="labs-status-pill" class="pill pill-indigo">4 QA Superpowers Ready</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 1: CLICK-TO-GHERKIN BROWSER RECORDER -->
+                <div id="labs-view-recorder" class="labs-subview">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Click-to-Gherkin Live Browser Recorder</h2>
+                                <p class="subtitle">Launch Firefox, interact with any real website, and auto-capture data-test locators, Gherkin scenarios &amp; Screenplay Targets</p>
+                            </div>
+                            <span id="rec-state-pill" class="pill pill-muted">Idle</span>
+                        </div>
+                        <div class="form-row">
+                            <div class="field">
+                                <label for="rec-url-input">Target Website URL</label>
+                                <input id="rec-url-input" type="text" value="https://www.saucedemo.com">
+                            </div>
+                            <div class="field" style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+                                <button id="rec-start-btn" type="button" class="btn btn-primary btn-sm">Launch Live Firefox Recorder</button>
+                                <button id="rec-stop-btn" type="button" class="btn btn-danger btn-sm" disabled>Stop Recording</button>
+                                <button id="rec-sample-btn" type="button" class="btn btn-success btn-sm">Capture Sample Flow</button>
+                                <button id="rec-clear-btn" type="button" class="btn btn-secondary btn-sm">Clear</button>
+                            </div>
+                        </div>
+                        <div id="rec-status-msg" class="summary-box" style="margin-bottom:12px;">
+                            Idle — click Launch Live Firefox Recorder or Capture Sample Flow.
+                        </div>
+                        <div id="rec-actions-list" class="rec-actions-list"></div>
+                    </div>
+
+                    <div class="grid-two">
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Generated Gherkin Feature</h3>
+                                <div class="header-controls">
+                                    <button id="rec-copy-feature-btn" type="button" class="btn btn-secondary btn-sm">Copy Gherkin</button>
+                                    <button id="rec-save-feature-btn" type="button" class="btn btn-primary btn-sm">Save .feature</button>
+                                </div>
+                            </div>
+                            <textarea id="rec-gherkin-output" rows="12" class="code-editor" spellcheck="false"></textarea>
+                        </div>
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Generated Screenplay Page Targets (Java)</h3>
+                                <button id="rec-copy-java-btn" type="button" class="btn btn-secondary btn-sm">Copy Java</button>
+                            </div>
+                            <textarea id="rec-java-output" rows="12" class="code-editor" spellcheck="false"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 2: CHAOS & FAULT-INJECTION PROXY -->
+                <div id="labs-view-chaos" class="labs-subview hidden">
+                    <div class="grid-two">
+                        <div class="card">
+                            <div class="card-header">
+                                <div>
+                                    <h2>Chaos &amp; Fault-Injection Proxy</h2>
+                                    <p class="subtitle">Inject artificial latency, HTTP 5xx faults, or simulated offline mode to verify resilience</p>
+                                </div>
+                                <span id="chaos-state-pill" class="pill pill-muted">Stopped</span>
+                            </div>
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="chaos-upstream-input">Upstream Target URL</label>
+                                    <input id="chaos-upstream-input" type="text" value="https://www.saucedemo.com">
+                                </div>
+                                <div class="field">
+                                    <label for="chaos-pattern-input">URL Path Filter (* for all)</label>
+                                    <input id="chaos-pattern-input" type="text" value="*" placeholder="e.g. * or /checkout">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="chaos-latency-range">Added Latency: <strong id="chaos-latency-val">0 ms</strong></label>
+                                    <input id="chaos-latency-range" type="range" min="0" max="3000" step="100" value="0">
+                                </div>
+                                <div class="field">
+                                    <label for="chaos-error-range">Fault Error Rate: <strong id="chaos-error-val">0%</strong></label>
+                                    <input id="chaos-error-range" type="range" min="0" max="100" step="10" value="0">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="field">
+                                    <label for="chaos-status-select">Injected Fault HTTP Code</label>
+                                    <select id="chaos-status-select">
+                                        <option value="503" selected>503 Service Unavailable</option>
+                                        <option value="500">500 Internal Server Error</option>
+                                        <option value="502">502 Bad Gateway</option>
+                                        <option value="504">504 Gateway Timeout</option>
+                                        <option value="429">429 Too Many Requests</option>
+                                    </select>
+                                </div>
+                                <div class="field" style="display:flex; align-items:center; gap:14px; padding-top:18px;">
+                                    <label class="inline-check">
+                                        <input id="chaos-enabled-checkbox" type="checkbox">
+                                        Proxy Active
+                                    </label>
+                                    <label class="inline-check">
+                                        <input id="chaos-offline-checkbox" type="checkbox">
+                                        Simulate Offline
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="form-actions">
+                                <button id="chaos-apply-btn" type="button" class="btn btn-primary btn-sm">Apply Chaos Rules</button>
+                                <button id="chaos-probe-btn" type="button" class="btn btn-success btn-sm">Run Live Chaos Probe (6x)</button>
+                                <button id="chaos-reset-btn" type="button" class="btn btn-secondary btn-sm">Reset Counters</button>
+                            </div>
+                            <div id="chaos-proxy-url-box" class="summary-box" style="margin-top:10px; margin-bottom:0;">
+                                Proxy inactive. Toggle Proxy Active + Apply, or click Run Live Chaos Probe.
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h3>Live Chaos Telemetry &amp; Intercept Log</h3>
+                                <span id="chaos-telemetry-summary" class="pill pill-indigo">0 reqs</span>
+                            </div>
+                            <div id="chaos-kpi-grid" class="chaos-kpi-grid"></div>
+                            <div id="chaos-log-list" class="rec-actions-list" style="margin-top:10px;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 3: OWASP SECURITY QUICK-AUDIT GATE -->
+                <div id="labs-view-security" class="labs-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>Security &amp; OWASP Quick-Audit Gate</h2>
+                                <p class="subtitle">Inspects HTTPS enforcement, OWASP security headers (CSP, HSTS, X-Frame-Options), cookie flags, mixed content &amp; secret leaks</p>
+                            </div>
+                            <div class="header-controls">
+                                <input id="sec-url-input" type="text" class="compact-input wide" value="https://www.saucedemo.com" placeholder="https://...">
+                                <button id="sec-scan-btn" type="button" class="btn btn-primary btn-sm">Run OWASP Security Scan</button>
+                            </div>
+                        </div>
+                        <div id="sec-overview-row" class="sec-overview-row">
+                            <div id="sec-grade-badge" class="labs-grade-badge">--</div>
+                            <div style="flex:1;">
+                                <div id="sec-summary-text" class="summary-box" style="margin-bottom:8px;">
+                                    Click Run OWASP Security Scan to inspect headers, cookies, and response safety.
+                                </div>
+                                <div id="sec-counters" class="header-controls"></div>
+                            </div>
+                        </div>
+                        <div id="sec-findings-table" style="margin-top:12px;"></div>
+                    </div>
+                </div>
+
+                <!-- LABS SUB-VIEW 4: DOCKER & GITHUB ACTIONS CI PACK -->
+                <div id="labs-view-cipack" class="labs-subview hidden">
+                    <div class="card">
+                        <div class="card-header">
+                            <div>
+                                <h2>One-Click Docker &amp; GitHub Actions CI Pack</h2>
+                                <p class="subtitle">Production-ready containerization and PR pipeline enforcing Checkstyle, Studio Self-Test &amp; Headless Firefox Serenity BDD reports</p>
+                            </div>
+                            <div class="header-controls">
+                                <span id="ci-pack-badge" class="pill pill-green">Checking...</span>
+                                <button id="ci-copy-cmd-btn" type="button" class="btn btn-secondary btn-sm">Copy Docker Command</button>
+                            </div>
+                        </div>
+                        <div id="ci-quickstart-box" class="summary-box">
+                            Quick Start: <code>docker compose up --build</code> (launches Serenity Studio on :8080) &bull;
+                            CI Run: <code>docker compose --profile ci run --rm serenity-ci-suite</code>
+                        </div>
+                        <div id="ci-artifacts-grid" class="grid-three" style="margin-bottom:12px;"></div>
+                        <div class="card-header">
+                            <h3 id="ci-preview-title">Artifact Preview</h3>
+                            <button id="ci-copy-file-btn" type="button" class="btn btn-primary btn-sm">Copy File Contents</button>
+                        </div>
+                        <textarea id="ci-preview-editor" rows="14" class="code-editor" spellcheck="false" readonly></textarea>
+                    </div>
+                </div>
+            </section>
         </main>
     </div>
 </div>
@@ -1272,6 +1473,7 @@ STORY-302: As a shopper..."></textarea>
 <script src="/node-canvas.js"></script>
 <script src="/perf-dashboard.js"></script>
 <script src="/testdata-graph.js"></script>
+<script src="/demo-tour.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

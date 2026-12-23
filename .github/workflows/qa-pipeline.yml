@@ -1,0 +1,80 @@
+name: Serenity QA Pipeline & Studio Self-Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      tag_filter:
+        description: "Optional Cucumber tag filter (e.g. @smoke, @self-healing)"
+        required: false
+        default: "not @pending and not @wip"
+
+jobs:
+  unit-and-studio-self-test:
+    name: Checkstyle, Unit Tests & Studio Self-Test Analyst
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run Checkstyle, Unit Tests & Studio Self-Test Guard
+        run: mvn --batch-mode clean test
+
+      - name: Publish Self-Test Summary
+        if: always()
+        run: |
+          echo "### Serenity Studio Self-Test & Unit Gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Checkstyle + Unit Tests + Studio Self-Test Analyst completed with status: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
+
+  bdd-acceptance-suite:
+    name: Headless Firefox Serenity BDD Suite
+    needs: unit-and-studio-self-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run Serenity BDD Acceptance Tests (Headless Firefox)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          TAGS="${{ github.event.inputs.tag_filter || 'not @pending and not @wip' }}"
+          mvn --batch-mode verify \
+            -Denvironment=firefox \
+            -Dself.healing.strategy=heuristic-first \
+            -Dcucumber.filter.tags="$TAGS"
+
+      - name: Upload Serenity BDD Interactive & Summary Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serenity-bdd-reports
+          path: |
+            target/site/serenity/
+            target/healing-report.json
+          retention-days: 14
+
+      - name: Post QA Sign-Off Summary
+        if: always()
+        run: |
+          echo "### Serenity BDD Acceptance Run Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Browser: Headless Firefox" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Outcome: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Download the \`serenity-bdd-reports\` artifact for interactive HTML & single-page summary reports." >> "$GITHUB_STEP_SUMMARY"

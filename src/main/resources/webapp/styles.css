@@ -1937,6 +1937,189 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     white-space: nowrap;
 }
 
+/* === QA LABS: RECORDER, CHAOS PROXY, OWASP SECURITY & CI PACK === */
+.rec-actions-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 250px;
+    overflow-y: auto;
+}
+
+.rec-action-row {
+    display: grid;
+    grid-template-columns: 34px 92px 1fr auto;
+    gap: 8px;
+    align-items: center;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-soft);
+    font-size: 12px;
+}
+
+.chaos-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+}
+
+.chaos-kpi {
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    text-align: center;
+}
+
+.chaos-kpi strong {
+    display: block;
+    font-size: 18px;
+    color: var(--text);
+}
+
+.chaos-kpi span {
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.sec-overview-row {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.labs-grade-badge {
+    width: 74px;
+    height: 74px;
+    border-radius: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 30px;
+    font-weight: 800;
+    border: 2px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--text);
+    flex-shrink: 0;
+}
+
+.labs-grade-badge.grade-good { border-color: #22c55e; color: #22c55e; background: rgba(34, 197, 94, 0.12); }
+.labs-grade-badge.grade-mid { border-color: #f59e0b; color: #f59e0b; background: rgba(245, 158, 11, 0.12); }
+.labs-grade-badge.grade-bad { border-color: #ef4444; color: #ef4444; background: rgba(239, 68, 68, 0.12); }
+
+.grid-three {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+}
+
+.ci-artifact-card {
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    cursor: pointer;
+    transition: border-color 0.15s, transform 0.15s;
+}
+
+.ci-artifact-card:hover,
+.ci-artifact-card.active {
+    border-color: var(--accent);
+    transform: translateY(-1px);
+}
+
+/* === GUIDED STAKEHOLDER DEMO TOUR === */
+.tour-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(2, 6, 23, 0.58);
+    z-index: 950;
+}
+
+.tour-spotlight {
+    position: fixed;
+    z-index: 960;
+    border: 2px solid #38bdf8;
+    border-radius: 12px;
+    box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.52), 0 0 28px rgba(56, 189, 248, 0.55);
+    pointer-events: none;
+    transition: all 0.25s ease;
+}
+
+.tour-card {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    width: min(440px, 92vw);
+    z-index: 970;
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55);
+}
+
+.tour-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.tour-title {
+    margin: 0 0 6px;
+    font-size: 16px;
+    color: var(--text);
+}
+
+.tour-body {
+    margin: 0 0 10px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-soft);
+}
+
+.tour-tip {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(56, 189, 248, 0.1);
+    border-left: 3px solid #38bdf8;
+    font-size: 12px;
+    color: var(--text);
+    margin-bottom: 12px;
+}
+
+.tour-dots {
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    margin-bottom: 12px;
+}
+
+.tour-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: none;
+    padding: 0;
+    background: var(--border);
+    cursor: pointer;
+}
+
+.tour-dot.active {
+    width: 22px;
+    background: var(--accent);
+}
+
+.tour-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
 @media (max-width: 960px) {
     .sidebar { width: 64px; flex-basis: 64px; }
     .sidebar .brand-text, .sidebar .nav-label, .sidebar .nav-badge, .sidebar .kbd { display: none; }
