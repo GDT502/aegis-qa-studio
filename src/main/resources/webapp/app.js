@@ -1577,6 +1577,7 @@ function initCommandPalette() {
             switchTab("labs");
             switchLabsView("exploratory");
         } },
+        { label: "Open QA Training Playground (Practice App, Bug Drills & Missions)", sub: "Training", run: () => switchTab("playground") },
         { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
         { label: "Start Guided Stakeholder Demo Tour (10 Stops)", sub: "Demo", run: () => {
             if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
@@ -3835,12 +3836,13 @@ function renderImportValidationReport(report) {
 let pendingAutopilotConfirm = null;
 let selectedModalEngine = "playwright-ts";
 
-function openAutopilotConfigModal({ subtitle, onConfirm }) {
+function openAutopilotConfigModal({ subtitle, defaultEngine, onConfirm }) {
     const backdrop = $("autopilot-modal-backdrop");
     if (!backdrop) {
         if (onConfirm) {
             onConfirm({
-                engine: $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts",
+                engine: defaultEngine
+                    || ($("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts"),
                 analystMode: "runtime-auto",
                 maxAnalysts: 3
             });
@@ -3848,7 +3850,8 @@ function openAutopilotConfigModal({ subtitle, onConfirm }) {
         return;
     }
     pendingAutopilotConfirm = onConfirm;
-    selectedModalEngine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    selectedModalEngine = defaultEngine
+        || ($("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts");
     if ($("ap-modal-subtitle") && subtitle) {
         $("ap-modal-subtitle").textContent = subtitle;
     }
@@ -4003,6 +4006,9 @@ function bindEvents() {
             }
             if (tab.dataset.tab === "labs") {
                 loadLabsTab();
+            }
+            if (tab.dataset.tab === "playground") {
+                loadPlaygroundState();
             }
         });
     });
@@ -4865,6 +4871,35 @@ function bindEvents() {
     if ($("std-enter-workbench-btn")) {
         $("std-enter-workbench-btn").addEventListener("click", () => switchTab("workbench"));
     }
+    if ($("std-open-playground-btn")) {
+        $("std-open-playground-btn").addEventListener("click", () => switchTab("playground"));
+    }
+    if ($("std-pg-launch-btn")) {
+        $("std-pg-launch-btn").addEventListener("click", () => switchTab("playground"));
+    }
+    if ($("pg-reload-iframe-btn")) {
+        $("pg-reload-iframe-btn").addEventListener("click", reloadPlaygroundIframe);
+    }
+    if ($("pg-reset-btn")) {
+        $("pg-reset-btn").addEventListener("click", resetPlayground);
+    }
+    ["pg-bug-btnid", "pg-bug-math", "pg-bug-alt", "pg-bug-slow", "pg-bug-500"].forEach(id => {
+        if ($(id)) { $(id).addEventListener("change", pushPlaygroundBugs); }
+    });
+    if ($("pg-translate-btn")) {
+        $("pg-translate-btn").addEventListener("click", translatePlaygroundStep);
+    }
+    if ($("pg-syntax-input")) {
+        $("pg-syntax-input").addEventListener("keydown", e => {
+            if (e.key === "Enter") { e.preventDefault(); translatePlaygroundStep(); }
+        });
+    }
+    document.querySelectorAll(".pg-sample-step").forEach(chip => {
+        chip.addEventListener("click", () => {
+            if ($("pg-syntax-input")) { $("pg-syntax-input").value = chip.dataset.step || ""; }
+            translatePlaygroundStep();
+        });
+    });
     if ($("std-flush-generated-btn")) {
         $("std-flush-generated-btn").addEventListener("click", () => executeWorkspaceReset("generated-only"));
     }
@@ -5344,6 +5379,239 @@ function showStartupSelfTestDashboard() {
     if ($("tab-selftest")) { $("tab-selftest").classList.add("active"); }
     renderDashboardPresets();
     refreshDashboardResetCard();
+    loadPlaygroundState();
+}
+
+/* === QA TRAINING PLAYGROUND === */
+let playgroundStateCache = null;
+
+async function loadPlaygroundState() {
+    try {
+        playgroundStateCache = await fetchJson("/api/playground/state");
+        renderPlaygroundState(playgroundStateCache);
+        if ($("pg-code-pw") && !$("pg-code-pw").textContent.trim()) {
+            translatePlaygroundStep();
+        }
+    } catch {
+        // Non-blocking
+    }
+}
+
+function reloadPlaygroundIframe() {
+    const iframe = $("pg-app-iframe");
+    if (iframe) {
+        iframe.src = "/playground?t=" + Date.now();
+    }
+}
+
+function renderPlaygroundState(st) {
+    if (!st) { return; }
+    const progressText = `${st.completedCount} / ${st.totalMissions} Missions`;
+    if ($("pg-progress-pill")) {
+        $("pg-progress-pill").textContent = `${st.completedCount} / ${st.totalMissions} Missions Completed`;
+    }
+    if ($("std-pg-progress-pill")) { $("std-pg-progress-pill").textContent = progressText; }
+    if ($("nav-badge-playground")) {
+        $("nav-badge-playground").textContent = `${st.completedCount}/${st.totalMissions}`;
+    }
+    if ($("pg-app-url-code") && st.practiceUrl) {
+        $("pg-app-url-code").textContent = st.practiceUrl;
+    }
+
+    const activeBugs = [
+        st.brokenButtonId, st.wrongCartMath, st.missingImageAlt, st.slowApiDelay, st.apiCheckout500
+    ].filter(Boolean).length;
+    if ($("pg-bug-count-pill")) {
+        $("pg-bug-count-pill").textContent = activeBugs === 0
+            ? "Clean Mode (0 Bugs)"
+            : `${activeBugs} Bug(s) Injected`;
+        $("pg-bug-count-pill").className = "pill " + (activeBugs === 0 ? "pill-green" : "pill-amber");
+    }
+
+    if ($("pg-bug-btnid")) { $("pg-bug-btnid").checked = !!st.brokenButtonId; }
+    if ($("pg-bug-math")) { $("pg-bug-math").checked = !!st.wrongCartMath; }
+    if ($("pg-bug-alt")) { $("pg-bug-alt").checked = !!st.missingImageAlt; }
+    if ($("pg-bug-slow")) { $("pg-bug-slow").checked = !!st.slowApiDelay; }
+    if ($("pg-bug-500")) { $("pg-bug-500").checked = !!st.apiCheckout500; }
+
+    const grid = $("pg-missions-grid");
+    if (!grid) { return; }
+    const engNames = {
+        "playwright-ts": "Playwright TS",
+        "cypress-js": "Cypress JS",
+        "pytest-playwright": "Pytest Python",
+        "karate-api": "Karate API",
+        "java-bdd": "Java • BDD"
+    };
+    const missions = st.missions || [];
+    grid.innerHTML = missions.map(m => {
+        const diffCls = m.difficulty === "Beginner" ? "pill-green"
+            : (m.difficulty === "Intermediate" ? "pill-indigo" : "pill-amber");
+        return `<div class="pg-mission-card ${m.completed ? "completed" : ""}">
+            <div>
+                <div class="pg-mission-top">
+                    <span class="pill ${diffCls}">${escapeHtml(m.difficulty)}</span>
+                    <span class="pill pill-muted">${escapeHtml(engNames[m.recommendedEngine] || m.recommendedEngine)}</span>
+                </div>
+                <strong style="font-size:14px;">${escapeHtml(m.title)}</strong>
+                <p class="feature-meta" style="margin:6px 0;">${escapeHtml(m.goal)}</p>
+                <div class="feature-meta" style="margin:0; color:var(--accent-soft, #38bdf8);">Hint: ${escapeHtml(m.bugHint)}</div>
+            </div>
+            <div class="pg-mission-actions">
+                <label class="inline-check" style="margin:0;">
+                    <input type="checkbox" class="pg-mission-check" data-mission-id="${escapeHtml(m.id)}" ${m.completed ? "checked" : ""}>
+                    Done
+                </label>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" class="btn btn-secondary btn-sm pg-load-wb-btn" data-mission-id="${escapeHtml(m.id)}">Load in Workbench</button>
+                    <button type="button" class="btn btn-success btn-sm pg-autopilot-btn" data-mission-id="${escapeHtml(m.id)}">Autopilot &rarr;</button>
+                </div>
+            </div>
+        </div>`;
+    }).join("");
+
+    grid.querySelectorAll(".pg-mission-check").forEach(cb => {
+        cb.addEventListener("change", () => togglePlaygroundMission(cb.dataset.missionId, cb.checked));
+    });
+    grid.querySelectorAll(".pg-load-wb-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const m = missions.find(item => item.id === btn.dataset.missionId);
+            if (m) { loadMissionIntoWorkbench(m, st.practiceUrl); }
+        });
+    });
+    grid.querySelectorAll(".pg-autopilot-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const m = missions.find(item => item.id === btn.dataset.missionId);
+            if (m) { autopilotPlaygroundMission(m, st.practiceUrl); }
+        });
+    });
+}
+
+async function pushPlaygroundBugs() {
+    try {
+        const updated = await fetchJson("/api/playground/state", {
+            method: "POST",
+            body: JSON.stringify({
+                action: "bugs",
+                brokenButtonId: !!($("pg-bug-btnid") && $("pg-bug-btnid").checked),
+                wrongCartMath: !!($("pg-bug-math") && $("pg-bug-math").checked),
+                missingImageAlt: !!($("pg-bug-alt") && $("pg-bug-alt").checked),
+                slowApiDelay: !!($("pg-bug-slow") && $("pg-bug-slow").checked),
+                apiCheckout500: !!($("pg-bug-500") && $("pg-bug-500").checked)
+            })
+        });
+        playgroundStateCache = updated;
+        renderPlaygroundState(updated);
+        reloadPlaygroundIframe();
+        showToast("Updated Playground bug switches and reloaded practice app.");
+    } catch (err) {
+        showToast("Playground update failed: " + err.message, true);
+    }
+}
+
+async function togglePlaygroundMission(missionId, completed) {
+    try {
+        const updated = await fetchJson("/api/playground/state", {
+            method: "POST",
+            body: JSON.stringify({ action: "mission", missionId, completed })
+        });
+        playgroundStateCache = updated;
+        renderPlaygroundState(updated);
+    } catch (err) {
+        showToast("Failed to update mission: " + err.message, true);
+    }
+}
+
+async function resetPlayground() {
+    try {
+        const updated = await fetchJson("/api/playground/state", {
+            method: "POST",
+            body: JSON.stringify({ action: "reset" })
+        });
+        playgroundStateCache = updated;
+        renderPlaygroundState(updated);
+        reloadPlaygroundIframe();
+        showToast("Playground reset: all 5 bugs turned off and mission progress cleared.");
+    } catch (err) {
+        showToast("Reset failed: " + err.message, true);
+    }
+}
+
+function loadMissionIntoWorkbench(mission, practiceUrl) {
+    if ($("story-id")) { $("story-id").value = "TRAIN-" + mission.id; }
+    if ($("story-url")) { $("story-url").value = practiceUrl || (window.location.origin + "/playground"); }
+    if ($("story-stage")) { $("story-stage").value = "ready-for-qa"; }
+    if ($("story-capability")) { $("story-capability").value = "playground"; }
+    if ($("story-input")) { $("story-input").value = mission.acceptanceCriteria || ""; }
+    if ($("autopilot-engine-select") && mission.recommendedEngine) {
+        $("autopilot-engine-select").value = mission.recommendedEngine;
+    }
+    if ($("wb-target-framework") && mission.recommendedEngine) {
+        $("wb-target-framework").value = engineToCodegenFramework(mission.recommendedEngine);
+    }
+    switchTab("workbench");
+    showToast(`Loaded ${mission.title} into Story-to-Gherkin Workbench!`);
+}
+
+function autopilotPlaygroundMission(mission, practiceUrl) {
+    openAutopilotConfigModal({
+        subtitle: `Run ${mission.title} against your local Practice App (${practiceUrl || window.location.origin + "/playground"}).`,
+        defaultEngine: mission.recommendedEngine || "playwright-ts",
+        onConfirm: async ({ engine, analystMode, maxAnalysts }) => {
+            try {
+                const res = await fetchJson("/api/autopilot", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        targetUrl: practiceUrl || (window.location.origin + "/playground"),
+                        story: mission.acceptanceCriteria,
+                        capability: "playground",
+                        storyId: "TRAIN-" + mission.id,
+                        engine,
+                        devContext: "",
+                        scanLivePage: false,
+                        autoRun: true,
+                        analystMode,
+                        maxAnalysts
+                    })
+                });
+                if (res.analysis) {
+                    await renderStoryAnalysisResult(res.analysis);
+                }
+                showToast(`Autopilot launched ${mission.id} on ${res.engine}!`);
+                if ($("run-engine-select")) {
+                    $("run-engine-select").value = res.engine;
+                    document.querySelectorAll("#run-engine-bar .seg-btn").forEach(b => {
+                        b.classList.toggle("active", b.dataset.val === res.engine);
+                    });
+                    syncUnifiedEngineSelector();
+                }
+                if ($("run-tags")) { $("run-tags").value = res.tagFilter || ""; }
+                switchTab("runner");
+                connectRunSseStream();
+                startPollingRun();
+                togglePlaygroundMission(mission.id, true);
+            } catch (err) {
+                showToast("Mission Autopilot failed: " + err.message, true);
+            }
+        }
+    });
+}
+
+async function translatePlaygroundStep() {
+    const step = $("pg-syntax-input") ? $("pg-syntax-input").value.trim() : "";
+    if (!step) { return; }
+    try {
+        const res = await fetchJson("/api/playground/translate", {
+            method: "POST",
+            body: JSON.stringify({ step })
+        });
+        if ($("pg-code-pw")) { $("pg-code-pw").textContent = res.playwrightTs || ""; }
+        if ($("pg-code-cy")) { $("pg-code-cy").textContent = res.cypressJs || ""; }
+        if ($("pg-code-py")) { $("pg-code-py").textContent = res.pytestPy || ""; }
+        if ($("pg-code-java")) { $("pg-code-java").textContent = res.javaBdd || ""; }
+    } catch (err) {
+        showToast("Translate failed: " + err.message, true);
+    }
 }
 
 function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {

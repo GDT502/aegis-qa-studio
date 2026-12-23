@@ -50,7 +50,7 @@ public final class StudioSelfTestAnalyst {
 
     private static final List<String> EXPECTED_TABS = List.of(
             "workbench", "coverage", "runner", "canvas", "testdata",
-            "triage", "insights", "performance", "reporting", "labs"
+            "triage", "insights", "performance", "reporting", "labs", "playground"
     );
 
     private static final HttpClient LOOPBACK_HTTP = HttpClient.newBuilder()
@@ -224,7 +224,7 @@ public final class StudioSelfTestAnalyst {
             return CheckOutcome.pass("Verified all " + REQUIRED_ASSETS.size() + " static web assets.");
         }));
 
-        tasks.add(new CheckTask("Studio UI & Assets", "All 10 sidebar tabs wired to matching panels", () -> {
+        tasks.add(new CheckTask("Studio UI & Assets", "All 11 sidebar tabs wired to matching panels", () -> {
             String html = readClasspathText("/webapp/index.html");
             List<String> broken = new ArrayList<>();
             for (String tab : EXPECTED_TABS) {

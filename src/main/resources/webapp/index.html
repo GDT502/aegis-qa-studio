@@ -96,6 +96,14 @@
             </button>
 
             <div class="nav-section-label">Labs</div>
+            <button class="nav-item tab" data-tab="playground" role="tab" data-title="QA Training Playground — Practice App, Bug Drills & Missions">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                </span>
+                <span class="nav-label">Training Playground</span>
+                <span id="nav-badge-playground" class="nav-badge nav-badge-cyan">0/6</span>
+            </button>
+
             <button class="nav-item tab" data-tab="labs" role="tab" data-title="QA Labs — Recorder, Chaos, OWASP, Mutation & Contracts">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
@@ -1846,6 +1854,143 @@ STORY-302: As a shopper..."></textarea>
                 </div>
             </section>
 
+            <!-- TAB 11: QA TRAINING PLAYGROUND -->
+            <section id="tab-playground" class="tab-panel">
+                <div class="card">
+                    <div class="card-header" style="margin-bottom:8px;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <h2 style="margin:0;">QA Training Playground</h2>
+                                <span id="pg-progress-pill" class="pill pill-indigo">0 / 6 Missions Completed</span>
+                                <span id="pg-bug-count-pill" class="pill pill-green">Clean Mode (0 Bugs)</span>
+                            </div>
+                            <p class="subtitle" style="margin:4px 0 0;">
+                                Practice writing Gherkin, testing UI &amp; REST APIs, injecting live bugs, and comparing Playwright, Cypress, Pytest &amp; Java BDD — 100% offline.
+                            </p>
+                        </div>
+                        <div class="header-controls">
+                            <a id="pg-open-app-link" href="/playground" target="_blank" class="btn btn-secondary btn-sm">Open Practice App &#8599;</a>
+                            <button id="pg-reset-btn" type="button" class="btn btn-danger btn-sm">Reset Playground</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- LIVE PRACTICE APP + BUG INJECTION LAB -->
+                <div class="grid-two" style="margin-top:14px;">
+                    <div class="card">
+                        <div class="card-header" style="margin-bottom:8px;">
+                            <div>
+                                <h3 style="margin:0;">Embedded Practice Web App</h3>
+                                <div class="feature-meta" style="margin:2px 0 0;">
+                                    Target URL: <code id="pg-app-url-code">http://localhost:8080/playground</code> &bull; Login: <code>trainee</code> / <code>practice123</code>
+                                </div>
+                            </div>
+                            <button id="pg-reload-iframe-btn" type="button" class="btn btn-secondary btn-sm">Reload App</button>
+                        </div>
+                        <iframe id="pg-app-iframe" src="/playground" class="pg-app-iframe" title="Aegis Training Store Practice App"></iframe>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header" style="margin-bottom:8px;">
+                            <div>
+                                <h3 style="margin:0;">Instructor Bug Injection Lab</h3>
+                                <p class="feature-meta" style="margin:2px 0 0;">Toggle real defects on the practice app &amp; API to test whether your automation catches them.</p>
+                            </div>
+                        </div>
+                        <div class="pg-bug-list">
+                            <label class="pg-bug-item">
+                                <input id="pg-bug-btnid" type="checkbox">
+                                <div>
+                                    <strong>Bug #1: Rename Sign-In Button ID &amp; data-test</strong>
+                                    <div class="feature-meta" style="margin:2px 0 0;">Changes <code>#sign-in-btn</code> to <code>#legacy-sign-in-v2</code>. Tests resilient locators (Mission 5).</div>
+                                </div>
+                            </label>
+                            <label class="pg-bug-item">
+                                <input id="pg-bug-math" type="checkbox">
+                                <div>
+                                    <strong>Bug #2: Wrong Cart Total (+$900 Overcharge)</strong>
+                                    <div class="feature-meta" style="margin:2px 0 0;">Corrupts checkout math so <code>$99.00</code> becomes <code>$999.00</code>. Catch it in Mission 3!</div>
+                                </div>
+                            </label>
+                            <label class="pg-bug-item">
+                                <input id="pg-bug-alt" type="checkbox">
+                                <div>
+                                    <strong>Bug #3: Strip Product Image Alt Text (WCAG)</strong>
+                                    <div class="feature-meta" style="margin:2px 0 0;">Removes <code>alt</code> attributes from catalog images to trigger accessibility audit warnings.</div>
+                                </div>
+                            </label>
+                            <label class="pg-bug-item">
+                                <input id="pg-bug-slow" type="checkbox">
+                                <div>
+                                    <strong>Bug #4: Inject 1.8s API Latency Spike</strong>
+                                    <div class="feature-meta" style="margin:2px 0 0;">Slows <code>/api/playground/products</code> by 1800 ms to breach the 1000 ms SLA in Mission 6.</div>
+                                </div>
+                            </label>
+                            <label class="pg-bug-item">
+                                <input id="pg-bug-500" type="checkbox">
+                                <div>
+                                    <strong>Bug #5: Checkout Order API Returns HTTP 500</strong>
+                                    <div class="feature-meta" style="margin:2px 0 0;">Makes <code>POST /api/playground/orders</code> fail with HTTP 500 Internal Server Error.</div>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 6 GUIDED TRAINING MISSIONS -->
+                <div class="card" style="margin-top:14px;">
+                    <div class="card-header" style="margin-bottom:10px;">
+                        <div>
+                            <h3 style="margin:0;">Guided QA Training Missions (Beginner &rarr; Advanced)</h3>
+                            <p class="feature-meta" style="margin:2px 0 0;">Load any mission into Story-to-Gherkin to edit its ACs, or click Autopilot to pick an engine &amp; clones and run it live against your local practice app.</p>
+                        </div>
+                    </div>
+                    <div id="pg-missions-grid" class="pg-missions-grid"></div>
+                </div>
+
+                <!-- SIDE-BY-SIDE SYNTAX TRANSLATOR -->
+                <div class="card" style="margin-top:14px;">
+                    <div class="card-header" style="margin-bottom:10px;">
+                        <div>
+                            <h3 style="margin:0;">Learn Automation Syntax — Live 4-Engine Translator</h3>
+                            <p class="feature-meta" style="margin:2px 0 0;">Type any plain-English Gherkin step and compare how Playwright TS, Cypress JS, Pytest Python &amp; Java BDD express it.</p>
+                        </div>
+                        <div class="sample-chips">
+                            <button type="button" class="chip pg-sample-step" data-step="When I enter &quot;trainee&quot; into &quot;Username&quot;">Login Input</button>
+                            <button type="button" class="chip pg-sample-step" data-step="When I click &quot;Sign In&quot;">Click Button</button>
+                            <button type="button" class="chip pg-sample-step" data-step="When I select &quot;Books&quot; from &quot;Category&quot;">Dropdown</button>
+                            <button type="button" class="chip pg-sample-step" data-step="Then I should see &quot;Order Confirmed&quot;">Assert Text</button>
+                            <button type="button" class="chip pg-sample-step" data-step="When the API client sends a GET request to &quot;http://localhost:8080/api/playground/products&quot;">API GET</button>
+                        </div>
+                    </div>
+                    <div class="form-row" style="align-items:end; margin-bottom:12px;">
+                        <div class="field" style="flex:3; margin-bottom:0;">
+                            <label for="pg-syntax-input">Plain-English Gherkin Step</label>
+                            <input id="pg-syntax-input" type="text" value="When I click &quot;Sign In&quot;" placeholder='e.g. When I enter "trainee" into "Username"'>
+                        </div>
+                        <button id="pg-translate-btn" type="button" class="btn btn-primary btn-sm" style="height:38px;">Translate Step</button>
+                    </div>
+                    <div class="pg-syntax-grid">
+                        <div class="pg-code-card">
+                            <div class="pg-code-head"><strong>TypeScript &bull; Playwright</strong><span class="pill pill-indigo">.spec.ts</span></div>
+                            <pre id="pg-code-pw" class="pg-code-pre"></pre>
+                        </div>
+                        <div class="pg-code-card">
+                            <div class="pg-code-head"><strong>JavaScript &bull; Cypress</strong><span class="pill pill-green">.cy.js</span></div>
+                            <pre id="pg-code-cy" class="pg-code-pre"></pre>
+                        </div>
+                        <div class="pg-code-card">
+                            <div class="pg-code-head"><strong>Python &bull; Pytest + Playwright</strong><span class="pill pill-amber">test_*.py</span></div>
+                            <pre id="pg-code-py" class="pg-code-pre"></pre>
+                        </div>
+                        <div class="pg-code-card">
+                            <div class="pg-code-head"><strong>Java &bull; BDD</strong><span class="pill pill-muted">Steps.java</span></div>
+                            <pre id="pg-code-java" class="pg-code-pre"></pre>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- STARTUP SELF-TEST DASHBOARD (ONLY LEFT SIDEBAR VISIBLE) -->
             <section id="tab-selftest" class="tab-panel">
                 <div class="std-wrap">
@@ -1863,10 +2008,30 @@ STORY-302: As a shopper..."></textarea>
                             <div class="header-controls">
                                 <span id="std-user-pill" class="pill pill-indigo">Signed in</span>
                                 <button id="std-rerun-btn" type="button" class="btn btn-secondary btn-sm">Re-Run Self-Test</button>
+                                <button id="std-open-playground-btn" type="button" class="btn btn-success btn-sm">Training Playground</button>
                                 <button id="std-enter-workbench-btn" type="button" class="btn btn-primary btn-sm">Open Story-to-Gherkin &rarr;</button>
                             </div>
                         </div>
                         <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
+                    </div>
+
+                    <!-- TRAINING PLAYGROUND QUICK LAUNCH CARD -->
+                    <div id="std-playground-card" class="card std-pg-banner" style="margin-top:14px;">
+                        <div class="card-header" style="margin-bottom:0;">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                    <h2 style="margin:0; font-size:16px;">QA Training Playground &amp; Practice Sandbox</h2>
+                                    <span id="std-pg-progress-pill" class="pill pill-indigo">0 / 6 Missions</span>
+                                </div>
+                                <p class="feature-meta" style="margin:4px 0 0;">
+                                    Hands-on offline practice store &amp; REST API with 5 live bug-injection switches, 6 guided missions, and a 4-language syntax translator.
+                                </p>
+                            </div>
+                            <div class="header-controls">
+                                <a id="std-pg-open-app-link" href="/playground" target="_blank" class="btn btn-secondary btn-sm">Practice App &#8599;</a>
+                                <button id="std-pg-launch-btn" type="button" class="btn btn-success btn-sm">Launch Training Playground &rarr;</button>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- WORKSPACE QUICK RESET & BACKUP CONTROLS -->

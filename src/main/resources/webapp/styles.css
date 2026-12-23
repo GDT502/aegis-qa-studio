@@ -2585,4 +2585,123 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     justify-content: flex-end;
 }
 
+/* === QA TRAINING PLAYGROUND === */
+.std-pg-banner {
+    border-left: 4px solid #22c55e;
+    background: linear-gradient(135deg, rgba(34, 197, 94, 0.08), rgba(6, 182, 212, 0.06)), var(--surface);
+}
+
+.pg-app-iframe {
+    width: 100%;
+    height: 430px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #0f172a;
+}
+
+.pg-bug-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pg-bug-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft, #0f172a);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pg-bug-item:hover {
+    border-color: rgba(245, 158, 11, 0.55);
+}
+
+.pg-bug-item input[type="checkbox"] {
+    width: 17px;
+    height: 17px;
+    margin-top: 2px;
+    accent-color: #f59e0b;
+    flex-shrink: 0;
+}
+
+.pg-missions-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 12px;
+}
+
+.pg-mission-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg-soft, #0f172a);
+    transition: border-color 0.15s ease;
+}
+
+.pg-mission-card.completed {
+    border-color: rgba(34, 197, 94, 0.65);
+    box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.25);
+}
+
+.pg-mission-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.pg-mission-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+
+.pg-syntax-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+}
+
+.pg-code-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg-soft, #0f172a);
+    overflow: hidden;
+}
+
+.pg-code-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+}
+
+.pg-code-pre {
+    margin: 0;
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    min-height: 76px;
+}
+
 

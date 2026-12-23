@@ -107,6 +107,7 @@ public final class TestAnalystApp {
     private final CloudDeploymentPackService cloudDeploymentPack;
     private final PolyglotTestRunnerService polyglotRunner;
     private final WorkspaceResetService resetService;
+    private final TrainingPlaygroundService playgroundService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -138,6 +139,7 @@ public final class TestAnalystApp {
         this.cloudDeploymentPack = new CloudDeploymentPackService(this.projectRoot);
         this.polyglotRunner = new PolyglotTestRunnerService(this.projectRoot);
         this.resetService = new WorkspaceResetService(this.projectRoot);
+        this.playgroundService = new TrainingPlaygroundService();
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -177,6 +179,11 @@ public final class TestAnalystApp {
         server.createContext("/api/auth/logout", this::handleAuthLogout);
         server.createContext("/api/auth/session", this::handleAuthSession);
         server.createContext("/api/workspace/reset", this::handleWorkspaceReset);
+        server.createContext("/playground", this::handlePlaygroundPage);
+        server.createContext("/api/playground/state", this::handlePlaygroundState);
+        server.createContext("/api/playground/translate", this::handlePlaygroundTranslate);
+        server.createContext("/api/playground/products", this::handlePlaygroundProducts);
+        server.createContext("/api/playground/orders", this::handlePlaygroundOrders);
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
         server.createContext("/api/autopilot/batch", this::handleAutopilotBatch);
@@ -1526,6 +1533,123 @@ public final class TestAnalystApp {
         }
     }
 
+    private void handlePlaygroundPage(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendText(exchange, 200, "text/html; charset=UTF-8", playgroundService.renderPracticeAppHtml());
+    }
+
+    private void handlePlaygroundState(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        String origin = resolveOriginUrl(exchange);
+        if ("GET".equalsIgnoreCase(method)) {
+            sendJson(exchange, 200, playgroundService.state(origin));
+            return;
+        }
+        if (!"POST".equalsIgnoreCase(method)) {
+            sendJson(exchange, 405, Map.of("error", "Method not allowed"));
+            return;
+        }
+        try {
+            PlaygroundActionRequest req = readJson(exchange, PlaygroundActionRequest.class);
+            String action = req.action() == null ? "bugs" : req.action().trim().toLowerCase(Locale.ROOT);
+            TrainingPlaygroundService.PlaygroundState updated = switch (action) {
+                case "reset" -> playgroundService.resetAll(origin);
+                case "mission" -> playgroundService.toggleMission(
+                        req.missionId(), Boolean.TRUE.equals(req.completed()), origin);
+                default -> playgroundService.updateBugs(
+                        req.brokenButtonId(),
+                        req.wrongCartMath(),
+                        req.missingImageAlt(),
+                        req.slowApiDelay(),
+                        req.apiCheckout500(),
+                        origin);
+            };
+            sendJson(exchange, 200, updated);
+        } catch (IllegalArgumentException | JsonParseException ex) {
+            sendJson(exchange, 400, Map.of("error", ex.getMessage()));
+        }
+    }
+
+    private void handlePlaygroundTranslate(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            PlaygroundTranslateRequest req = readJson(exchange, PlaygroundTranslateRequest.class);
+            sendJson(exchange, 200, TrainingPlaygroundService.translateSampleStep(req.step()));
+        } catch (IllegalArgumentException | JsonParseException ex) {
+            sendJson(exchange, 400, Map.of("error", ex.getMessage()));
+        }
+    }
+
+    private void handlePlaygroundProducts(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        if (playgroundService.isSlowApiDelay()) {
+            try {
+                Thread.sleep(1800L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        String path = exchange.getRequestURI().getPath();
+        String prefix = "/api/playground/products/";
+        if (path.startsWith(prefix) && path.length() > prefix.length()) {
+            String rawId = path.substring(prefix.length()).trim();
+            try {
+                int id = Integer.parseInt(rawId);
+                Map<String, Object> item = playgroundService.findProductById(id);
+                if (item == null) {
+                    sendJson(exchange, 404, Map.of("error", "Product not found", "id", id));
+                } else {
+                    sendJson(exchange, 200, item);
+                }
+            } catch (NumberFormatException nfe) {
+                sendJson(exchange, 400, Map.of("error", "Invalid product id: " + rawId));
+            }
+            return;
+        }
+        sendJson(exchange, 200, Map.of(
+                "store", "Aegis Training Store",
+                "count", playgroundService.productsCatalog().size(),
+                "products", playgroundService.productsCatalog()
+        ));
+    }
+
+    private void handlePlaygroundOrders(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        if (playgroundService.isSlowApiDelay()) {
+            try {
+                Thread.sleep(1800L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        if (playgroundService.isApiCheckout500()) {
+            sendJson(exchange, 500, Map.of(
+                    "error", "Injected 500 Internal Server Error on Checkout API",
+                    "bugFlag", "apiCheckout500"));
+            return;
+        }
+        sendJson(exchange, 201, Map.of(
+                "orderId", "ORD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT),
+                "status", "CONFIRMED"));
+    }
+
+    private String resolveOriginUrl(HttpExchange exchange) {
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        if (host != null && !host.isBlank()) {
+            return "http://" + host.trim();
+        }
+        int bound = server != null ? server.getAddress().getPort() : DEFAULT_PORT;
+        return "http://localhost:" + bound;
+    }
+
     private void handleStaticWebApp(HttpExchange exchange) throws IOException {
         if (!requireMethod(exchange, "GET")) {
             return;
@@ -1804,5 +1928,19 @@ public final class TestAnalystApp {
     }
 
     private record WorkspaceResetRequest(String action) {
+    }
+
+    private record PlaygroundActionRequest(
+            String action,
+            Boolean brokenButtonId,
+            Boolean wrongCartMath,
+            Boolean missingImageAlt,
+            Boolean slowApiDelay,
+            Boolean apiCheckout500,
+            String missionId,
+            Boolean completed) {
+    }
+
+    private record PlaygroundTranslateRequest(String step) {
     }
 }
