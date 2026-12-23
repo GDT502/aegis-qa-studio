@@ -191,22 +191,23 @@ public final class BrowserRecorderService {
         for (RecordedAction act : steps) {
             String keyword = firstGiven ? "Given" : "When";
             firstGiven = false;
-            String label = cleanLabel(act.label(), act.selector());
+            String sel = (act.selector() != null && !act.selector().isBlank())
+                    ? act.selector() : cleanLabel(act.label(), act.selector());
             switch (act.action().toUpperCase(Locale.ROOT)) {
                 case "NAVIGATE" -> sb.append("    ").append(keyword)
-                        .append(" Sarah navigates to \"").append(act.url()).append("\"\n");
+                        .append(" Sarah opens recorded URL \"").append(act.url()).append("\"\n");
                 case "TYPE" -> sb.append("    ").append(keyword)
-                        .append(" she enters \"").append(escapeQuotes(act.value()))
-                        .append("\" into \"").append(escapeQuotes(label)).append("\"\n");
+                        .append(" she types \"").append(escapeQuotes(act.value()))
+                        .append("\" into recorded selector \"").append(escapeQuotes(sel)).append("\"\n");
                 case "SELECT" -> sb.append("    ").append(keyword)
                         .append(" she selects \"").append(escapeQuotes(act.value()))
-                        .append("\" from \"").append(escapeQuotes(label)).append("\"\n");
+                        .append("\" in recorded selector \"").append(escapeQuotes(sel)).append("\"\n");
                 default -> sb.append("    ").append(keyword)
-                        .append(" she clicks \"").append(escapeQuotes(label)).append("\"\n");
+                        .append(" she clicks recorded selector \"").append(escapeQuotes(sel)).append("\"\n");
             }
         }
         String lastUrl = steps.get(steps.size() - 1).url();
-        sb.append("    Then the page URL should contain \"")
+        sb.append("    Then the recorded browser URL should contain \"")
                 .append(shortPathOrHost(lastUrl)).append("\"\n");
         return sb.toString();
     }
