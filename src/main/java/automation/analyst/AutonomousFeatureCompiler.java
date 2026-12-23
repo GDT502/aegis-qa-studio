@@ -1466,47 +1466,48 @@ public final class AutonomousFeatureCompiler {
             async function smartFill(page: Page, field: string, value: string) {
               const sl = slugOf(field);
               const safe = field.replace(/"/g, '');
-              const tries = [
-                page.locator(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`),
-                page.locator(`[name="${sl}" i], [name*="${sl}" i]`),
-                page.getByLabel(field, { exact: false }),
-                page.getByPlaceholder(field, { exact: false }),
-                page.locator(`[aria-label*="${safe}" i]`),
-              ];
-              for (const loc of tries) {
-                if (await loc.first().count() > 0) { await loc.first().fill(value); return; }
+              const primary = page.locator(
+                `input[data-test="${sl}"], textarea[data-test="${sl}"], input#${sl}, textarea#${sl}, `
+                + `input[data-testid="${sl}"], input[name="${sl}" i], textarea[name="${sl}" i]`)
+                .or(page.getByLabel(field, { exact: false }))
+                .or(page.getByPlaceholder(field, { exact: false }))
+                .or(page.locator(`input[aria-label*="${safe}" i], textarea[aria-label*="${safe}" i]`))
+                .or(page.locator(`input[name*="${sl}" i], textarea[name*="${sl}" i]`));
+              try {
+                await primary.first().waitFor({ state: 'visible', timeout: 5000 });
+                await primary.first().fill(value);
+                return;
+              } catch {
+                await page.locator('input, textarea').first().fill(value);
               }
-              await page.locator('input, textarea').first().fill(value);
             }
             async function smartSelect(page: Page, field: string, option: string) {
               const sl = slugOf(field);
               const safe = field.replace(/"/g, '');
-              const tries = field ? [
-                page.locator(`select[data-test="${sl}"], select#${sl}, select[name*="${sl}" i]`),
-                page.getByLabel(field, { exact: false }),
-                page.locator(`select[aria-label*="${safe}" i]`),
-                page.locator('select'),
-              ] : [page.locator('select')];
-              for (const loc of tries) {
-                if (await loc.first().count() > 0) {
-                  try { await loc.first().selectOption({ label: option }); }
-                  catch { await loc.first().selectOption(option); }
-                  return;
-                }
-              }
+              const loc = field
+                ? page.locator(`select[data-test="${sl}"], select#${sl}, select[name*="${sl}" i]`)
+                    .or(page.getByLabel(field, { exact: false }))
+                    .or(page.locator(`select[aria-label*="${safe}" i]`))
+                    .or(page.locator('select'))
+                : page.locator('select');
+              await loc.first().waitFor({ state: 'visible', timeout: 5000 });
+              try { await loc.first().selectOption({ label: option }); }
+              catch { await loc.first().selectOption(option); }
             }
             async function smartClick(page: Page, target: string) {
               const sl = slugOf(target);
-              const tries = [
-                page.locator(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`),
-                page.getByRole('button', { name: target, exact: false }),
-                page.getByRole('link', { name: target, exact: false }),
-                page.getByText(target, { exact: false }),
-              ];
-              for (const loc of tries) {
-                if (await loc.first().count() > 0) { await loc.first().click(); return; }
+              const clickSel = 'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"]';
+              const primary = page.locator(`button[data-test="${sl}"], a[data-test="${sl}"], button#${sl}, a#${sl}`)
+                .or(page.getByRole('button', { name: target, exact: false }))
+                .or(page.getByRole('link', { name: target, exact: false }))
+                .or(page.locator(clickSel, { hasText: target }));
+              try {
+                await primary.first().waitFor({ state: 'visible', timeout: 5000 });
+                await primary.first().click();
+                return;
+              } catch {
+                await page.getByText(target, { exact: false }).first().click();
               }
-              await page.getByText(target).first().click();
             }
             async function smartSee(page: Page, text: string) {
               await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
@@ -1517,7 +1518,12 @@ public final class AutonomousFeatureCompiler {
             function findInput(doc, field) {
               const sl = slugOf(field);
               const fl = String(field || '').toLowerCase();
-              const d = doc.querySelector(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}, [name="${sl}"]`);
+              const directSel = [
+                `input[data-test="${sl}"]`, `textarea[data-test="${sl}"]`, `select[data-test="${sl}"]`,
+                `input#${sl}`, `textarea#${sl}`, `select#${sl}`,
+                `input[name="${sl}"]`, `textarea[name="${sl}"]`, `select[name="${sl}"]`
+              ].join(', ');
+              const d = doc.querySelector(directSel);
               if (d) return d;
               for (const lbl of Array.from(doc.querySelectorAll('label'))) {
                 if ((lbl.textContent || '').toLowerCase().includes(fl)) {
@@ -1551,9 +1557,19 @@ public final class AutonomousFeatureCompiler {
             }
             function smartClick(target) {
               const sl = slugOf(target);
+              const tl = String(target || '').toLowerCase().trim();
+              const clickSel = 'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"]';
               cy.document().then((doc) => {
-                const d = doc.querySelector(`[data-test="${sl}"], [data-testid="${sl}"], #${sl}`);
-                if (d) { cy.wrap(d).click(); return; }
+                const direct = doc.querySelector(
+                  `button[data-test="${sl}"], a[data-test="${sl}"], button#${sl}, a#${sl}, [data-testid="${sl}"]`);
+                if (direct && direct.tagName !== 'FORM') { cy.wrap(direct).click(); return; }
+                const controls = Array.from(doc.querySelectorAll(clickSel));
+                const match = controls.find((el) => {
+                  const txt = (el.innerText || el.textContent || el.value || el.getAttribute('aria-label') || '')
+                    .toLowerCase().trim();
+                  return txt === tl || txt.includes(tl);
+                });
+                if (match) { cy.wrap(match).click(); return; }
                 cy.contains(target).click();
               });
             }
@@ -1575,49 +1591,51 @@ public final class AutonomousFeatureCompiler {
             def _smart_fill(page: Page, field: str, value: str) -> None:
                 sl = _slug_of(field)
                 safe = field.replace('"', '')
-                tries = [
-                    page.locator(f'[data-test="{sl}"], [data-testid="{sl}"], #{sl}'),
-                    page.locator(f'[name="{sl}" i], [name*="{sl}" i]'),
-                    page.get_by_label(field, exact=False),
-                    page.get_by_placeholder(field, exact=False),
-                    page.locator(f'[aria-label*="{safe}" i]'),
-                ]
-                for loc in tries:
-                    if loc.first.count() > 0:
-                        loc.first.fill(value)
-                        return
-                page.locator('input, textarea').first.fill(value)
+                primary = (
+                    page.locator(
+                        f'input[data-test="{sl}"], textarea[data-test="{sl}"], input#{sl}, textarea#{sl}, '
+                        f'input[data-testid="{sl}"], input[name="{sl}" i], textarea[name="{sl}" i]'
+                    )
+                    .or_(page.get_by_label(field, exact=False))
+                    .or_(page.get_by_placeholder(field, exact=False))
+                    .or_(page.locator(f'input[aria-label*="{safe}" i], textarea[aria-label*="{safe}" i]'))
+                    .or_(page.locator(f'input[name*="{sl}" i], textarea[name*="{sl}" i]'))
+                )
+                try:
+                    primary.first.wait_for(state='visible', timeout=5000)
+                    primary.first.fill(value)
+                except Exception:
+                    page.locator('input, textarea').first.fill(value)
 
             def _smart_select(page: Page, field: str, option: str) -> None:
                 sl = _slug_of(field)
                 safe = field.replace('"', '')
-                tries = [
-                    page.locator(f'select[data-test="{sl}"], select#{sl}, select[name*="{sl}" i]'),
-                    page.get_by_label(field, exact=False),
-                    page.locator(f'select[aria-label*="{safe}" i]'),
-                    page.locator('select'),
-                ] if field else [page.locator('select')]
-                for loc in tries:
-                    if loc.first.count() > 0:
-                        try:
-                            loc.first.select_option(label=option)
-                        except Exception:
-                            loc.first.select_option(option)
-                        return
+                loc = (
+                    page.locator(f'select[data-test="{sl}"], select#{sl}, select[name*="{sl}" i]')
+                    .or_(page.get_by_label(field, exact=False))
+                    .or_(page.locator(f'select[aria-label*="{safe}" i]'))
+                    .or_(page.locator('select'))
+                ) if field else page.locator('select')
+                loc.first.wait_for(state='visible', timeout=5000)
+                try:
+                    loc.first.select_option(label=option)
+                except Exception:
+                    loc.first.select_option(option)
 
             def _smart_click(page: Page, target: str) -> None:
                 sl = _slug_of(target)
-                tries = [
-                    page.locator(f'[data-test="{sl}"], [data-testid="{sl}"], #{sl}'),
-                    page.get_by_role('button', name=target, exact=False),
-                    page.get_by_role('link', name=target, exact=False),
-                    page.get_by_text(target, exact=False),
-                ]
-                for loc in tries:
-                    if loc.first.count() > 0:
-                        loc.first.click()
-                        return
-                page.get_by_text(target).first.click()
+                click_sel = 'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"]'
+                primary = (
+                    page.locator(f'button[data-test="{sl}"], a[data-test="{sl}"], button#{sl}, a#{sl}')
+                    .or_(page.get_by_role('button', name=target, exact=False))
+                    .or_(page.get_by_role('link', name=target, exact=False))
+                    .or_(page.locator(click_sel, has_text=target))
+                )
+                try:
+                    primary.first.wait_for(state='visible', timeout=5000)
+                    primary.first.click()
+                except Exception:
+                    page.get_by_text(target, exact=False).first.click()
 
             def _smart_see(page: Page, text: str) -> None:
                 expect(page.get_by_text(text, exact=False).first).to_be_visible()
