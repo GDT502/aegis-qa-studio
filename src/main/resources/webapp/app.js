@@ -1450,6 +1450,21 @@ function initThemeAndSidebar() {
 
     const collapseBtn = $("sidebar-collapse-btn");
     const sidebar = $("studio-sidebar");
+    const resizer = $("sidebar-resizer");
+
+    const applySidebarWidth = (px) => {
+        if (!sidebar) { return; }
+        const clamped = Math.max(200, Math.min(380, Math.round(px)));
+        sidebar.style.width = clamped + "px";
+        sidebar.style.flexBasis = clamped + "px";
+        localStorage.setItem("studio-sidebar-width", String(clamped));
+    };
+
+    const savedWidth = Number(localStorage.getItem("studio-sidebar-width") || "0");
+    if (sidebar && savedWidth >= 200 && savedWidth <= 380) {
+        applySidebarWidth(savedWidth);
+    }
+
     if (collapseBtn && sidebar) {
         collapseBtn.addEventListener("click", () => {
             const collapsed = sidebar.classList.toggle("collapsed");
@@ -1457,6 +1472,44 @@ function initThemeAndSidebar() {
             if (window.SerenityNodeCanvas) {
                 setTimeout(() => window.SerenityNodeCanvas.redraw(), 220);
             }
+        });
+    }
+
+    if (resizer && sidebar) {
+        resizer.addEventListener("mousedown", e => {
+            e.preventDefault();
+            resizer.classList.add("dragging");
+            document.body.classList.add("resizing-sidebar");
+            const onMove = ev => {
+                if (ev.clientX < 115) {
+                    if (!sidebar.classList.contains("collapsed")) {
+                        sidebar.classList.add("collapsed");
+                        if (collapseBtn) { collapseBtn.innerHTML = "&#187;"; }
+                    }
+                    return;
+                }
+                if (sidebar.classList.contains("collapsed")) {
+                    sidebar.classList.remove("collapsed");
+                    if (collapseBtn) { collapseBtn.innerHTML = "&#171;"; }
+                }
+                applySidebarWidth(ev.clientX);
+            };
+            const onUp = () => {
+                resizer.classList.remove("dragging");
+                document.body.classList.remove("resizing-sidebar");
+                window.removeEventListener("mousemove", onMove);
+                window.removeEventListener("mouseup", onUp);
+                if (window.SerenityNodeCanvas) {
+                    setTimeout(() => window.SerenityNodeCanvas.redraw(), 80);
+                }
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+        });
+        resizer.addEventListener("dblclick", () => {
+            sidebar.classList.remove("collapsed");
+            if (collapseBtn) { collapseBtn.innerHTML = "&#171;"; }
+            applySidebarWidth(248);
         });
     }
 
@@ -4914,6 +4967,15 @@ function bindEvents() {
     if ($("std-restore-backup-btn")) {
         $("std-restore-backup-btn").addEventListener("click", () => executeWorkspaceReset("restore"));
     }
+    document.querySelectorAll("#std-filter-pills .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => setStdStatusFilter(btn.dataset.stdFilter || "ALL"));
+    });
+    if ($("std-check-search")) {
+        $("std-check-search").addEventListener("input", () => renderStartupSelfTestSuites());
+    }
+    if ($("std-copy-report-btn")) {
+        $("std-copy-report-btn").addEventListener("click", copyStartupSelfTestReport);
+    }
 }
 
 /* === QA CONFIGURATION PRESETS === */
@@ -5625,8 +5687,120 @@ async function translatePlaygroundStep() {
     }
 }
 
+let lastStartupSelfTestReport = null;
+let stdStatusFilter = "ALL";
+
+function setStdStatusFilter(status) {
+    stdStatusFilter = status || "ALL";
+    document.querySelectorAll("#std-filter-pills .seg-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.stdFilter === stdStatusFilter);
+    });
+    renderStartupSelfTestSuites();
+}
+
+function buildSelfTestCheckTooltip(check) {
+    const st = (check.status || "").toUpperCase();
+    const text = `${check.name || ""} ${check.detail || ""}`.toLowerCase();
+    if (st === "PASS") {
+        return "PASS: Verified working properly with zero issues detected.";
+    }
+    if (st === "WARN") {
+        let hint = "Safe to continue — this is an informational note, not an error.";
+        if (text.includes("clean-slate")) {
+            hint = "Clean-slate workspace is empty by design. Import stories, launch a Playground mission, or click Restore Backup below.";
+        } else if (text.includes("gemini_api_key") || text.includes("local mode")) {
+            hint = "Optional: export GEMINI_API_KEY to enable cloud Gemini AI, or keep running 100% free locally.";
+        } else if (text.includes("report") || text.includes("run any suite")) {
+            hint = "Run any test suite once (or click Autopilot on a Playground mission) to generate fresh interactive HTML reports.";
+        } else if (text.includes("selfhealing") || text.includes("demo locator")) {
+            hint = "Expected if SelfHealingSteps.java was patched or flushed during a workspace reset.";
+        }
+        return `WARN (Non-blocking): ${hint}`;
+    }
+    return `FAIL (Action Required): ${check.detail || "Check failed — review the detail and re-run Self-Test after fixing."}`;
+}
+
+async function copyStartupSelfTestReport() {
+    if (!lastStartupSelfTestReport) {
+        showToast("No Self-Test report loaded yet.", true);
+        return;
+    }
+    const r = lastStartupSelfTestReport;
+    const lines = [
+        `Aegis QA Studio Self-Test Report — ${r.overallVerdict}`,
+        r.summary,
+        ""
+    ].concat((r.checks || []).map(c => `[${c.status}] (${c.durationMs}ms) ${c.suite} :: ${c.name} — ${c.detail}`));
+    try {
+        await navigator.clipboard.writeText(lines.join("\n"));
+        showToast("Copied full Self-Test diagnostic report to clipboard.");
+    } catch {
+        showToast("Could not access clipboard.", true);
+    }
+}
+
+function renderStartupSelfTestSuites() {
+    const grid = $("std-suites-grid");
+    if (!grid || !lastStartupSelfTestReport) { return; }
+    const query = ($("std-check-search") ? $("std-check-search").value : "").trim().toLowerCase();
+    const checks = (lastStartupSelfTestReport.checks || []).filter(c => {
+        if (stdStatusFilter !== "ALL" && c.status !== stdStatusFilter) {
+            return false;
+        }
+        if (query) {
+            const hay = `${c.suite} ${c.name} ${c.detail} ${c.status}`.toLowerCase();
+            if (!hay.includes(query)) { return false; }
+        }
+        return true;
+    });
+    if (!checks.length) {
+        grid.innerHTML = `<div class="card" style="grid-column:1/-1; text-align:center; padding:24px;">
+            <strong>No diagnostic checks match this filter.</strong>
+            <div class="feature-meta" style="margin-top:4px;">Switch filter back to All or clear your search term.</div>
+        </div>`;
+        return;
+    }
+    const bySuite = new Map();
+    checks.forEach(c => {
+        if (!bySuite.has(c.suite)) { bySuite.set(c.suite, []); }
+        bySuite.get(c.suite).push(c);
+    });
+    grid.innerHTML = Array.from(bySuite.entries()).map(([suite, items]) => {
+        const passCount = items.filter(c => c.status === "PASS").length;
+        const warnCount = items.filter(c => c.status === "WARN").length;
+        const failCount = items.filter(c => c.status === "FAIL").length;
+        const badgeText = failCount > 0
+            ? `${failCount} Failed`
+            : (warnCount > 0 ? `${passCount}/${items.length} Pass • ${warnCount} Warn` : `${passCount}/${items.length} Passed`);
+        const badgeCls = failCount > 0 ? "pill-red" : (warnCount > 0 ? "pill-amber" : "pill-indigo");
+        const rows = items.map(c => {
+            const pCls = c.status === "PASS" ? "pill-green"
+                : (c.status === "WARN" ? "pill-amber" : "pill-red");
+            const tip = buildSelfTestCheckTooltip(c);
+            return `<div class="std-check-row">
+                <div>
+                    <strong>${escapeHtml(c.name)}</strong>
+                    <div class="feature-meta" style="margin:2px 0 0;">${escapeHtml(c.detail)}</div>
+                </div>
+                <div style="text-align:right; white-space:nowrap;">
+                    <span class="pill ${pCls} std-tip-badge" tabindex="0" data-tooltip="${escapeHtml(tip)}">${escapeHtml(c.status)} &#9432;</span>
+                    <div class="feature-meta" style="margin:2px 0 0;">${c.durationMs} ms</div>
+                </div>
+            </div>`;
+        }).join("");
+        return `<div class="card">
+            <div class="card-header" style="margin-bottom:8px;">
+                <h3 style="margin:0;">${escapeHtml(suite)}</h3>
+                <span class="pill ${badgeCls}">${badgeText}</span>
+            </div>
+            ${rows}
+        </div>`;
+    }).join("");
+}
+
 function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {
     if (!report) { return; }
+    lastStartupSelfTestReport = report;
     const pill = $("std-verdict-pill");
     if (pill) {
         pill.textContent = report.overallVerdict || "ALL GREEN";
@@ -5635,51 +5809,35 @@ function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {
     }
     if ($("std-summary-text")) {
         $("std-summary-text").textContent = report.summary
-            + " Select any workspace module from the left-hand menu whenever you are ready.";
+            + " Hover over any PASS, WARN, or FAIL badge for guidance, or use the filter tools below.";
     }
     if ($("std-user-pill") && userInfo) {
         $("std-user-pill").textContent = `Signed in as ${userInfo.displayName || userInfo.username}`;
     }
     if ($("std-kpi-row")) {
         $("std-kpi-row").innerHTML = `
-            <div class="chaos-kpi"><strong>${report.totalChecks}</strong><span>Total Diagnostics</span></div>
-            <div class="chaos-kpi"><strong style="color:#22c55e;">${report.passed}</strong><span>Checks Passed</span></div>
-            <div class="chaos-kpi"><strong style="color:${report.failed ? "#ef4444" : "#22c55e"};">${report.failed}</strong><span>Failures</span></div>
-            <div class="chaos-kpi"><strong style="color:#38bdf8;">${report.totalDurationMs} ms</strong><span>Boot Audit Time</span></div>
+            <div class="chaos-kpi std-kpi-clickable" data-kpi-filter="ALL" title="Show all diagnostic checks"><strong>${report.totalChecks}</strong><span>Total Diagnostics</span></div>
+            <div class="chaos-kpi std-kpi-clickable" data-kpi-filter="PASS" title="Filter to verified PASS checks"><strong style="color:#22c55e;">${report.passed}</strong><span>Checks Passed</span></div>
+            <div class="chaos-kpi std-kpi-clickable" data-kpi-filter="WARN" title="Filter to non-blocking WARN notes"><strong style="color:${report.warnings ? "#f59e0b" : "#22c55e"};">${report.warnings || 0}</strong><span>Warnings (Notes)</span></div>
+            <div class="chaos-kpi std-kpi-clickable" data-kpi-filter="FAIL" title="Filter to blocking FAIL issues"><strong style="color:${report.failed ? "#ef4444" : "#22c55e"};">${report.failed}</strong><span>Failures</span></div>
+            <div class="chaos-kpi"><strong>${report.totalDurationMs} ms</strong><span>Boot Audit Time</span></div>
         `;
-    }
-    const grid = $("std-suites-grid");
-    if (grid) {
-        const bySuite = new Map();
-        (report.checks || []).forEach(c => {
-            if (!bySuite.has(c.suite)) { bySuite.set(c.suite, []); }
-            bySuite.get(c.suite).push(c);
+        $("std-kpi-row").querySelectorAll("[data-kpi-filter]").forEach(tile => {
+            tile.addEventListener("click", () => setStdStatusFilter(tile.dataset.kpiFilter));
         });
-        grid.innerHTML = Array.from(bySuite.entries()).map(([suite, checks]) => {
-            const passCount = checks.filter(c => c.status === "PASS").length;
-            const rows = checks.map(c => {
-                const pCls = c.status === "PASS" ? "pill-green"
-                    : (c.status === "WARN" ? "pill-amber" : "pill-red");
-                return `<div class="std-check-row">
-                    <div>
-                        <strong>${escapeHtml(c.name)}</strong>
-                        <div class="feature-meta" style="margin:2px 0 0;">${escapeHtml(c.detail)}</div>
-                    </div>
-                    <div style="text-align:right; white-space:nowrap;">
-                        <span class="pill ${pCls}">${escapeHtml(c.status)}</span>
-                        <div class="feature-meta" style="margin:2px 0 0;">${c.durationMs} ms</div>
-                    </div>
-                </div>`;
-            }).join("");
-            return `<div class="card">
-                <div class="card-header" style="margin-bottom:8px;">
-                    <h3 style="margin:0;">${escapeHtml(suite)}</h3>
-                    <span class="pill pill-indigo">${passCount}/${checks.length} Passed</span>
-                </div>
-                ${rows}
-            </div>`;
-        }).join("");
     }
+    const counts = {
+        ALL: report.totalChecks || 0,
+        PASS: report.passed || 0,
+        WARN: report.warnings || 0,
+        FAIL: report.failed || 0
+    };
+    document.querySelectorAll("#std-filter-pills .seg-btn").forEach(b => {
+        const key = b.dataset.stdFilter;
+        const lbl = key === "ALL" ? "All" : key;
+        b.textContent = `${lbl} (${counts[key] ?? 0})`;
+    });
+    renderStartupSelfTestSuites();
     if ($("std-audit-log")) {
         $("std-audit-log").textContent = (bootLogs || []).join("\n");
     }

@@ -128,12 +128,11 @@
                 <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">QA</span>
             </button>
             <div class="sidebar-footer-grid">
-                <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Quick Commands (Cmd+K)">
+                <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Quick Commands &amp; Search (Cmd+K)">
                     <span class="sidebar-action-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
                     </span>
-                    <span class="nav-label">Search</span>
-                    <kbd class="kbd">&#8984;K</kbd>
+                    <span class="nav-label">Find &#8984;K</span>
                 </button>
                 <button id="theme-toggle-btn" type="button" class="sidebar-action sidebar-action-compact" title="Switch Dark / Light Theme">
                     <span id="theme-toggle-icon" class="sidebar-action-icon" aria-hidden="true">&#9788;</span>
@@ -156,6 +155,7 @@
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
             </div>
         </div>
+        <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
     </aside>
 
     <!-- FULL-WIDTH FLUID MAIN WORKSPACE -->
@@ -2036,7 +2036,37 @@ STORY-302: As a shopper..."></textarea>
                             </div>
                         </div>
 
-                        <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
+                        <div id="std-kpi-row" class="std-kpi-grid" style="margin-top:12px;"></div>
+
+                        <!-- SELF-TEST FILTER TOOLS & STATUS MEANING LEGEND -->
+                        <div id="std-tools-bar" class="std-tools-bar">
+                            <div class="std-tools-row">
+                                <div id="std-filter-pills" class="segmented" style="max-width:440px;">
+                                    <button type="button" class="seg-btn active" data-std-filter="ALL">All (0)</button>
+                                    <button type="button" class="seg-btn" data-std-filter="PASS">PASS (0)</button>
+                                    <button type="button" class="seg-btn" data-std-filter="WARN">WARN (0)</button>
+                                    <button type="button" class="seg-btn" data-std-filter="FAIL">FAIL (0)</button>
+                                </div>
+                                <div class="std-tools-right">
+                                    <input id="std-check-search" type="search" class="std-search-input" placeholder="Search diagnostics...">
+                                    <button id="std-copy-report-btn" type="button" class="btn btn-secondary btn-sm">Copy Report</button>
+                                </div>
+                            </div>
+                            <div class="std-status-legend">
+                                <span class="std-legend-item">
+                                    <span class="pill pill-green">PASS</span>
+                                    Verified healthy &amp; working as expected.
+                                </span>
+                                <span class="std-legend-item">
+                                    <span class="pill pill-amber">WARN</span>
+                                    Non-blocking advisory (e.g. clean-slate empty workspace or optional cloud AI key) — safe to use.
+                                </span>
+                                <span class="std-legend-item">
+                                    <span class="pill pill-red">FAIL</span>
+                                    Blocking issue detected — needs fixing before running tests.
+                                </span>
+                            </div>
+                        </div>
 
                         <div id="std-suites-grid" class="std-suites-grid"></div>
 
