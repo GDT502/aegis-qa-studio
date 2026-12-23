@@ -103,14 +103,37 @@ body {
 .sidebar.collapsed {
     width: 68px;
     flex-basis: 68px;
+    padding: 14px 8px;
 }
 
 .sidebar.collapsed .brand-text,
 .sidebar.collapsed .nav-label,
 .sidebar.collapsed .nav-badge,
 .sidebar.collapsed .nav-section-label,
-.sidebar.collapsed .kbd {
+.sidebar.collapsed .kbd,
+.sidebar.collapsed .sidebar-user-line {
     display: none;
+}
+
+.sidebar.collapsed .sidebar-top {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 2px 0 12px;
+}
+
+.sidebar.collapsed .nav-item {
+    justify-content: center;
+    padding: 9px 0;
+}
+
+.sidebar.collapsed .sidebar-action {
+    justify-content: center;
+    align-items: center;
+    padding: 8px 0;
+    min-height: 34px;
+    gap: 0;
 }
 
 .sidebar-top {
@@ -286,9 +309,26 @@ body {
     min-width: 0;
     padding: 6px 8px;
     font-size: 11.5px;
-    gap: 4px;
+    gap: 5px;
+    justify-content: flex-start;
     overflow: hidden;
     white-space: nowrap;
+}
+
+.sidebar-action-icon {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    line-height: 1;
+}
+
+.sidebar-action-icon svg {
+    width: 15px;
+    height: 15px;
 }
 
 .sidebar-action-compact .nav-label {
@@ -2555,11 +2595,44 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     background: rgba(99, 102, 241, 0.06);
 }
 
+/* === SUBTLE AMBIENT WALLPAPER BEHIND DASHBOARD & WORKSPACE === */
+.studio-main {
+    background-color: var(--bg);
+    background-image:
+        radial-gradient(ellipse 60% 45% at 15% 10%, rgba(99, 102, 241, 0.14), transparent 65%),
+        radial-gradient(ellipse 50% 45% at 88% 14%, rgba(6, 182, 212, 0.11), transparent 62%),
+        radial-gradient(ellipse 55% 40% at 52% 96%, rgba(16, 185, 129, 0.08), transparent 65%),
+        radial-gradient(rgba(148, 163, 184, 0.13) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+    background-attachment: fixed;
+}
+
+html[data-theme="light"] .studio-main {
+    background-image:
+        radial-gradient(ellipse 60% 45% at 15% 10%, rgba(99, 102, 241, 0.10), transparent 65%),
+        radial-gradient(ellipse 50% 45% at 88% 14%, rgba(6, 182, 212, 0.09), transparent 62%),
+        radial-gradient(ellipse 55% 40% at 52% 96%, rgba(16, 185, 129, 0.07), transparent 65%),
+        radial-gradient(rgba(100, 116, 139, 0.16) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+}
+
 .std-wrap {
     width: 100%;
     max-width: none;
     margin: 0;
     padding: 4px 2px 28px;
+}
+
+#tab-selftest > .std-wrap > .card,
+#tab-selftest .std-quick-card {
+    background: rgba(17, 24, 39, 0.78);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+html[data-theme="light"] #tab-selftest > .std-wrap > .card,
+html[data-theme="light"] #tab-selftest .std-quick-card {
+    background: rgba(255, 255, 255, 0.84);
 }
 
 .std-selftest-group {
