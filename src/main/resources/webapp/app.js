@@ -1045,7 +1045,7 @@ function renderHistoryInsights(history) {
                     <td>${r.healingCount}</td>
                 </tr>
             `).join("");
-            tableEl.innerHTML = `<table><thead><tr><th>Time (UTC)</th><th>Pass</th><th>Duration</th><th>Analysts</th><th>Heals</th></tr></thead><tbody>${rows}</tbody></table>`;
+            tableEl.innerHTML = `<table class="data-table"><thead><tr><th>Time (UTC)</th><th>Pass</th><th>Duration</th><th>Analysts</th><th>Heals</th></tr></thead><tbody>${rows}</tbody></table>`;
         }
     }
 

@@ -1003,11 +1003,11 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
 .failure-card-grid { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; }
 .failure-thumb { width: 180px; border-radius: 6px; border: 1px solid var(--border); }
 
-.history-chart { display: flex; align-items: flex-end; gap: 8px; height: 110px; padding: 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; overflow-x: auto; }
-.history-bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 34px; }
+.history-chart { display: flex; align-items: flex-end; gap: 10px; min-height: 148px; padding: 16px 14px 10px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; overflow-x: auto; overflow-y: hidden; }
+.history-bar-col { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 36px; flex-shrink: 0; }
 .history-bar { width: 24px; border-radius: 4px 4px 0 0; background: var(--success); min-height: 6px; }
 .history-bar.has-fail { background: var(--danger); }
-.history-bar-label { font-size: 10px; color: var(--muted); }
+.history-bar-label { font-size: 10px; line-height: 1.2; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .visual-card { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; }
 .visual-diff-img { max-width: 100%; max-height: 180px; border-radius: 6px; border: 1px solid var(--border); margin-top: 8px; }
 
