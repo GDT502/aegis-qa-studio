@@ -1,0 +1,16 @@
+{
+  "name": "aegis-qa-studio-polyglot-runners",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TypeScript Playwright and JavaScript Cypress runners for Aegis QA Studio",
+  "scripts": {
+    "test:playwright": "playwright test",
+    "test:cypress": "cypress run --browser firefox"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "cypress": "^14.0.0",
+    "mocha-junit-reporter": "^2.2.1",
+    "typescript": "^5.7.0"
+  }
+}

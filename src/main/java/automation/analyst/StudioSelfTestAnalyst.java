@@ -487,6 +487,22 @@ public final class StudioSelfTestAnalyst {
                     + " AWS/Azure/GCP/CI blueprints ready.");
         }));
 
+        tasks.add(new CheckTask(
+                "Observability & Tools", "Polyglot Runners (Playwright TS, Cypress, Pytest & Karate)", () -> {
+            var poly = new PolyglotTestRunnerService(projectRoot);
+            var engines = poly.inspectEngines();
+            long withSpecs = engines.stream().filter(e -> !e.specFiles().isEmpty()).count();
+            boolean karateReady = engines.stream()
+                    .anyMatch(e -> "karate-api".equals(e.id()) && e.runtimeReady());
+            if (engines.size() < 4 || withSpecs < 4 || !karateReady) {
+                return CheckOutcome.fail("Expected 4 polyglot workspaces with starter specs & native Karate.");
+            }
+            long readyCount = engines.stream().filter(PolyglotTestRunnerService.PolyglotEngineInfo::runtimeReady)
+                    .count();
+            return CheckOutcome.pass("All 4 polyglot suites scaffolded (" + readyCount
+                    + "/4 runtimes active; Karate native ready).");
+        }));
+
         // === SUITE 5: LIVE STUDIO HTTP API PROBES ===
         if (livePort > 0) {
             tasks.add(new CheckTask(
@@ -507,7 +523,7 @@ public final class StudioSelfTestAnalyst {
                             "/api/recorder", "/api/chaos", "/api/security/audit", "/api/ci-pack",
                             "/api/rtm", "/api/quality-audit", "/api/exploratory", "/api/wallboard",
                             "/api/codegen/convert", "/api/cloud-grids", "/api/reports/universal",
-                            "/api/cloud-blueprints"))));
+                            "/api/cloud-blueprints", "/api/polyglot/status"))));
         }
 
         // === SUITE 6: BUILD TOOLCHAIN, CI PACK & REPORT ARTIFACTS ===

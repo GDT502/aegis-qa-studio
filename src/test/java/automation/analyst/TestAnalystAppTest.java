@@ -149,6 +149,17 @@ class TestAnalystAppTest {
             assertEquals(200, bpRes.statusCode());
             assertTrue(bpRes.body().contains("aws-ecs"));
             assertTrue(bpRes.body().contains("gcp-cloudrun"));
+
+            HttpResponse<String> polyRes = client.send(
+                    HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + port + "/api/polyglot/status")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, polyRes.statusCode());
+            assertTrue(polyRes.body().contains("playwright-ts"));
+            assertTrue(polyRes.body().contains("cypress-js"));
+            assertTrue(polyRes.body().contains("pytest-playwright"));
+            assertTrue(polyRes.body().contains("karate-api"));
         } finally {
             app.stop();
         }

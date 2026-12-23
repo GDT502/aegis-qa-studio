@@ -75,6 +75,9 @@ let lastJavaStepsBackup = "";
 let cloudGridCache = null;
 let cloudBlueprintsCache = null;
 let activeBlueprintId = "aws-ecs";
+let polyglotStatusCache = null;
+let selectedPolyEngine = "playwright-ts";
+let polyPollTimer = null;
 let expCountdownTimer = null;
 let expRemainingSecs = 900;
 let wallboardTimer = null;
@@ -160,6 +163,7 @@ async function loadWorkspace() {
         await loadSchedules();
         await loadEnvironments();
         await loadCloudGrids();
+        await loadPolyglotStatus();
         renderReportingHub();
     } catch (err) {
         showToast("Failed to load workspace: " + err.message, true);
@@ -690,8 +694,23 @@ async function handleSaveFeature() {
 }
 
 async function handleSaveSteps() {
+    const fw = $("wb-target-framework") ? $("wb-target-framework").value : "java-screenplay";
     const className = $("save-step-class").value.trim();
     const content = $("steps-editor").value;
+
+    if (fw !== "java-screenplay") {
+        try {
+            const res = await fetchJson("/api/polyglot/save", {
+                method: "POST",
+                body: JSON.stringify({ framework: fw, filename: className || "generated_journey", content })
+            });
+            showToast("Saved " + fw + " spec to " + res.path);
+            await loadPolyglotStatus();
+        } catch (err) {
+            showToast("Could not save spec: " + err.message, true);
+        }
+        return;
+    }
 
     try {
         const res = await fetchJson("/api/steps/save", {
@@ -2654,7 +2673,10 @@ async function convertWorkbenchFramework(framework) {
     if (framework === "java-screenplay") {
         if ($("steps-editor") && lastJavaStepsBackup) { $("steps-editor").value = lastJavaStepsBackup; }
         if ($("wb-file-ext")) { $("wb-file-ext").textContent = ".java"; }
-        if ($("save-steps-btn")) { $("save-steps-btn").classList.remove("hidden"); }
+        if ($("save-steps-btn")) {
+            $("save-steps-btn").classList.remove("hidden");
+            $("save-steps-btn").textContent = "Save Step Definitions";
+        }
         if ($("wb-codegen-meta")) {
             $("wb-codegen-meta").innerHTML = "Run command: <code>mvn clean verify -Denvironment=firefox</code>";
         }
@@ -2673,7 +2695,10 @@ async function convertWorkbenchFramework(framework) {
         });
         if ($("steps-editor")) { $("steps-editor").value = res.code; }
         if ($("wb-file-ext")) { $("wb-file-ext").textContent = res.filename; }
-        if ($("save-steps-btn")) { $("save-steps-btn").classList.add("hidden"); }
+        if ($("save-steps-btn")) {
+            $("save-steps-btn").classList.remove("hidden");
+            $("save-steps-btn").textContent = "Save " + res.filename.replace(/^.*(?=\.)/, "") + " Spec";
+        }
         if ($("wb-codegen-meta")) {
             $("wb-codegen-meta").innerHTML = `Target: <strong>${escapeHtml(res.frameworkLabel)}</strong> &bull; `
                 + `File: <code>${escapeHtml(res.filename)}</code> &bull; Run: <code>${escapeHtml(res.runCommand)}</code>`;
@@ -2862,6 +2887,105 @@ function renderCloudBlueprints(pack) {
     if (sel) {
         if ($("bp-preview-title")) { $("bp-preview-title").textContent = `${sel.title} — ${sel.targetPath}`; }
         if ($("bp-preview-editor")) { $("bp-preview-editor").value = sel.content || ""; }
+    }
+}
+
+/* === POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER === */
+async function loadPolyglotStatus() {
+    try {
+        polyglotStatusCache = await fetchJson("/api/polyglot/status");
+        renderPolyglotRunner(polyglotStatusCache);
+    } catch {
+        // Ignore transient polling errors.
+    }
+}
+
+function renderPolyglotRunner(status) {
+    if (!status) { return; }
+    const pill = $("poly-status-pill");
+    if (pill) {
+        pill.textContent = status.running
+            ? `${status.action}: ${status.engineId}...`
+            : (status.exitCode === 0 ? "Ready" : `Exit ${status.exitCode}`);
+        pill.className = "pill " + (status.running
+            ? "pill-indigo" : (status.exitCode === 0 ? "pill-green" : "pill-amber"));
+    }
+    const grid = $("poly-engines-grid");
+    const engines = status.engines || [];
+    if (grid) {
+        grid.innerHTML = engines.map(e => `
+            <div class="ci-artifact-card ${e.id === selectedPolyEngine ? "active" : ""}" data-poly-eng="${escapeHtml(e.id)}" style="text-align:left;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:4px;">
+                    <strong style="font-size:12.5px;">${escapeHtml(e.label)}</strong>
+                    <span class="pill ${e.runtimeReady ? "pill-green" : "pill-amber"}">${e.runtimeReady ? "READY" : "INSTALL"}</span>
+                </div>
+                <div class="feature-meta" style="margin:0;"><code>${escapeHtml(e.specDir)}/</code> &bull; ${(e.specFiles || []).length} spec(s)</div>
+            </div>
+        `).join("");
+        grid.querySelectorAll("[data-poly-eng]").forEach(card => {
+            card.addEventListener("click", () => {
+                selectedPolyEngine = card.dataset.polyEng;
+                renderPolyglotRunner(polyglotStatusCache);
+            });
+        });
+    }
+
+    const active = engines.find(e => e.id === selectedPolyEngine) || engines[0];
+    if (active) {
+        const sel = $("poly-spec-select");
+        if (sel) {
+            const prev = sel.value;
+            const opts = [`<option value="">All Specs in ${escapeHtml(active.specDir)}/</option>`]
+                .concat((active.specFiles || []).map(f =>
+                    `<option value="${escapeHtml(f)}" ${f === prev ? "selected" : ""}>${escapeHtml(f)}</option>`));
+            sel.innerHTML = opts.join("");
+        }
+        if ($("poly-install-btn")) {
+            $("poly-install-btn").classList.toggle("hidden", active.runtimeReady);
+            $("poly-install-btn").disabled = !!status.running;
+            $("poly-install-btn").textContent = `Install ${active.language} Runtime`;
+        }
+        if ($("poly-run-btn")) {
+            $("poly-run-btn").disabled = !!status.running;
+            $("poly-run-btn").textContent = `Run ${active.label}`;
+        }
+        if ($("poly-stop-btn")) { $("poly-stop-btn").disabled = !status.running; }
+        if ($("poly-summary-box")) {
+            const rpt = status.latestReport;
+            $("poly-summary-box").innerHTML = status.running
+                ? `<strong>${escapeHtml(status.statusMessage)}</strong>`
+                : (rpt && status.engineId === active.id
+                    ? `<strong>${escapeHtml(rpt.summary)}</strong>`
+                    : `${escapeHtml(active.statusDetail)}<br>CLI: <code>${escapeHtml(active.installCommand)}</code>`);
+        }
+    }
+
+    const con = $("poly-console");
+    if (con && status.logs && status.logs.length) {
+        con.textContent = status.logs.join("\n");
+        con.scrollTop = con.scrollHeight;
+    }
+
+    if (status.running && !polyPollTimer) {
+        polyPollTimer = setInterval(loadPolyglotStatus, 1000);
+    } else if (!status.running && polyPollTimer) {
+        clearInterval(polyPollTimer);
+        polyPollTimer = null;
+    }
+}
+
+async function triggerPolyglotAction(endpoint) {
+    try {
+        const specFile = $("poly-spec-select") ? $("poly-spec-select").value : "";
+        const status = await fetchJson(endpoint, {
+            method: "POST",
+            body: JSON.stringify({ framework: selectedPolyEngine, specFile })
+        });
+        polyglotStatusCache = status;
+        renderPolyglotRunner(status);
+        showToast(status.statusMessage);
+    } catch (err) {
+        showToast("Polyglot error: " + err.message, true);
     }
 }
 
@@ -3886,6 +4010,43 @@ function bindEvents() {
                 });
                 showToast("Saved blueprint to " + saved.targetPath);
                 await loadCloudBlueprints();
+            } catch (err) {
+                showToast("Save failed: " + err.message, true);
+            }
+        });
+    }
+    if ($("poly-run-btn")) {
+        $("poly-run-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/run"));
+    }
+    if ($("poly-install-btn")) {
+        $("poly-install-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/install"));
+    }
+    if ($("poly-stop-btn")) {
+        $("poly-stop-btn").addEventListener("click", () => triggerPolyglotAction("/api/polyglot/stop"));
+    }
+    if ($("poly-open-importer-btn")) {
+        $("poly-open-importer-btn").addEventListener("click", () => {
+            switchTab("reporting");
+            switchReportingView("importer");
+            runUniversalImport("scan-local");
+        });
+    }
+    if ($("rec-save-spec-btn")) {
+        $("rec-save-spec-btn").addEventListener("click", async () => {
+            const fw = $("rec-target-framework") ? $("rec-target-framework").value : "java-screenplay";
+            const content = $("rec-java-output") ? $("rec-java-output").value : "";
+            if (fw === "java-screenplay") {
+                await navigator.clipboard.writeText(content);
+                showToast("Copied Java Screenplay Targets (switch to Playwright/Cypress/Pytest/Karate to save spec directly)");
+                return;
+            }
+            try {
+                const res = await fetchJson("/api/polyglot/save", {
+                    method: "POST",
+                    body: JSON.stringify({ framework: fw, filename: "recorded_journey", content })
+                });
+                showToast("Saved recorded spec to " + res.path);
+                await loadPolyglotStatus();
             } catch (err) {
                 showToast("Save failed: " + err.message, true);
             }

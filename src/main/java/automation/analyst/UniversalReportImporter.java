@@ -70,7 +70,8 @@ public final class UniversalReportImporter {
         List<ImportedTestCase> allCases = new ArrayList<>();
         int filesRead = 0;
 
-        for (String dirName : List.of("target/surefire-reports", "target/failsafe-reports")) {
+        for (String dirName : List.of(
+                "target/universal-reports", "target/surefire-reports", "target/failsafe-reports")) {
             Path dir = root.resolve(dirName);
             if (!Files.isDirectory(dir)) {
                 continue;
@@ -78,8 +79,9 @@ public final class UniversalReportImporter {
             try (Stream<Path> walk = Files.list(dir)) {
                 List<Path> xmls = walk
                         .filter(p -> Files.isRegularFile(p)
-                                && p.getFileName().toString().startsWith("TEST-")
-                                && p.getFileName().toString().endsWith(".xml"))
+                                && p.getFileName().toString().endsWith(".xml")
+                                && (p.getFileName().toString().startsWith("TEST-")
+                                || dirName.endsWith("universal-reports")))
                         .sorted()
                         .toList();
                 for (Path xmlFile : xmls) {

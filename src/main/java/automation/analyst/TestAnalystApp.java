@@ -29,6 +29,7 @@ import automation.analyst.LocatorPatcher.PatchResult;
 import automation.analyst.MultiFrameworkCodegenService.GeneratedCodeArtifact;
 import automation.analyst.PerformanceMonitorService.LoadProbeResult;
 import automation.analyst.PerformanceMonitorService.PerformanceSnapshot;
+import automation.analyst.PolyglotTestRunnerService.PolyglotRunStatus;
 import automation.analyst.QaCopilotService.CopilotReply;
 import automation.analyst.QualityGateService.QualitySnapshot;
 import automation.analyst.ReleaseWallboardService.WallboardSnapshot;
@@ -96,6 +97,7 @@ public final class TestAnalystApp {
     private final ExploratorySessionService exploratoryService;
     private final CloudGridProfileService cloudGridService;
     private final CloudDeploymentPackService cloudDeploymentPack;
+    private final PolyglotTestRunnerService polyglotRunner;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private HttpServer server;
 
@@ -125,6 +127,7 @@ public final class TestAnalystApp {
         this.exploratoryService = new ExploratorySessionService(this.projectRoot);
         this.cloudGridService = new CloudGridProfileService(this.projectRoot);
         this.cloudDeploymentPack = new CloudDeploymentPackService(this.projectRoot);
+        this.polyglotRunner = new PolyglotTestRunnerService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -205,6 +208,11 @@ public final class TestAnalystApp {
         server.createContext("/api/cloud-grids", this::handleCloudGrids);
         server.createContext("/api/reports/universal", this::handleUniversalReports);
         server.createContext("/api/cloud-blueprints", this::handleCloudBlueprints);
+        server.createContext("/api/polyglot/status", this::handlePolyglotStatus);
+        server.createContext("/api/polyglot/save", this::handlePolyglotSave);
+        server.createContext("/api/polyglot/run", this::handlePolyglotRun);
+        server.createContext("/api/polyglot/install", this::handlePolyglotInstall);
+        server.createContext("/api/polyglot/stop", this::handlePolyglotStop);
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/reports", this::handleSerenityReports);
@@ -221,6 +229,7 @@ public final class TestAnalystApp {
         performanceMonitor.stop();
         recorderService.stopRecording();
         chaosProxyService.stopProxy();
+        polyglotRunner.stopRun();
         if (server != null) {
             server.stop(0);
         }
@@ -1012,6 +1021,68 @@ public final class TestAnalystApp {
         }
     }
 
+    private void handlePolyglotStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, polyglotRunner.status());
+    }
+
+    private void handlePolyglotSave(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            PolyglotSaveRequest req = readJson(exchange, PolyglotSaveRequest.class);
+            Path saved = polyglotRunner.saveSpecFile(req.framework(), req.filename(), req.content());
+            sendJson(exchange, 200, Map.of(
+                    "saved", true,
+                    "path", saved.toString().replace('\\', '/'),
+                    "engines", polyglotRunner.inspectEngines()
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handlePolyglotRun(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            PolyglotRunRequest req = readJson(exchange, PolyglotRunRequest.class);
+            String baseUrl = environmentStore.activeProfile().baseUrl();
+            PolyglotRunStatus status = polyglotRunner.startRun(req.framework(), req.specFile(), baseUrl);
+            sendJson(exchange, 200, status);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handlePolyglotInstall(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            PolyglotRunRequest req = readJson(exchange, PolyglotRunRequest.class);
+            PolyglotRunStatus status = polyglotRunner.installEngine(req.framework());
+            sendJson(exchange, 200, status);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        } catch (IllegalStateException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handlePolyglotStop(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        sendJson(exchange, 200, polyglotRunner.stopRun());
+    }
+
     private void handleSelfTest(HttpExchange exchange) throws IOException {
         String method = exchange.getRequestMethod();
         if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
@@ -1271,5 +1342,11 @@ public final class TestAnalystApp {
     }
 
     private record BlueprintSaveRequest(String blueprintId) {
+    }
+
+    private record PolyglotSaveRequest(String framework, String filename, String content) {
+    }
+
+    private record PolyglotRunRequest(String framework, String specFile) {
     }
 }

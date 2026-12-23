@@ -584,6 +584,38 @@ Acceptance Criteria:
 
                     <pre id="run-console" class="console-output">Click "Run Suite" to execute automated tests and stream live logs here.</pre>
                 </div>
+
+                <!-- POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER -->
+                <div id="polyglot-runner-card" class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2>Polyglot Engine Runner — TypeScript Playwright, Cypress, Pytest &amp; Karate DSL</h2>
+                            <p class="subtitle">Run the same SauceDemo &amp; API suites natively across TypeScript, JavaScript, Python, or Karate DSL with automatic JUnit XML reporting</p>
+                        </div>
+                        <div class="header-controls">
+                            <span id="poly-status-pill" class="pill pill-muted">Idle</span>
+                            <button id="poly-open-importer-btn" type="button" class="btn btn-secondary btn-sm">View in Universal Importer &rarr;</button>
+                        </div>
+                    </div>
+                    <div id="poly-engines-grid" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
+                    <div class="form-row">
+                        <div class="field">
+                            <label for="poly-spec-select">Spec File to Execute</label>
+                            <select id="poly-spec-select">
+                                <option value="">All Specs in Selected Engine</option>
+                            </select>
+                        </div>
+                        <div class="field" style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+                            <button id="poly-run-btn" type="button" class="btn btn-primary btn-sm">Run Selected Engine</button>
+                            <button id="poly-install-btn" type="button" class="btn btn-success btn-sm hidden">Install Runtime (1-Click)</button>
+                            <button id="poly-stop-btn" type="button" class="btn btn-danger btn-sm" disabled>Stop</button>
+                        </div>
+                    </div>
+                    <div id="poly-summary-box" class="summary-box" style="margin-bottom:10px;">
+                        Select an engine card above (Karate DSL is ready immediately; Playwright TS, Cypress JS &amp; Pytest offer 1-click runtime install).
+                    </div>
+                    <pre id="poly-console" class="console-output" style="max-height:220px;">Polyglot execution logs will stream here...</pre>
+                </div>
             </section>
 
             <!-- TAB 4: INTERACTIVE FLOATING NODE CANVAS -->
@@ -1333,6 +1365,7 @@ STORY-302: As a shopper..."></textarea>
                                         <option value="karate-api">Karate API</option>
                                     </select>
                                     <button id="rec-copy-java-btn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
+                                    <button id="rec-save-spec-btn" type="button" class="btn btn-success btn-sm">Save Spec</button>
                                 </div>
                             </div>
                             <textarea id="rec-java-output" rows="12" class="code-editor" spellcheck="false"></textarea>
