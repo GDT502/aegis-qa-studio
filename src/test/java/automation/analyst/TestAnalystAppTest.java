@@ -208,4 +208,59 @@ class TestAnalystAppTest {
         assertTrue(singleAnalystCmd.stream().anyMatch(
                 arg -> arg.startsWith("-Dreport.customfields.Test_Analysts=1 Analyst")));
     }
+
+    @Test
+    void authLoginSessionAndLogoutLifecycle() throws Exception {
+        TestAnalystApp app = new TestAnalystApp(Path.of(""));
+        int port = app.start(0);
+        HttpClient client = HttpClient.newHttpClient();
+        String base = "http://127.0.0.1:" + port;
+        try {
+            HttpResponse<String> unauth = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/auth/session")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, unauth.statusCode());
+            assertTrue(unauth.body().contains("\"authenticated\": false"));
+
+            HttpResponse<String> bad = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(
+                                    "{\"username\":\"admin\",\"password\":\"wrong\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, bad.statusCode());
+
+            HttpResponse<String> ok = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(
+                                    "{\"username\":\"admin\",\"password\":\"aegis2026\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, ok.statusCode());
+            assertTrue(ok.body().contains("\"authenticated\": true"));
+            String cookie = ok.headers().firstValue("Set-Cookie").orElse("");
+            assertTrue(cookie.contains("aegis_session="));
+            String sessionCookie = cookie.split(";")[0];
+
+            HttpResponse<String> authed = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/auth/session"))
+                            .header("Cookie", sessionCookie)
+                            .GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, authed.statusCode());
+            assertTrue(authed.body().contains("\"authenticated\": true"));
+
+            HttpResponse<String> loggedOut = client.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/auth/logout"))
+                            .header("Cookie", sessionCookie)
+                            .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, loggedOut.statusCode());
+            assertTrue(loggedOut.body().contains("\"authenticated\": false"));
+        } finally {
+            app.stop();
+        }
+    }
 }

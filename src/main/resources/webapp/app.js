@@ -3976,6 +3976,8 @@ async function executeAutopilotBatch(selected, opts) {
 function bindEvents() {
     document.querySelectorAll(".tab").forEach(tab => {
         tab.addEventListener("click", () => {
+            const layout = document.querySelector(".studio-layout");
+            if (layout) { layout.classList.remove("selftest-focus-mode"); }
             document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
             document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
             tab.classList.add("active");
@@ -4815,6 +4817,284 @@ function bindEvents() {
         });
     }
     $("generate-triage-btn").addEventListener("click", handleGenerateTriage);
+    if ($("aegis-login-form")) {
+        $("aegis-login-form").addEventListener("submit", handleAegisLogin);
+    }
+    if ($("login-fill-demo-btn")) {
+        $("login-fill-demo-btn").addEventListener("click", () => {
+            if ($("login-username")) { $("login-username").value = "admin"; }
+            if ($("login-password")) { $("login-password").value = "aegis2026"; }
+            if ($("login-error-box")) { $("login-error-box").classList.add("hidden"); }
+        });
+    }
+    if ($("sidebar-logout-btn")) {
+        $("sidebar-logout-btn").addEventListener("click", handleAegisLogout);
+    }
+    if ($("std-rerun-btn")) {
+        $("std-rerun-btn").addEventListener("click", () => {
+            const u = $("sidebar-user-badge") ? $("sidebar-user-badge").textContent : "admin";
+            startBootSplashSelfTest({ username: u, displayName: u });
+        });
+    }
+    if ($("std-enter-workbench-btn")) {
+        $("std-enter-workbench-btn").addEventListener("click", () => switchTab("workbench"));
+    }
+}
+
+/* === LOGIN PAGE -> BOOT SPLASH SELF-TEST -> SELF-TEST DASHBOARD === */
+let bootSplashSource = null;
+
+async function initAuthAndBootFlow() {
+    try {
+        const sess = await fetchJson("/api/auth/session");
+        if (sess && sess.authenticated) {
+            if ($("sidebar-user-badge")) { $("sidebar-user-badge").textContent = sess.username || "admin"; }
+            if ($("std-user-pill")) { $("std-user-pill").textContent = `Signed in as ${sess.displayName || sess.username}`; }
+            if ($("aegis-login-screen")) { $("aegis-login-screen").classList.add("hidden"); }
+            if (sessionStorage.getItem("aegis_boot_selftest_done") === "1") {
+                return;
+            }
+            startBootSplashSelfTest(sess);
+        } else {
+            showLoginScreen();
+        }
+    } catch {
+        showLoginScreen();
+    }
+}
+
+function showLoginScreen() {
+    if ($("aegis-splash-screen")) { $("aegis-splash-screen").classList.add("hidden"); }
+    if ($("aegis-login-screen")) { $("aegis-login-screen").classList.remove("hidden"); }
+    if ($("login-username")) { $("login-username").focus(); }
+}
+
+async function handleAegisLogin(event) {
+    event.preventDefault();
+    const username = $("login-username") ? $("login-username").value.trim() : "";
+    const password = $("login-password") ? $("login-password").value : "";
+    const errBox = $("login-error-box");
+    const btn = $("login-submit-btn");
+    if (errBox) { errBox.classList.add("hidden"); }
+    if (btn) { btn.disabled = true; btn.textContent = "Signing in..."; }
+    try {
+        const res = await fetchJson("/api/auth/login", {
+            method: "POST",
+            body: JSON.stringify({ username, password })
+        });
+        if ($("sidebar-user-badge")) { $("sidebar-user-badge").textContent = res.username || username; }
+        if ($("std-user-pill")) { $("std-user-pill").textContent = `Signed in as ${res.displayName || res.username}`; }
+        if ($("aegis-login-screen")) { $("aegis-login-screen").classList.add("hidden"); }
+        startBootSplashSelfTest(res);
+    } catch (err) {
+        if (errBox) {
+            errBox.textContent = err.message || "Invalid credentials.";
+            errBox.classList.remove("hidden");
+        }
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Sign In & Launch Self-Test"; }
+    }
+}
+
+async function handleAegisLogout() {
+    try {
+        await fetchJson("/api/auth/logout", { method: "POST" });
+    } catch {
+        // Non-blocking
+    }
+    sessionStorage.removeItem("aegis_boot_selftest_done");
+    const layout = document.querySelector(".studio-layout");
+    if (layout) { layout.classList.remove("selftest-focus-mode"); }
+    if ($("login-password")) { $("login-password").value = ""; }
+    if ($("login-error-box")) { $("login-error-box").classList.add("hidden"); }
+    showLoginScreen();
+}
+
+function startBootSplashSelfTest(userInfo) {
+    if (bootSplashSource) {
+        bootSplashSource.close();
+        bootSplashSource = null;
+    }
+    const splash = $("aegis-splash-screen");
+    if (splash) { splash.classList.remove("hidden"); }
+    if ($("splash-welcome-sub")) {
+        const who = (userInfo && (userInfo.displayName || userInfo.username)) || "QA Engineer";
+        $("splash-welcome-sub").textContent = `Welcome, ${who} — verifying all Aegis QA Studio systems...`;
+    }
+    updateSplashProgress(0, 1, "Connecting to Aegis Studio Self-Test Analyst...");
+    if ($("splash-ticker")) { $("splash-ticker").innerHTML = ""; }
+
+    const bootLogs = [];
+    const recentTicks = [];
+    const pushLog = (msg) => {
+        const t = new Date().toLocaleTimeString([], { hour12: false });
+        bootLogs.push(`[${t}] ${msg}`);
+    };
+    pushLog("Startup Self-Test Analyst started.");
+
+    if (typeof EventSource === "undefined") {
+        fetchJson("/api/self-test/run", { method: "POST" }).then(report => {
+            finishBootSplash(report, bootLogs, userInfo);
+        }).catch(() => {
+            if (splash) { splash.classList.add("hidden"); }
+        });
+        return;
+    }
+
+    bootSplashSource = new EventSource("/api/self-test/stream");
+    bootSplashSource.onmessage = evt => {
+        try {
+            const msg = JSON.parse(evt.data);
+            if (msg.type === "init") {
+                updateSplashProgress(0, msg.total || 24, `Queued ${msg.total} live Studio diagnostic checks...`);
+                pushLog(`Planned ${msg.total} live checks across all Studio subsystems.`);
+            } else if (msg.type === "check_start") {
+                const label = `Checking [${msg.suite}] ${msg.name}...`;
+                updateSplashProgress(msg.index, msg.total, label);
+                if ($("splash-check-counter")) {
+                    $("splash-check-counter").textContent = `Running check ${msg.index + 1} of ${msg.total}`;
+                }
+            } else if (msg.type === "check_done" && msg.check) {
+                const c = msg.check;
+                const doneCount = msg.index + 1;
+                updateSplashProgress(doneCount, msg.total, `[${c.status}] ${c.suite}: ${c.name}`);
+                if ($("splash-check-counter")) {
+                    $("splash-check-counter").textContent = `Completed ${doneCount} of ${msg.total} checks`;
+                }
+                pushLog(`${c.status} (${c.durationMs} ms) [${c.suite}] ${c.name} — ${c.detail}`);
+                recentTicks.unshift(c);
+                if (recentTicks.length > 3) { recentTicks.pop(); }
+                if ($("splash-ticker")) {
+                    $("splash-ticker").innerHTML = recentTicks.map(item => {
+                        const icon = item.status === "PASS" ? "&#10003;" : (item.status === "WARN" ? "!" : "&#10005;");
+                        const clr = item.status === "PASS" ? "#22c55e" : (item.status === "WARN" ? "#f59e0b" : "#ef4444");
+                        return `<div class="splash-tick-item">
+                            <strong style="color:${clr};">${icon}</strong>
+                            <span><strong>${escapeHtml(item.suite)}:</strong> ${escapeHtml(item.name)}</span>
+                        </div>`;
+                    }).join("");
+                }
+            } else if ((msg.type === "complete" || msg.type === "done") && msg.report) {
+                if (bootSplashSource) {
+                    bootSplashSource.close();
+                    bootSplashSource = null;
+                }
+                pushLog(msg.report.summary);
+                finishBootSplash(msg.report, bootLogs, userInfo);
+            }
+        } catch {
+            // Ignore malformed SSE frame
+        }
+    };
+    bootSplashSource.onerror = () => {
+        if (bootSplashSource) {
+            bootSplashSource.close();
+            bootSplashSource = null;
+        }
+        fetchJson("/api/self-test/run", { method: "POST" }).then(report => {
+            finishBootSplash(report, bootLogs, userInfo);
+        }).catch(() => {
+            if (splash) { splash.classList.add("hidden"); }
+        });
+    };
+}
+
+function updateSplashProgress(done, total, statusText) {
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    if ($("splash-status-text")) { $("splash-status-text").textContent = statusText; }
+    if ($("splash-progress-pct")) { $("splash-progress-pct").textContent = pct + "%"; }
+    if ($("splash-progress-fill")) { $("splash-progress-fill").style.width = pct + "%"; }
+}
+
+function finishBootSplash(report, bootLogs, userInfo) {
+    updateSplashProgress(report.totalChecks || 1, report.totalChecks || 1,
+        `Self-Test Complete — ${report.passed}/${report.totalChecks} Checks Passed (${report.totalDurationMs} ms)`);
+    if ($("splash-check-counter")) {
+        $("splash-check-counter").textContent = "Launching Self-Test Dashboard...";
+    }
+    const sbBadge = $("sidebar-selftest-badge");
+    if (sbBadge) {
+        sbBadge.textContent = report.failed > 0
+            ? `${report.failed} FAIL`
+            : `${report.passed}/${report.totalChecks}`;
+        sbBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+    }
+    renderStartupSelfTestDashboard(report, bootLogs, userInfo);
+    sessionStorage.setItem("aegis_boot_selftest_done", "1");
+
+    setTimeout(() => {
+        if ($("aegis-splash-screen")) { $("aegis-splash-screen").classList.add("hidden"); }
+        showStartupSelfTestDashboard();
+        loadWorkspace();
+    }, 550);
+}
+
+function showStartupSelfTestDashboard() {
+    const layout = document.querySelector(".studio-layout");
+    if (layout) { layout.classList.add("selftest-focus-mode"); }
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    if ($("tab-selftest")) { $("tab-selftest").classList.add("active"); }
+}
+
+function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {
+    if (!report) { return; }
+    const pill = $("std-verdict-pill");
+    if (pill) {
+        pill.textContent = report.overallVerdict || "ALL GREEN";
+        pill.className = "pill " + (report.failed > 0 ? "pill-red"
+            : (report.warnings > 0 ? "pill-amber" : "pill-green"));
+    }
+    if ($("std-summary-text")) {
+        $("std-summary-text").textContent = report.summary
+            + " Select any workspace module from the left-hand menu whenever you are ready.";
+    }
+    if ($("std-user-pill") && userInfo) {
+        $("std-user-pill").textContent = `Signed in as ${userInfo.displayName || userInfo.username}`;
+    }
+    if ($("std-kpi-row")) {
+        $("std-kpi-row").innerHTML = `
+            <div class="chaos-kpi"><strong>${report.totalChecks}</strong><span>Total Diagnostics</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${report.passed}</strong><span>Checks Passed</span></div>
+            <div class="chaos-kpi"><strong style="color:${report.failed ? "#ef4444" : "#22c55e"};">${report.failed}</strong><span>Failures</span></div>
+            <div class="chaos-kpi"><strong style="color:#38bdf8;">${report.totalDurationMs} ms</strong><span>Boot Audit Time</span></div>
+        `;
+    }
+    const grid = $("std-suites-grid");
+    if (grid) {
+        const bySuite = new Map();
+        (report.checks || []).forEach(c => {
+            if (!bySuite.has(c.suite)) { bySuite.set(c.suite, []); }
+            bySuite.get(c.suite).push(c);
+        });
+        grid.innerHTML = Array.from(bySuite.entries()).map(([suite, checks]) => {
+            const passCount = checks.filter(c => c.status === "PASS").length;
+            const rows = checks.map(c => {
+                const pCls = c.status === "PASS" ? "pill-green"
+                    : (c.status === "WARN" ? "pill-amber" : "pill-red");
+                return `<div class="std-check-row">
+                    <div>
+                        <strong>${escapeHtml(c.name)}</strong>
+                        <div class="feature-meta" style="margin:2px 0 0;">${escapeHtml(c.detail)}</div>
+                    </div>
+                    <div style="text-align:right; white-space:nowrap;">
+                        <span class="pill ${pCls}">${escapeHtml(c.status)}</span>
+                        <div class="feature-meta" style="margin:2px 0 0;">${c.durationMs} ms</div>
+                    </div>
+                </div>`;
+            }).join("");
+            return `<div class="card">
+                <div class="card-header" style="margin-bottom:8px;">
+                    <h3 style="margin:0;">${escapeHtml(suite)}</h3>
+                    <span class="pill pill-indigo">${passCount}/${checks.length} Passed</span>
+                </div>
+                ${rows}
+            </div>`;
+        }).join("");
+    }
+    if ($("std-audit-log")) {
+        $("std-audit-log").textContent = (bootLogs || []).join("\n");
+    }
 }
 
 initThemeAndSidebar();
@@ -4829,6 +5109,7 @@ if (window.SerenityPerfDashboard) {
 if (window.SerenityTestDataGraph) {
     window.SerenityTestDataGraph.init();
 }
+initAuthAndBootFlow();
 loadWorkspace();
 loadJiraEnvStatus();
 connectRunSseStream();

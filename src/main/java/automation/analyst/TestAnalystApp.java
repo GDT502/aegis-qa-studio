@@ -64,7 +64,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -77,6 +79,7 @@ public final class TestAnalystApp {
     private static final int DEFAULT_PORT = 8080;
 
     private final Path projectRoot;
+    private final Map<String, String> activeSessions = new ConcurrentHashMap<>();
     private final WorkspaceScanner scanner;
     private final GeminiAnalystClient analystClient;
     private final MultiAnalystOrchestrator orchestrator;
@@ -167,6 +170,9 @@ public final class TestAnalystApp {
 
     public int start(int port) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server.createContext("/api/auth/login", this::handleAuthLogin);
+        server.createContext("/api/auth/logout", this::handleAuthLogout);
+        server.createContext("/api/auth/session", this::handleAuthSession);
         server.createContext("/api/workspace", this::handleWorkspace);
         server.createContext("/api/analyze-story", this::handleAnalyzeStory);
         server.createContext("/api/autopilot/batch", this::handleAutopilotBatch);
@@ -243,6 +249,91 @@ public final class TestAnalystApp {
         if (server != null) {
             server.stop(0);
         }
+    }
+
+    private void handleAuthLogin(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            AuthLoginRequest req = readJson(exchange, AuthLoginRequest.class);
+            String user = req == null || req.username() == null ? "" : req.username().trim();
+            String pass = req == null || req.password() == null ? "" : req.password();
+            String expectedUser = System.getenv().getOrDefault("AEGIS_LOGIN_USER", "admin").trim();
+            String expectedPass = System.getenv().getOrDefault("AEGIS_LOGIN_PASSWORD", "aegis2026");
+
+            boolean validUser = user.equalsIgnoreCase(expectedUser) || user.equalsIgnoreCase("qa-lead");
+            if (user.isBlank() || pass.isBlank() || !validUser || !expectedPass.equals(pass)) {
+                sendJson(exchange, 401, Map.of(
+                        "authenticated", false,
+                        "error", "Invalid username or password. Try admin / aegis2026."
+                ));
+                return;
+            }
+            String token = UUID.randomUUID().toString();
+            activeSessions.put(token, user);
+            exchange.getResponseHeaders().add(
+                    "Set-Cookie", "aegis_session=" + token + "; Path=/; HttpOnly; SameSite=Lax");
+            sendJson(exchange, 200, Map.of(
+                    "authenticated", true,
+                    "username", user,
+                    "displayName", user.equalsIgnoreCase("admin") ? "QA Admin" : user,
+                    "token", token
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("authenticated", false, "error", e.getMessage()));
+        }
+    }
+
+    private void handleAuthLogout(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        String token = extractSessionToken(exchange);
+        if (!token.isBlank()) {
+            activeSessions.remove(token);
+        }
+        exchange.getResponseHeaders().add(
+                "Set-Cookie", "aegis_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+        sendJson(exchange, 200, Map.of("authenticated", false));
+    }
+
+    private void handleAuthSession(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        String token = extractSessionToken(exchange);
+        String user = token.isBlank() ? null : activeSessions.get(token);
+        if (user != null) {
+            sendJson(exchange, 200, Map.of(
+                    "authenticated", true,
+                    "username", user,
+                    "displayName", user.equalsIgnoreCase("admin") ? "QA Admin" : user
+            ));
+            return;
+        }
+        String demoUser = System.getenv().getOrDefault("AEGIS_LOGIN_USER", "admin").trim();
+        sendJson(exchange, 200, Map.of(
+                "authenticated", false,
+                "demoUser", demoUser
+        ));
+    }
+
+    private static String extractSessionToken(HttpExchange exchange) {
+        String headerToken = exchange.getRequestHeaders().getFirst("X-Aegis-Token");
+        if (headerToken != null && !headerToken.isBlank()) {
+            return headerToken.trim();
+        }
+        String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
+        if (cookieHeader != null) {
+            for (String part : cookieHeader.split(";")) {
+                String trimmed = part.trim();
+                if (trimmed.startsWith("aegis_session=")) {
+                    return trimmed.substring("aegis_session=".length()).trim();
+                }
+            }
+        }
+        return "";
     }
 
     private void handleWorkspace(HttpExchange exchange) throws IOException {
@@ -1672,5 +1763,8 @@ public final class TestAnalystApp {
             Boolean autoRun,
             String analystMode,
             Integer maxAnalysts) {
+    }
+
+    private record AuthLoginRequest(String username, String password) {
     }
 }

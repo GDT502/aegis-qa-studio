@@ -117,6 +117,10 @@
                 <span id="theme-toggle-label" class="nav-label">Light Mode</span>
                 <span id="theme-toggle-icon" aria-hidden="true">&#9788;</span>
             </button>
+            <button id="sidebar-logout-btn" type="button" class="sidebar-action" title="Sign out of Aegis QA Studio">
+                <span class="nav-label">Sign Out</span>
+                <span id="sidebar-user-badge" class="nav-badge">admin</span>
+            </button>
         </div>
     </aside>
 
@@ -1837,6 +1841,38 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                 </div>
             </section>
+
+            <!-- STARTUP SELF-TEST DASHBOARD (ONLY LEFT SIDEBAR VISIBLE) -->
+            <section id="tab-selftest" class="tab-panel">
+                <div class="std-wrap">
+                    <div id="std-hero-card" class="card std-hero">
+                        <div class="card-header" style="margin-bottom:8px;">
+                            <div>
+                                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                    <h1 style="margin:0; font-size:22px;">Aegis Studio Self-Test Dashboard</h1>
+                                    <span id="std-verdict-pill" class="pill pill-green">ALL GREEN</span>
+                                </div>
+                                <p id="std-summary-text" class="subtitle" style="margin:6px 0 0;">
+                                    Startup diagnostic audit complete. Select any module from the left-hand menu to begin working.
+                                </p>
+                            </div>
+                            <div class="header-controls">
+                                <span id="std-user-pill" class="pill pill-indigo">Signed in</span>
+                                <button id="std-rerun-btn" type="button" class="btn btn-secondary btn-sm">Re-Run Self-Test</button>
+                                <button id="std-enter-workbench-btn" type="button" class="btn btn-primary btn-sm">Open Story-to-Gherkin &rarr;</button>
+                            </div>
+                        </div>
+                        <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
+                    </div>
+
+                    <div id="std-suites-grid" class="std-suites-grid"></div>
+
+                    <details class="card" style="margin-top:14px;">
+                        <summary style="cursor:pointer; font-weight:700; font-size:13px;">Startup Self-Test Audit Log</summary>
+                        <pre id="std-audit-log" class="st-live-log" style="margin-top:10px; max-height:220px;"></pre>
+                    </details>
+                </div>
+            </section>
         </main>
     </div>
 </div>
@@ -2011,6 +2047,57 @@ STORY-302: As a shopper..."></textarea>
             <button id="ap-modal-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
             <button id="ap-modal-launch-btn" type="button" class="btn btn-success">Launch Autopilot</button>
         </div>
+    </div>
+</div>
+
+<!-- LOGIN GATE SCREEN -->
+<div id="aegis-login-screen" class="aegis-gate-overlay">
+    <div class="aegis-login-card" role="dialog" aria-label="Aegis QA Studio Sign In">
+        <div class="aegis-login-header">
+            <div class="splash-shield">AQ</div>
+            <div>
+                <h1 style="margin:0; font-size:22px;">Aegis QA Studio</h1>
+                <p class="subtitle" style="margin:2px 0 0;">Autonomous Quality Command Center</p>
+            </div>
+        </div>
+        <p class="feature-meta" style="margin:0 0 16px;">Sign in to run the startup Studio Self-Test and launch your QA workspace.</p>
+        <form id="aegis-login-form">
+            <div class="field" style="margin-bottom:12px;">
+                <label for="login-username">Username</label>
+                <input id="login-username" type="text" autocomplete="username" placeholder="admin" required>
+            </div>
+            <div class="field" style="margin-bottom:12px;">
+                <label for="login-password">Password</label>
+                <input id="login-password" type="password" autocomplete="current-password" placeholder="Enter password" required>
+            </div>
+            <div id="login-error-box" class="fallback-banner hidden" style="margin-bottom:12px;"></div>
+            <button id="login-submit-btn" type="submit" class="btn btn-primary" style="width:100%; padding:11px;">
+                Sign In &amp; Launch Self-Test
+            </button>
+        </form>
+        <div class="aegis-login-footer">
+            <span>Demo credentials: <code>admin</code> / <code>aegis2026</code></span>
+            <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
+        </div>
+    </div>
+</div>
+
+<!-- BOOT SPLASH SCREEN WITH LIVE SELF-TEST PROGRESS -->
+<div id="aegis-splash-screen" class="aegis-gate-overlay hidden">
+    <div class="aegis-splash-card" role="status" aria-live="polite">
+        <div class="splash-shield splash-pulse">AQ</div>
+        <h1 style="margin:14px 0 4px; font-size:24px;">Aegis QA Studio</h1>
+        <p id="splash-welcome-sub" class="subtitle" style="margin:0 0 22px;">Running Startup Studio Self-Test...</p>
+
+        <div class="splash-progress-head">
+            <span id="splash-status-text" class="splash-status-text">Initializing Self-Test Analyst...</span>
+            <span id="splash-progress-pct" class="pill pill-indigo">0%</span>
+        </div>
+        <div class="splash-progress-track">
+            <div id="splash-progress-fill" class="splash-progress-fill" style="width: 0%;"></div>
+        </div>
+        <div id="splash-check-counter" class="feature-meta" style="margin-top:8px;">Preparing diagnostic checks...</div>
+        <div id="splash-ticker" class="splash-ticker"></div>
     </div>
 </div>
 
