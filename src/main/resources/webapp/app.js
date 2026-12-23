@@ -617,10 +617,14 @@ async function renderStoryAnalysisResult(result) {
     }
 }
 
-async function handleAutopilotRun() {
+async function handleAutopilotRun(overrideOpts = null) {
     const story = $("story-input").value.trim();
     const targetUrl = $("story-url").value.trim() || "https://www.saucedemo.com";
-    const engine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    const engine = (overrideOpts && overrideOpts.engine)
+        || ($("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts");
+    const analystMode = (overrideOpts && overrideOpts.analystMode)
+        || ($("run-analyst-mode") ? $("run-analyst-mode").value : "runtime-auto");
+    const maxAnalysts = (overrideOpts && overrideOpts.maxAnalysts) || 3;
     if (!story) {
         showToast("Paste acceptance criteria or pick a sample story first.", true);
         return;
@@ -640,7 +644,9 @@ async function handleAutopilotRun() {
                 engine,
                 devContext: $("story-dev-context").value.trim(),
                 scanLivePage: false,
-                autoRun: true
+                autoRun: true,
+                analystMode,
+                maxAnalysts
             })
         });
         if (res.analysis) {
@@ -3812,11 +3818,50 @@ function renderImportValidationReport(report) {
         btn.addEventListener("click", () => {
             const s = stories[Number(btn.dataset.idx)];
             if (s) {
-                applyStoryToForm(s);
-                handleAutopilotRun();
+                openAutopilotConfigModal({
+                    subtitle: `Ready to Autopilot ${s.storyId}: "${s.title}"`,
+                    onConfirm: (opts) => {
+                        applyStoryToForm(s);
+                        if ($("autopilot-engine-select")) { $("autopilot-engine-select").value = opts.engine; }
+                        handleAutopilotRun(opts);
+                    }
+                });
             }
         });
     });
+}
+
+let pendingAutopilotConfirm = null;
+let selectedModalEngine = "playwright-ts";
+
+function openAutopilotConfigModal({ subtitle, onConfirm }) {
+    const backdrop = $("autopilot-modal-backdrop");
+    if (!backdrop) {
+        if (onConfirm) {
+            onConfirm({
+                engine: $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts",
+                analystMode: "runtime-auto",
+                maxAnalysts: 3
+            });
+        }
+        return;
+    }
+    pendingAutopilotConfirm = onConfirm;
+    selectedModalEngine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    if ($("ap-modal-subtitle") && subtitle) {
+        $("ap-modal-subtitle").textContent = subtitle;
+    }
+    document.querySelectorAll("#ap-modal-engine-pills .seg-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.apEngine === selectedModalEngine);
+    });
+    backdrop.classList.remove("hidden");
+}
+
+function closeAutopilotConfigModal() {
+    if ($("autopilot-modal-backdrop")) {
+        $("autopilot-modal-backdrop").classList.add("hidden");
+    }
+    pendingAutopilotConfirm = null;
 }
 
 function getSelectedImportStories() {
@@ -3858,13 +3903,23 @@ function handleLoadAllSelectedIntoWorkbench() {
     $("story-form").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-async function handleAutopilotAllSelected() {
+function handleAutopilotAllSelected() {
     const selected = getSelectedImportStories();
     if (!selected.length) {
         showToast("Select at least one valid story row to Autopilot.", true);
         return;
     }
-    const engine = $("autopilot-engine-select") ? $("autopilot-engine-select").value : "playwright-ts";
+    openAutopilotConfigModal({
+        subtitle: `Launching ${selected.length} validated stories — choose your engine & how many Elastic Test Analysts to spin up.`,
+        onConfirm: (opts) => executeAutopilotBatch(selected, opts)
+    });
+}
+
+async function executeAutopilotBatch(selected, opts) {
+    const engine = opts.engine || "playwright-ts";
+    const analystMode = opts.analystMode || "runtime-auto";
+    const maxAnalysts = Number(opts.maxAnalysts) || 3;
+    if ($("autopilot-engine-select")) { $("autopilot-engine-select").value = engine; }
     const btn = $("import-autopilot-all-btn");
     const origText = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = `Launching ${selected.length} stories...`; }
@@ -3873,6 +3928,8 @@ async function handleAutopilotAllSelected() {
             method: "POST",
             body: JSON.stringify({
                 engine,
+                analystMode,
+                maxAnalysts,
                 autoRun: true,
                 stories: selected.map(s => ({
                     storyId: s.storyId,
@@ -3891,6 +3948,12 @@ async function handleAutopilotAllSelected() {
                 b.classList.toggle("active", b.dataset.val === res.engine);
             });
             syncUnifiedEngineSelector();
+        }
+        if ($("run-analyst-mode")) {
+            $("run-analyst-mode").value = analystMode;
+            document.querySelectorAll('[data-sync-select="run-analyst-mode"] .seg-btn').forEach(b => {
+                b.classList.toggle("active", b.dataset.val === analystMode);
+            });
         }
         if ($("run-tags")) { $("run-tags").value = res.batchTag || ""; }
         switchTab("runner");
@@ -4035,6 +4098,32 @@ function bindEvents() {
     }
     if ($("import-autopilot-all-btn")) {
         $("import-autopilot-all-btn").addEventListener("click", handleAutopilotAllSelected);
+    }
+    document.querySelectorAll("#ap-modal-engine-pills .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll("#ap-modal-engine-pills .seg-btn").forEach(b => b.classList.remove("active"));
+            btn.classList.add("active");
+            selectedModalEngine = btn.dataset.apEngine || "playwright-ts";
+        });
+    });
+    if ($("ap-modal-close-btn")) { $("ap-modal-close-btn").addEventListener("click", closeAutopilotConfigModal); }
+    if ($("ap-modal-cancel-btn")) { $("ap-modal-cancel-btn").addEventListener("click", closeAutopilotConfigModal); }
+    if ($("autopilot-modal-backdrop")) {
+        $("autopilot-modal-backdrop").addEventListener("click", e => {
+            if (e.target === $("autopilot-modal-backdrop")) { closeAutopilotConfigModal(); }
+        });
+    }
+    if ($("ap-modal-launch-btn")) {
+        $("ap-modal-launch-btn").addEventListener("click", () => {
+            const cb = pendingAutopilotConfirm;
+            const opts = {
+                engine: selectedModalEngine,
+                analystMode: $("ap-modal-analyst-mode") ? $("ap-modal-analyst-mode").value : "runtime-auto",
+                maxAnalysts: Number($("ap-modal-max-clones") ? $("ap-modal-max-clones").value : 3) || 3
+            };
+            closeAutopilotConfigModal();
+            if (cb) { cb(opts); }
+        });
     }
     if ($("import-clear-btn")) {
         $("import-clear-btn").addEventListener("click", () => {

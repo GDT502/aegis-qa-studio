@@ -6,10 +6,13 @@ import automation.analyst.AnalystModels.ScalingDecision;
 import automation.analyst.AnalystModels.SerenityRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AutonomousFeatureCompiler.CompilationResult;
+import automation.analyst.AutonomousFeatureCompiler.PolyglotBatch;
+import automation.analyst.AutonomousFeatureCompiler.ShardedCompilationResult;
 import automation.analyst.RunHistoryStore.RunHistoryEntry;
 import automation.analyst.RuntimeAutoscaler.CloneTrigger;
 import automation.analyst.RuntimeAutoscaler.RuntimeMetrics;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
+import automation.analyst.UniversalReportImporter.ImportedTestCase;
 import automation.analyst.WorkspaceScanner.WorkBatch;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -101,6 +104,10 @@ public final class TestRunManager {
     private RunRequest activeRequest;
     private String activeClasspath = "";
     private ConcurrentLinkedQueue<WorkBatch> activeQueue;
+    private ConcurrentLinkedQueue<PolyglotBatch> activePolyglotQueue;
+    private final List<ImportedReportSummary> activePolyglotResults = new CopyOnWriteArrayList<>();
+    private volatile String activePolyglotEngine = "";
+    private volatile String activePolyglotLabel = "";
     private final AtomicInteger runningWorkers = new AtomicInteger(0);
     private final AtomicInteger workerProcessFailures = new AtomicInteger(0);
 
@@ -320,6 +327,23 @@ public final class TestRunManager {
         }
         String engineLabel = polyglotEngineLabel(engine);
         String specFile = request == null || request.specFile() == null ? "" : request.specFile().trim();
+        String mode = normalizeMode(request == null ? "runtime-auto" : request.analystMode());
+        slaSeconds = request != null && request.autoCloneAfterSeconds() > 0
+                ? Math.max(5, request.autoCloneAfterSeconds())
+                : RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
+        int requestedMax = request != null && request.maxAnalysts() > 0
+                ? request.maxAnalysts()
+                : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+        int initialAnalysts = switch (mode) {
+            case "2", "dual" -> 2;
+            case "3" -> 3;
+            case "4" -> 4;
+            default -> 1;
+        };
+        runtimeCloningEnabled = !"1".equals(mode) && !"single".equals(mode);
+        maxAnalysts = runtimeCloningEnabled
+                ? Math.min(RuntimeAutoscaler.HARD_MAX_ANALYSTS, Math.max(initialAnalysts, requestedMax))
+                : 1;
 
         logBuffer.clear();
         workerStates.clear();
@@ -327,53 +351,55 @@ public final class TestRunManager {
         scalingTimeline.clear();
         cloneTimestamps.clear();
         activeProcesses.clear();
-        runningWorkers.set(1);
+        activeQueue = null;
+        activeClasspath = "";
+        activePolyglotQueue = null;
+        activePolyglotResults.clear();
+        activePolyglotEngine = engine;
+        activePolyglotLabel = engineLabel;
+        runningWorkers.set(0);
         workerProcessFailures.set(0);
 
         stopRequested = false;
         running = true;
         lastExitCode = null;
         startedInstant = Instant.now();
-        executionPhaseStart = startedInstant;
+        executionPhaseStart = null;
         lastCloneInstant = null;
         finishedInstant = null;
         startedAt = startedInstant.toString();
         finishedAt = "";
         activeRequest = request;
-        phase = "Running " + engineLabel;
-        progressPercent = 10;
+        phase = "Autonomous Test Analyst: Sharding " + engineLabel + " Batches";
+        progressPercent = 8;
         expectedScenarios = estimatePolyglotTests(engine, specFile);
         completedScenarios = 0;
         passedScenarios = 0;
         failedScenarios = 0;
         pendingScenarios = 0;
-        currentScenario = "Booting " + engineLabel + "...";
+        currentScenario = "Booting " + engineLabel + " Elastic Analysts...";
         queueTotal = 1;
         clonesSpawned = 0;
-        runtimeCloningEnabled = false;
-        maxAnalysts = 1;
-        parallelThreads = "playwright-ts".equals(engine) ? 4 : 2;
+        parallelThreads = initialAnalysts * THREADS_PER_ANALYST_WORKER;
         estimatedRemainingSeconds = Math.max(4L, expectedScenarios / 2L);
         includedStages = List.of("ready_in_qa", "shipped");
         excludedStages = List.of("in_dev");
+
+        String initReason = runtimeCloningEnabled
+                ? "Elastic " + engineLabel + " started with " + initialAnalysts
+                + " Analyst(s) (auto-clones up to " + maxAnalysts + " if run/ETA > " + slaSeconds + "s)."
+                : "Fixed 1 Analyst running " + engineLabel + ".";
         scalingDecision = new ScalingDecision(
-                engine,
-                1,
-                expectedScenarios,
-                false,
-                "Executing " + engineLabel + " with unified Aegis Dashboard, Reports, History & Wallboard"
-        );
-        WorkerState worker = new WorkerState(1, false, "");
-        worker.status = "Active (" + engineLabel + ")";
-        worker.currentTask = specFile.isBlank() ? "Executing all specs..." : "Executing " + specFile;
-        workerStates.add(worker);
-        lastCommand = engineLabel + (specFile.isBlank() ? " (all specs)" : " (" + specFile + ")");
-        scalingTimeline.add("[00:00] Started unified " + engineLabel + " run against " + activeBaseUrl);
-        appendLog("[AEGIS] Unified Runner started: " + engineLabel + " -> " + activeBaseUrl);
+                mode, initialAnalysts, Math.min(100, expectedScenarios * 6), false, initReason);
+        lastCommand = engineLabel + " (" + initialAnalysts + " -> max " + maxAnalysts + " Elastic Analysts)";
+        scalingTimeline.add("[00:00] " + initReason);
+        appendLog("[AEGIS] Unified Elastic Runner started: " + engineLabel + " -> " + activeBaseUrl);
+        appendLog("[ELASTIC-RUNTIME] " + initReason);
         notifyListeners();
 
+        int startCount = initialAnalysts;
         Thread runnerThread = new Thread(
-                () -> executePolyglotUnified(engine, engineLabel, specFile, worker),
+                () -> executePolyglotUnified(request, engine, engineLabel, specFile, startCount),
                 "aegis-unified-" + engine);
         runnerThread.setDaemon(true);
         runnerThread.start();
@@ -381,123 +407,370 @@ public final class TestRunManager {
     }
 
     private void executePolyglotUnified(
+            RunRequest request,
             String engine,
             String engineLabel,
             String specFile,
-            WorkerState worker) {
+            int initialAnalysts) {
         int exitCode = 1;
         try {
             cleanPreviousRunArtifacts();
+            if ("cypress-js".equals(engine)) {
+                cleanCypressScreenshots();
+            }
             Path reportsDir = projectRoot.resolve("target/universal-reports");
             Files.createDirectories(reportsDir);
-            ImportedReportSummary imported = null;
             boolean autoSynthesize = specFile == null || specFile.isBlank();
-            CompilationResult compiled = null;
 
+            ImportedReportSummary merged;
             if (autoSynthesize) {
-                phase = "Autonomous Test Analyst: Compiling .feature specs -> " + engineLabel;
-                progressPercent = 12;
-                notifyListeners();
-                String tagFilter = activeRequest == null ? "" : activeRequest.tags();
-                boolean incPending = activeRequest != null && activeRequest.includePending();
-                compiled = AutonomousFeatureCompiler.compileWorkspace(
+                String tagFilter = request == null ? "" : request.tags();
+                boolean incPending = request != null && request.includePending();
+                ShardedCompilationResult sharded = AutonomousFeatureCompiler.compileShardedBatches(
                         projectRoot, engine, tagFilter, incPending, activeBaseUrl);
-                expectedScenarios = Math.max(1, compiled.scenariosCompiled());
-                worker.currentTask = compiled.summary();
-                scalingTimeline.add("[" + formatElapsedStamp() + "] " + compiled.summary());
-                appendLog("[AEGIS ANALYST] " + compiled.summary());
-                phase = "Executing " + expectedScenarios + " synthesized " + engineLabel + " test(s)";
-                progressPercent = 16;
-                notifyListeners();
-            }
+                List<PolyglotBatch> batches = sharded.batches();
+                expectedScenarios = Math.max(1, sharded.totalScenarios());
+                queueTotal = Math.max(1, batches.size());
+                activePolyglotQueue = new ConcurrentLinkedQueue<>(batches);
+                scalingTimeline.add("[" + formatElapsedStamp() + "] " + sharded.summary());
+                appendLog("[AEGIS ANALYST] " + sharded.summary());
 
-            if ("karate-api".equals(engine)) {
-                List<Path> files = compiled != null
-                        ? compiled.generatedFiles()
-                        : resolveFeatureFiles(projectRoot.resolve("src/test/resources/karate"), specFile);
-                Path junitOut = reportsDir.resolve("karate-junit.xml");
-                imported = KarateDslExecutor.executeFeatureFiles(files, junitOut, line -> {
-                    appendLog(line);
-                    updatePolyglotLineProgress(line, worker);
-                });
-                exitCode = imported.failed() > 0 ? 1 : 0;
-            } else {
-                if ("cypress-js".equals(engine)) {
-                    cleanCypressScreenshots();
+                if (batches.isEmpty()) {
+                    appendLog("[AEGIS ANALYST] No matching scenarios found for filter '" + tagFilter + "'.");
+                    exitCode = 0;
+                    return;
                 }
-                List<String> cmd = buildPolyglotCommand(engine, specFile, reportsDir, compiled);
-                Path junitPath = reportsDir.resolve(polyglotJunitFilename(engine));
-                Files.deleteIfExists(junitPath);
-                lastCommand = String.join(" ", cmd);
-                appendLog("[AEGIS] Command: " + lastCommand);
+
+                executionPhaseStart = Instant.now();
+                phase = "Executing " + expectedScenarios + " " + engineLabel + " test(s) across Elastic Analysts";
+                progressPercent = 15;
+                int toSpawn = Math.min(Math.max(1, initialAnalysts), batches.size());
+                for (int i = 1; i <= toSpawn; i++) {
+                    spawnPolyglotWorker(i, false, "Initial " + engineLabel + " Analyst #" + i);
+                }
                 notifyListeners();
 
-                ProcessBuilder pb = new ProcessBuilder(cmd);
-                pb.directory(projectRoot.toFile());
-                pb.redirectErrorStream(true);
-                pb.environment().remove("ELECTRON_RUN_AS_NODE");
-                pb.environment().put("BASE_URL", activeBaseUrl);
-                String pathEnv = pb.environment().getOrDefault("PATH", "");
-                if (!pathEnv.contains("/usr/local/bin")) {
-                    pb.environment().put("PATH", "/usr/local/bin:/opt/homebrew/bin:" + pathEnv);
+                boolean simSurge = request != null && request.simulateSurge();
+                while (runningWorkers.get() > 0) {
+                    Thread.sleep(1000L);
+                    if (stopRequested) {
+                        break;
+                    }
+                    evaluatePolyglotAutoscaling(simSurge);
                 }
-                Process proc = pb.start();
-                activeProcesses.add(proc);
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        appendLog(line);
-                        updatePolyglotLineProgress(line, worker);
+                for (Thread t : workerThreads) {
+                    try {
+                        t.join(5000L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
                     }
                 }
-                exitCode = proc.waitFor();
-                activeProcesses.remove(proc);
-
-                if (Files.isRegularFile(junitPath)) {
-                    String xml = Files.readString(junitPath, StandardCharsets.UTF_8);
-                    imported = UniversalReportImporter.parseJunitXml(xml, engineLabel);
-                }
-                if ("cypress-js".equals(engine)) {
-                    FilmstripService.ingestCypressScreenshots(projectRoot, imported);
-                }
+                merged = mergePolyglotSummaries(engineLabel, activePolyglotResults);
+                exitCode = (workerProcessFailures.get() > 0 || (merged != null && merged.failed() > 0)) ? 1 : 0;
+            } else {
+                WorkerState solo = new WorkerState(1, false, "");
+                solo.status = "Active (" + engineLabel + ")";
+                solo.currentTask = "Executing " + specFile;
+                workerStates.add(solo);
+                runningWorkers.set(1);
+                executionPhaseStart = Instant.now();
+                merged = runSingleManualPolyglotSpec(engine, engineLabel, specFile, reportsDir, solo);
+                exitCode = merged != null && merged.failed() == 0 ? 0 : 1;
             }
 
-            if (imported != null) {
+            if (merged != null && !stopRequested) {
                 phase = "Generating Unified Interactive & Executive Reports";
                 progressPercent = 92;
                 notifyListeners();
 
                 SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
-                        projectRoot, engine, engineLabel, activeBaseUrl, imported);
+                        projectRoot, engine, engineLabel, activeBaseUrl, merged);
                 expectedScenarios = unified.total();
                 completedScenarios = unified.total();
                 passedScenarios = unified.passed();
                 failedScenarios = unified.failed();
                 pendingScenarios = unified.pending();
-                worker.completed.set(unified.total());
-                worker.status = unified.failed() == 0 ? "Completed" : "Completed (Failures)";
-                worker.currentTask = imported.summary();
                 scalingTimeline.add("[" + formatElapsedStamp() + "] Published Unified Reports: "
-                        + unified.passed() + "/" + unified.total() + " passed");
+                        + unified.passed() + "/" + unified.total() + " passed ("
+                        + workerStates.size() + " Analyst(s), " + clonesSpawned + " clone(s))");
                 appendLog("[AEGIS] Unified HTML Report & Executive Summary published -> /reports/index.html");
                 recordRunHistory(activeRequest);
-            } else {
-                worker.status = exitCode == 0 ? "Completed" : "Failed";
-                worker.currentTask = "Finished with exit code " + exitCode;
             }
         } catch (Exception e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             exitCode = 1;
-            worker.status = "Error";
-            worker.currentTask = e.getMessage();
             appendLog("[AEGIS] Unified runner error: " + e.getMessage());
         } finally {
+            activePolyglotQueue = null;
             runningWorkers.set(0);
             completeRun(stopRequested ? 130 : exitCode);
         }
+    }
+
+    private synchronized void spawnPolyglotWorker(int analystNumber, boolean isClone, String reason) {
+        String elapsedStamp = formatElapsedStamp();
+        WorkerState state = new WorkerState(analystNumber, isClone, isClone ? elapsedStamp : "");
+        state.status = isClone ? "Cloning (" + activePolyglotLabel + ")..." : "Active (" + activePolyglotLabel + ")";
+        state.currentTask = "Joining shared " + activePolyglotLabel + " batch queue...";
+        workerStates.add(state);
+        if (isClone) {
+            clonesSpawned++;
+            lastCloneInstant = Instant.now();
+            cloneTimestamps.add(elapsedStamp);
+            scalingTimeline.add("[" + elapsedStamp + "] CLONED Analyst " + analystNumber
+                    + " (" + activePolyglotLabel + ") — " + reason);
+            appendLog("[ELASTIC-RUNTIME] >>> CLONING Analyst " + analystNumber
+                    + " on " + activePolyglotLabel + "! Reason: " + reason);
+        }
+        parallelThreads = workerStates.size() * THREADS_PER_ANALYST_WORKER;
+        scalingDecision = new ScalingDecision(
+                scalingDecision == null ? "runtime-auto" : scalingDecision.mode(),
+                workerStates.size(),
+                Math.min(100, expectedScenarios * 6),
+                clonesSpawned > 0,
+                reason
+        );
+        runningWorkers.incrementAndGet();
+        Thread t = new Thread(() -> runPolyglotWorkerLoop(state), "aegis-poly-analyst-" + analystNumber);
+        t.setDaemon(true);
+        workerThreads.add(t);
+        t.start();
+        notifyListeners();
+    }
+
+    private void runPolyglotWorkerLoop(WorkerState worker) {
+        String prefix = "[A" + worker.number + "] ";
+        try {
+            while (!stopRequested) {
+                PolyglotBatch batch = activePolyglotQueue == null ? null : activePolyglotQueue.poll();
+                if (batch == null) {
+                    break;
+                }
+                worker.status = "Running " + batch.batchId();
+                worker.currentTask = batch.label();
+                appendLog(prefix + "Claimed " + batch.label() + " on " + activePolyglotLabel);
+                notifyListeners();
+
+                ImportedReportSummary batchReport = executePolyglotBatch(batch, worker, prefix);
+                if (batchReport != null) {
+                    activePolyglotResults.add(batchReport);
+                    if (batchReport.failed() > 0) {
+                        workerProcessFailures.incrementAndGet();
+                    }
+                }
+            }
+            worker.status = stopRequested ? "Stopped" : "Completed";
+            worker.currentTask = stopRequested ? "Stopped by user"
+                    : "Completed " + worker.completed.get() + " test(s)";
+        } catch (Exception e) {
+            workerProcessFailures.incrementAndGet();
+            worker.status = "Error";
+            worker.currentTask = e.getMessage();
+            appendLog(prefix + "Worker error: " + e.getMessage());
+        } finally {
+            runningWorkers.decrementAndGet();
+            notifyListeners();
+        }
+    }
+
+    private ImportedReportSummary executePolyglotBatch(
+            PolyglotBatch batch, WorkerState worker, String prefix) throws Exception {
+        String engine = batch.engine();
+        if ("karate-api".equals(engine)) {
+            ImportedReportSummary imported = KarateDslExecutor.executeFeatureFiles(
+                    batch.generatedFiles(), batch.junitXmlPath(), line -> {
+                        appendLog(prefix + line);
+                        updatePolyglotLineProgress(line, worker);
+                    });
+            return imported;
+        }
+
+        List<String> cmd = buildPolyglotBatchCommand(batch);
+        Files.deleteIfExists(batch.junitXmlPath());
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(projectRoot.toFile());
+        pb.redirectErrorStream(true);
+        pb.environment().remove("ELECTRON_RUN_AS_NODE");
+        pb.environment().put("BASE_URL", activeBaseUrl);
+        String pathEnv = pb.environment().getOrDefault("PATH", "");
+        if (!pathEnv.contains("/usr/local/bin")) {
+            pb.environment().put("PATH", "/usr/local/bin:/opt/homebrew/bin:" + pathEnv);
+        }
+        Process proc = pb.start();
+        activeProcesses.add(proc);
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                appendLog(prefix + line);
+                updatePolyglotLineProgress(line, worker);
+            }
+        }
+        int ec = proc.waitFor();
+        activeProcesses.remove(proc);
+
+        ImportedReportSummary imported = null;
+        if (Files.isRegularFile(batch.junitXmlPath())) {
+            String xml = Files.readString(batch.junitXmlPath(), StandardCharsets.UTF_8);
+            imported = UniversalReportImporter.parseJunitXml(xml, activePolyglotLabel);
+        }
+        if ("cypress-js".equals(engine)) {
+            FilmstripService.ingestCypressScreenshotsFrom(
+                    projectRoot,
+                    batch.cypressShotsDir(),
+                    batch.batchDir().resolve("filmstrip-labels.json"),
+                    imported);
+        }
+        if (imported == null && ec != 0) {
+            workerProcessFailures.incrementAndGet();
+        }
+        return imported;
+    }
+
+    private List<String> buildPolyglotBatchCommand(PolyglotBatch batch) {
+        return switch (batch.engine()) {
+            case "playwright-ts" -> {
+                Path bin = projectRoot.resolve("node_modules/.bin/playwright");
+                if (!Files.isExecutable(bin)) {
+                    throw new IllegalStateException(
+                            "Playwright runtime not installed yet. Click 'Setup All Engines' first.");
+                }
+                yield List.of(bin.toString(), "test", "--config=" + batch.configOrSpecPath());
+            }
+            case "cypress-js" -> {
+                Path bin = projectRoot.resolve("node_modules/.bin/cypress");
+                if (!Files.isExecutable(bin)) {
+                    throw new IllegalStateException(
+                            "Cypress runtime not installed yet. Click 'Setup All Engines' first.");
+                }
+                yield List.of(
+                        bin.toString(), "run", "--browser", "firefox",
+                        "--spec", batch.configOrSpecPath().toString(),
+                        "--reporter", "junit",
+                        "--reporter-options", "mochaFile=" + batch.junitXmlPath(),
+                        "--config", "screenshotsFolder=" + batch.cypressShotsDir()
+                );
+            }
+            case "pytest-playwright" -> {
+                Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
+                if (!Files.isExecutable(venvPytest)) {
+                    throw new IllegalStateException(
+                            "Python Pytest runtime not installed yet. Click 'Setup All Engines' first.");
+                }
+                yield List.of(
+                        venvPytest.toString(), "-v", "--browser", "firefox",
+                        "--junitxml=" + batch.junitXmlPath(),
+                        batch.configOrSpecPath().toString()
+                );
+            }
+            default -> throw new IllegalArgumentException("Unsupported batch engine: " + batch.engine());
+        };
+    }
+
+    private void evaluatePolyglotAutoscaling(boolean simulateSurge) {
+        if (executionPhaseStart == null || activePolyglotQueue == null) {
+            return;
+        }
+        long elapsed = Math.max(0L, Duration.between(executionPhaseStart, Instant.now()).toSeconds());
+        long sinceClone = lastCloneInstant == null ? elapsed
+                : Math.max(0L, Duration.between(lastCloneInstant, Instant.now()).toSeconds());
+        int activeWorkers = workerStates.size();
+        int queued = activePolyglotQueue.size();
+        estimatedRemainingSeconds = RuntimeAutoscaler.estimateRemainingSeconds(
+                elapsed, completedScenarios, Math.max(1, expectedScenarios), Math.max(1, activeWorkers));
+        if (!runtimeCloningEnabled || queued == 0 || activeWorkers >= maxAnalysts) {
+            notifyListeners();
+            return;
+        }
+        RuntimeMetrics metrics = new RuntimeMetrics(
+                elapsed, sinceClone, completedScenarios, Math.max(1, expectedScenarios),
+                queued, activeWorkers, maxAnalysts, slaSeconds, simulateSurge);
+        Optional<CloneTrigger> decision = RuntimeAutoscaler.evaluate(metrics);
+        if (decision.isPresent()) {
+            spawnPolyglotWorker(activeWorkers + 1, true, decision.get().reason());
+        } else {
+            notifyListeners();
+        }
+    }
+
+    private ImportedReportSummary runSingleManualPolyglotSpec(
+            String engine, String engineLabel, String specFile, Path reportsDir, WorkerState worker) throws Exception {
+        if ("karate-api".equals(engine)) {
+            List<Path> files = resolveFeatureFiles(projectRoot.resolve("src/test/resources/karate"), specFile);
+            Path junitOut = reportsDir.resolve("karate-junit.xml");
+            return KarateDslExecutor.executeFeatureFiles(files, junitOut, line -> {
+                appendLog(line);
+                updatePolyglotLineProgress(line, worker);
+            });
+        }
+        List<String> cmd = buildPolyglotCommand(engine, specFile, reportsDir, null);
+        Path junitPath = reportsDir.resolve(polyglotJunitFilename(engine));
+        Files.deleteIfExists(junitPath);
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(projectRoot.toFile());
+        pb.redirectErrorStream(true);
+        pb.environment().remove("ELECTRON_RUN_AS_NODE");
+        pb.environment().put("BASE_URL", activeBaseUrl);
+        Process proc = pb.start();
+        activeProcesses.add(proc);
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                appendLog(line);
+                updatePolyglotLineProgress(line, worker);
+            }
+        }
+        proc.waitFor();
+        activeProcesses.remove(proc);
+        worker.status = "Completed";
+        if (Files.isRegularFile(junitPath)) {
+            return UniversalReportImporter.parseJunitXml(
+                    Files.readString(junitPath, StandardCharsets.UTF_8), engineLabel);
+        }
+        return null;
+    }
+
+    private static ImportedReportSummary mergePolyglotSummaries(
+            String engineLabel, List<ImportedReportSummary> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        List<ImportedTestCase> allCases = new ArrayList<>();
+        int passed = 0;
+        int failed = 0;
+        int skipped = 0;
+        double duration = 0.0;
+        for (ImportedReportSummary p : parts) {
+            if (p == null) {
+                continue;
+            }
+            passed += p.passed();
+            failed += p.failed();
+            skipped += p.skipped();
+            duration += p.totalDurationSeconds();
+            if (p.cases() != null) {
+                allCases.addAll(p.cases());
+            }
+        }
+        int total = passed + failed + skipped;
+        int pct = total > 0 ? (int) Math.round((passed * 100.0) / total) : 0;
+        return new ImportedReportSummary(
+                Instant.now().toString(),
+                "Aegis Elastic Batch",
+                engineLabel,
+                total,
+                passed,
+                failed,
+                skipped,
+                pct,
+                duration,
+                passed + "/" + total + " passed (" + pct + "%)",
+                allCases
+        );
     }
 
     private List<String> buildPolyglotCommand(
@@ -698,6 +971,7 @@ public final class TestRunManager {
         int initialAnalysts = switch (mode) {
             case "2", "dual" -> 2;
             case "3" -> 3;
+            case "4" -> 4;
             default -> 1;
         };
         runtimeCloningEnabled = !"1".equals(mode) && !"single".equals(mode);
@@ -776,12 +1050,28 @@ public final class TestRunManager {
         if (!running) {
             throw new IllegalStateException("No active test run to clone an analyst into.");
         }
-        if (activeClasspath.isBlank() || activeQueue == null) {
-            throw new IllegalStateException("Wait until compile completes and execution queue starts.");
-        }
         if (workerStates.size() >= RuntimeAutoscaler.HARD_MAX_ANALYSTS) {
             throw new IllegalStateException(
                     "Maximum safety limit reached (" + RuntimeAutoscaler.HARD_MAX_ANALYSTS + " analysts).");
+        }
+        if (activePolyglotQueue != null) {
+            if (activePolyglotQueue.isEmpty()) {
+                throw new IllegalStateException(
+                        "Queue is already empty — remaining " + activePolyglotLabel + " tests are finishing up.");
+            }
+            int nextNumber = workerStates.size() + 1;
+            maxAnalysts = Math.max(maxAnalysts, nextNumber);
+            spawnPolyglotWorker(
+                    nextNumber,
+                    true,
+                    "User clicked '+ Clone Analyst Now' mid-run — cloning Analyst "
+                            + nextNumber + " on " + activePolyglotLabel
+                            + " for remaining " + activePolyglotQueue.size() + " batch(es)!"
+            );
+            return status();
+        }
+        if (activeClasspath.isBlank() || activeQueue == null) {
+            throw new IllegalStateException("Wait until compile completes and execution queue starts.");
         }
         if (activeQueue.isEmpty()) {
             throw new IllegalStateException("Queue is already empty — remaining scenarios are finishing up.");
@@ -806,6 +1096,9 @@ public final class TestRunManager {
             if (activeQueue != null) {
                 activeQueue.clear();
             }
+            if (activePolyglotQueue != null) {
+                activePolyglotQueue.clear();
+            }
             for (Process proc : activeProcesses) {
                 proc.destroy();
             }
@@ -819,13 +1112,16 @@ public final class TestRunManager {
             Instant end = running || finishedInstant == null ? Instant.now() : finishedInstant;
             elapsed = Math.max(0L, Duration.between(startedInstant, end).toSeconds());
         }
-        int remainingBatches = activeQueue == null ? 0 : activeQueue.size();
+        int remainingBatches = activePolyglotQueue != null
+                ? activePolyglotQueue.size()
+                : (activeQueue == null ? 0 : activeQueue.size());
         List<AnalystLane> lanes = new ArrayList<>();
         for (WorkerState w : workerStates) {
             lanes.add(w.toLane());
         }
+        boolean queueReady = activePolyglotQueue != null || !activeClasspath.isBlank();
         boolean canClone = running
-                && !activeClasspath.isBlank()
+                && queueReady
                 && remainingBatches > 0
                 && workerStates.size() < RuntimeAutoscaler.HARD_MAX_ANALYSTS;
 

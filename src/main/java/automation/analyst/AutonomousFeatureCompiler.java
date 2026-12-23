@@ -52,6 +52,129 @@ public final class AutonomousFeatureCompiler {
             String summary) {
     }
 
+    public record PolyglotBatch(
+            String batchId,
+            String engine,
+            int scenarioCount,
+            String label,
+            Path batchDir,
+            Path configOrSpecPath,
+            Path junitXmlPath,
+            Path cypressShotsDir,
+            List<Path> generatedFiles) {
+    }
+
+    public record ShardedCompilationResult(
+            String engine,
+            int featureFilesScanned,
+            int totalScenarios,
+            int scenariosSkipped,
+            List<PolyglotBatch> batches,
+            String summary) {
+    }
+
+    public static ShardedCompilationResult compileShardedBatches(
+            Path projectRoot,
+            String rawEngine,
+            String tagFilter,
+            boolean includePending,
+            String baseUrl) throws IOException {
+        Path root = projectRoot.toAbsolutePath().normalize();
+        String engine = normalizeEngine(rawEngine);
+        String url = (baseUrl == null || baseUrl.isBlank())
+                ? "https://www.saucedemo.com" : baseUrl.trim().replaceAll("/+$", "");
+
+        Path featuresRoot = root.resolve("src/test/resources/features");
+        List<Path> featureFiles = new ArrayList<>();
+        if (Files.isDirectory(featuresRoot)) {
+            try (Stream<Path> walk = Files.walk(featuresRoot)) {
+                featureFiles = walk
+                        .filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".feature"))
+                        .sorted(Comparator.comparing(Path::toString))
+                        .toList();
+            }
+        }
+
+        List<CompiledScenario> matched = new ArrayList<>();
+        int skipped = 0;
+        for (Path f : featureFiles) {
+            List<CompiledScenario> expanded = parseAndExpandFeature(root, f);
+            for (CompiledScenario sc : expanded) {
+                if (matchesTags(sc.tags(), tagFilter, includePending)
+                        && (!"karate-api".equals(engine) || isApiScenario(sc))) {
+                    matched.add(sc);
+                } else {
+                    skipped++;
+                }
+            }
+        }
+
+        if ("karate-api".equals(engine) && matched.isEmpty()) {
+            matched.add(new CompiledScenario(
+                    "Storefront API Health",
+                    "synthesized_api.feature",
+                    "Storefront root responds with HTTP 200 within 2000 ms",
+                    Set.of("@api"),
+                    List.of(
+                            new CompiledStep("When", "the API client sends a GET request to the base storefront URL",
+                                    List.of()),
+                            new CompiledStep("Then", "the API should respond with HTTP 200 within 2000 ms", List.of())
+                    )
+            ));
+        }
+
+        Path engineDir = root.resolve("target/aegis-generated/" + engine);
+        cleanDirectory(engineDir);
+        Files.createDirectories(engineDir);
+        Path reportsDir = root.resolve("target/universal-reports");
+        Files.createDirectories(reportsDir);
+
+        int chunkSize = matched.size() <= 4 ? 1 : (matched.size() <= 14 ? 2 : 4);
+        List<PolyglotBatch> batches = new ArrayList<>();
+        int batchNum = 1;
+        for (int start = 0; start < matched.size(); start += chunkSize) {
+            int end = Math.min(matched.size(), start + chunkSize);
+            List<CompiledScenario> slice = matched.subList(start, end);
+            String batchId = String.format("B%02d", batchNum++);
+            Path batchDir = engineDir.resolve("batch_" + batchId.toLowerCase(Locale.ROOT));
+            Files.createDirectories(batchDir);
+            Path junitPath = reportsDir.resolve(engine + "-" + batchId.toLowerCase(Locale.ROOT) + ".xml");
+            Path cyShotsDir = batchDir.resolve("shots");
+
+            List<Path> genFiles;
+            Path entryPath;
+            switch (engine) {
+                case "cypress-js" -> {
+                    genFiles = emitCypressSuite(batchDir, url, slice, batchId.toLowerCase(Locale.ROOT));
+                    entryPath = genFiles.get(0);
+                }
+                case "pytest-playwright" -> {
+                    genFiles = emitPytestSuite(batchDir, url, slice, batchId.toLowerCase(Locale.ROOT));
+                    entryPath = genFiles.get(0);
+                }
+                case "karate-api" -> {
+                    genFiles = emitKarateSuite(batchDir, url, slice);
+                    entryPath = genFiles.get(0);
+                }
+                default -> {
+                    genFiles = emitPlaywrightSuite(root, batchDir, url, slice, junitPath,
+                            batchId.toLowerCase(Locale.ROOT));
+                    entryPath = batchDir.resolve("playwright.batch.config.ts");
+                }
+            }
+
+            String firstTitle = slice.get(0).featureTitle();
+            String label = batchId + " (" + slice.size() + " test" + (slice.size() == 1 ? "" : "s")
+                    + "): " + firstTitle;
+            batches.add(new PolyglotBatch(
+                    batchId, engine, slice.size(), label, batchDir, entryPath, junitPath, cyShotsDir, genFiles));
+        }
+
+        String summary = "Auto-synthesized " + matched.size() + " " + engine + " test(s) across "
+                + batches.size() + " parallel batch(es) from " + featureFiles.size() + " .feature file(s).";
+        return new ShardedCompilationResult(engine, featureFiles.size(), matched.size(), skipped, batches, summary);
+    }
+
     public static CompilationResult compileWorkspace(
             Path projectRoot,
             String rawEngine,
@@ -311,6 +434,16 @@ public final class AutonomousFeatureCompiler {
 
     private static List<Path> emitPlaywrightSuite(
             Path root, Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
+        return emitPlaywrightSuite(root, outDir, baseUrl, scenarios, null, "main");
+    }
+
+    private static List<Path> emitPlaywrightSuite(
+            Path root,
+            Path outDir,
+            String baseUrl,
+            List<CompiledScenario> scenarios,
+            Path customJunitPath,
+            String batchTag) throws IOException {
         Map<String, List<CompiledScenario>> byFeature = groupByFeature(scenarios);
         List<Path> files = new ArrayList<>();
         boolean captureEveryStep = scenarios.size() <= 20;
@@ -335,7 +468,7 @@ public final class AutonomousFeatureCompiler {
             sb.append("test.describe('").append(escSingle(entry.getKey())).append("', () => {\n");
             int scIdx = 1;
             for (CompiledScenario sc : entry.getValue()) {
-                String fsSlug = String.format("pw_%02d_%s", globalSc++, toSlug(sc.scenarioTitle()));
+                String fsSlug = String.format("pw_%s_%02d_%s", batchTag, globalSc++, toSlug(sc.scenarioTitle()));
                 boolean isApiOnly = isPureApiScenario(sc);
                 sb.append("  test('#").append(scIdx++).append(" ").append(escSingle(sc.scenarioTitle()))
                         .append("', async ({ page, request }) => {\n");
@@ -378,19 +511,25 @@ public final class AutonomousFeatureCompiler {
             files.add(spec);
         }
 
-        // Write dedicated generated Playwright config pointing at target/aegis-generated/playwright-ts
-        Path cfg = root.resolve("target/aegis-generated/playwright.generated.config.ts");
+        // Write dedicated generated Playwright config
+        Path cfg = customJunitPath != null
+                ? outDir.resolve("playwright.batch.config.ts")
+                : root.resolve("target/aegis-generated/playwright.generated.config.ts");
+        String testDirStr = customJunitPath != null ? "." : "./playwright-ts";
+        String junitOutStr = customJunitPath != null
+                ? escSingle(customJunitPath.toAbsolutePath().toString().replace('\\', '/'))
+                : "../universal-reports/playwright-junit.xml";
         String configContent = """
                 import { defineConfig } from '@playwright/test';
                 export default defineConfig({
-                  testDir: './playwright-ts',
+                  testDir: '%s',
                   timeout: 30000,
                   fullyParallel: true,
-                  workers: 4,
+                  workers: %d,
                   retries: 1,
                   reporter: [
                     ['list'],
-                    ['junit', { outputFile: '../universal-reports/playwright-junit.xml' }]
+                    ['junit', { outputFile: '%s' }]
                   ],
                   use: {
                     baseURL: process.env.BASE_URL || '%s',
@@ -399,7 +538,7 @@ public final class AutonomousFeatureCompiler {
                   },
                   projects: [{ name: 'firefox', use: { browserName: 'firefox' } }]
                 });
-                """.formatted(escSingle(baseUrl));
+                """.formatted(testDirStr, customJunitPath != null ? 2 : 4, junitOutStr, escSingle(baseUrl));
         Files.writeString(cfg, configContent, StandardCharsets.UTF_8);
         return files;
     }
@@ -729,6 +868,11 @@ public final class AutonomousFeatureCompiler {
 
     private static List<Path> emitCypressSuite(
             Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
+        return emitCypressSuite(outDir, baseUrl, scenarios, "main");
+    }
+
+    private static List<Path> emitCypressSuite(
+            Path outDir, String baseUrl, List<CompiledScenario> scenarios, String batchTag) throws IOException {
         Path spec = outDir.resolve("aegis_compiled.cy.js");
         Map<String, List<CompiledScenario>> byFeature = groupByFeature(scenarios);
         Map<String, Map<String, Object>> filmstripLabels = new LinkedHashMap<>();
@@ -748,7 +892,8 @@ public final class AutonomousFeatureCompiler {
             sb.append("describe('").append(escSingle(entry.getKey())).append("', () => {\n");
             int scIdx = 1;
             for (CompiledScenario sc : entry.getValue()) {
-                String fsSlug = String.format("cy_%02d_%s", globalSc++, toSlug(sc.scenarioTitle()).replace('-', '_'));
+                String fsSlug = String.format("cy_%s_%02d_%s", batchTag, globalSc++,
+                        toSlug(sc.scenarioTitle()).replace('-', '_'));
                 boolean isApiOnly = isPureApiScenario(sc);
                 List<String> stepLabels = new ArrayList<>();
                 sb.append("  it('#").append(scIdx++).append(" ").append(escSingle(sc.scenarioTitle()))
@@ -1100,6 +1245,11 @@ public final class AutonomousFeatureCompiler {
 
     private static List<Path> emitPytestSuite(
             Path outDir, String baseUrl, List<CompiledScenario> scenarios) throws IOException {
+        return emitPytestSuite(outDir, baseUrl, scenarios, "main");
+    }
+
+    private static List<Path> emitPytestSuite(
+            Path outDir, String baseUrl, List<CompiledScenario> scenarios, String batchTag) throws IOException {
         Path spec = outDir.resolve("test_aegis_compiled.py");
         boolean captureEveryStep = scenarios.size() <= 20;
         StringBuilder sb = new StringBuilder();
@@ -1118,7 +1268,8 @@ public final class AutonomousFeatureCompiler {
 
         int idx = 1;
         for (CompiledScenario sc : scenarios) {
-            String scSlug = String.format("py_%02d_%s", idx, toSlug(sc.scenarioTitle()).replace('-', '_'));
+            String scSlug = String.format("py_%s_%02d_%s", batchTag, idx,
+                    toSlug(sc.scenarioTitle()).replace('-', '_'));
             String fn = String.format("test_%02d_%s", idx++, toSlug(sc.scenarioTitle()).replace('-', '_'));
             if (fn.length() > 64) {
                 fn = fn.substring(0, 64);
@@ -1491,7 +1642,9 @@ public final class AutonomousFeatureCompiler {
         sb.append("  Background:\n");
         sb.append("    * url '").append(escSingle(baseUrl)).append("'\n");
         sb.append("    * header Accept = 'text/html,application/json,*/*'\n\n");
+        boolean hasExternalUrl = false;
         for (CompiledScenario sc : scenarios) {
+            String scenarioUrl = "";
             String path = "/";
             String method = "GET";
             int expectedStatus = 200;
@@ -1504,9 +1657,17 @@ public final class AutonomousFeatureCompiler {
                 if (mMethod.find()) {
                     method = mMethod.group(1);
                     if (!q.isEmpty() && (q.get(0).startsWith("/") || q.get(0).startsWith("http"))) {
-                        path = q.get(0).startsWith("http")
-                                ? q.get(0).replaceFirst("^https?://[^/]+", "")
-                                : q.get(0);
+                        if (q.get(0).startsWith("http")) {
+                            String raw = q.get(0);
+                            int slashIdx = raw.indexOf('/', raw.indexOf("://") + 3);
+                            scenarioUrl = slashIdx > 0 ? raw.substring(0, slashIdx) : raw;
+                            path = slashIdx > 0 ? raw.substring(slashIdx) : "/";
+                            if (!scenarioUrl.toLowerCase(Locale.ROOT).contains("saucedemo")) {
+                                hasExternalUrl = true;
+                            }
+                        } else {
+                            path = q.get(0);
+                        }
                         if (path.isBlank()) {
                             path = "/";
                         }
@@ -1527,7 +1688,12 @@ public final class AutonomousFeatureCompiler {
             }
             sb.append("  Scenario: ").append(sc.featureTitle()).append(" — ")
                     .append(sc.scenarioTitle()).append("\n");
-            sb.append("    Given path '").append(escSingle(path)).append("'\n");
+            if (!scenarioUrl.isBlank()) {
+                sb.append("    Given url '").append(escSingle(scenarioUrl)).append("'\n");
+                sb.append("    And path '").append(escSingle(path)).append("'\n");
+            } else {
+                sb.append("    Given path '").append(escSingle(path)).append("'\n");
+            }
             sb.append("    When method ").append(method).append("\n");
             sb.append("    Then status ").append(expectedStatus).append("\n");
             if (!expectedBody.isBlank()) {
@@ -1535,7 +1701,7 @@ public final class AutonomousFeatureCompiler {
             }
             sb.append("    And assert responseTime < ").append(maxMs).append("\n\n");
         }
-        if (baseUrl.toLowerCase(Locale.ROOT).contains("saucedemo")) {
+        if (!hasExternalUrl && baseUrl.toLowerCase(Locale.ROOT).contains("saucedemo")) {
             sb.append("  Scenario: Storefront Manifest Asset Health\n");
             sb.append("    Given path '/manifest.json'\n");
             sb.append("    When method GET\n");

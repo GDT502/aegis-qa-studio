@@ -329,12 +329,16 @@ public final class TestAnalystApp {
                 savedSteps = stepPath.toString().replace('\\', '/');
             }
 
+            String analystMode = (req.analystMode() == null || req.analystMode().isBlank())
+                    ? "runtime-auto" : req.analystMode().trim();
+            int maxClones = req.maxAnalysts() != null && req.maxAnalysts() > 0
+                    ? req.maxAnalysts() : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
             boolean shouldRun = req.autoRun() == null || req.autoRun();
             TestRunManager.RunStatus runStatus = shouldRun
                     ? runManager.startRun(new RunRequest(
                             "firefox", uniqueTag, "heuristic-first", true, false, false,
-                            "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
-                            RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", engine, ""))
+                            analystMode, false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                            maxClones, "desktop", "", engine, ""))
                     : runManager.status();
 
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -419,12 +423,16 @@ public final class TestAnalystApp {
                     : (preferredBaseUrl.isBlank() ? "https://www.saucedemo.com" : preferredBaseUrl);
             runManager.setActiveEnvironment("Batch Autopilot (" + savedFeatures.size() + " stories)", activeUrl);
 
+            String analystMode = (req.analystMode() == null || req.analystMode().isBlank())
+                    ? "runtime-auto" : req.analystMode().trim();
+            int maxClones = req.maxAnalysts() != null && req.maxAnalysts() > 0
+                    ? req.maxAnalysts() : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
             boolean shouldRun = req.autoRun() == null || req.autoRun();
             RunStatus runStatus = shouldRun
                     ? runManager.startRun(new RunRequest(
                             "firefox", batchTag, "heuristic-first", true, false, false,
-                            "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
-                            RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", engine, ""))
+                            analystMode, false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
+                            maxClones, "desktop", "", engine, ""))
                     : runManager.status();
 
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -1628,7 +1636,9 @@ public final class TestAnalystApp {
             String engine,
             String devContext,
             boolean scanLivePage,
-            Boolean autoRun) {
+            Boolean autoRun,
+            String analystMode,
+            Integer maxAnalysts) {
     }
 
     private record SpreadsheetImportRequest(
@@ -1659,6 +1669,8 @@ public final class TestAnalystApp {
     private record BatchAutopilotRequest(
             List<BatchStoryItem> stories,
             String engine,
-            Boolean autoRun) {
+            Boolean autoRun,
+            String analystMode,
+            Integer maxAnalysts) {
     }
 }

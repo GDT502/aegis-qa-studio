@@ -585,13 +585,15 @@ Acceptance Criteria:
                                     <button type="button" class="seg-btn active" data-val="runtime-auto">Auto-Clone</button>
                                     <button type="button" class="seg-btn" data-val="1">1 Fixed</button>
                                     <button type="button" class="seg-btn" data-val="2">2 Parallel</button>
-                                    <button type="button" class="seg-btn" data-val="3">3 Max</button>
+                                    <button type="button" class="seg-btn" data-val="3">3 Parallel</button>
+                                    <button type="button" class="seg-btn" data-val="4">4 Max</button>
                                 </div>
                                 <select id="run-analyst-mode" class="hidden">
                                     <option value="runtime-auto" selected>Auto-Clone</option>
                                     <option value="1">1 Fixed</option>
                                     <option value="2">2 Parallel</option>
-                                    <option value="3">3 Max</option>
+                                    <option value="3">3 Parallel</option>
+                                    <option value="4">4 Max</option>
                                 </select>
                             </div>
                             <div class="field" style="flex: 1.4; min-width: 220px;">
@@ -1959,6 +1961,56 @@ STORY-302: As a shopper..."></textarea>
         <div id="st-meta-bar" class="st-meta-bar"></div>
         <div id="st-live-log" class="st-live-log">Waiting to execute live self-test checks...</div>
         <div id="st-results-container" class="st-results-scroll"></div>
+    </div>
+</div>
+
+<!-- AUTOPILOT ENGINE & ELASTIC CLONE PICKER MODAL -->
+<div id="autopilot-modal-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal" role="dialog" aria-label="Choose Autopilot Engine & Analyst Clones" style="max-width:600px; padding:20px;">
+        <div class="card-header" style="margin-bottom:12px;">
+            <div>
+                <h2 style="margin:0; font-size:18px;">Launch Autopilot — Choose Engine &amp; Clones</h2>
+                <p id="ap-modal-subtitle" class="subtitle" style="margin:4px 0 0;">Select which execution engine and how many Elastic Test Analysts to run.</p>
+            </div>
+            <button id="ap-modal-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
+        </div>
+
+        <div class="field" style="margin-bottom:14px;">
+            <label>1. Choose Test Execution Engine</label>
+            <div class="segmented" id="ap-modal-engine-pills" style="flex-wrap:wrap;">
+                <button type="button" class="seg-btn active" data-ap-engine="playwright-ts">Playwright TS</button>
+                <button type="button" class="seg-btn" data-ap-engine="cypress-js">Cypress JS</button>
+                <button type="button" class="seg-btn" data-ap-engine="pytest-playwright">Pytest Python</button>
+                <button type="button" class="seg-btn" data-ap-engine="java-bdd">Java &bull; BDD</button>
+                <button type="button" class="seg-btn" data-ap-engine="karate-api">Karate API</button>
+            </div>
+        </div>
+
+        <div class="form-row" style="margin-bottom:16px;">
+            <div class="field" style="flex:1.5;">
+                <label for="ap-modal-analyst-mode">2. Elastic Test Analyst Cloning</label>
+                <select id="ap-modal-analyst-mode">
+                    <option value="runtime-auto" selected>Auto-Clone (Starts 1, clones mid-run if slow)</option>
+                    <option value="2">2 Analysts Immediately (Parallel Clones)</option>
+                    <option value="3">3 Analysts Immediately (Parallel Clones)</option>
+                    <option value="4">4 Analysts Immediately (Max Parallel Speed)</option>
+                    <option value="1">1 Analyst Fixed (No Cloning)</option>
+                </select>
+            </div>
+            <div class="field" style="max-width:160px;">
+                <label for="ap-modal-max-clones">Max Clones Cap</label>
+                <select id="ap-modal-max-clones">
+                    <option value="2">Up to 2 Analysts</option>
+                    <option value="3" selected>Up to 3 Analysts</option>
+                    <option value="4">Up to 4 Analysts</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="form-actions" style="justify-content:flex-end; gap:8px;">
+            <button id="ap-modal-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+            <button id="ap-modal-launch-btn" type="button" class="btn btn-success">Launch Autopilot</button>
+        </div>
     </div>
 </div>
 

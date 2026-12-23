@@ -92,11 +92,22 @@ public final class FilmstripService {
 
     public static void ingestCypressScreenshots(Path projectRoot, ImportedReportSummary imported) {
         Path root = projectRoot.toAbsolutePath().normalize();
-        Path cyShotsDir = root.resolve("cypress/screenshots");
-        if (!Files.isDirectory(cyShotsDir)) {
+        ingestCypressScreenshotsFrom(
+                root,
+                root.resolve("cypress/screenshots"),
+                root.resolve("target/aegis-generated/cypress-js/filmstrip-labels.json"),
+                imported);
+    }
+
+    public static void ingestCypressScreenshotsFrom(
+            Path projectRoot,
+            Path cyShotsDir,
+            Path labelsFile,
+            ImportedReportSummary imported) {
+        Path root = projectRoot.toAbsolutePath().normalize();
+        if (cyShotsDir == null || !Files.isDirectory(cyShotsDir)) {
             return;
         }
-        Path labelsFile = root.resolve("target/aegis-generated/cypress-js/filmstrip-labels.json");
         Map<String, JsonObject> scenarioMeta = new LinkedHashMap<>();
         if (Files.isRegularFile(labelsFile)) {
             try {
