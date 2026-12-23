@@ -69,7 +69,7 @@ public final class QaCopilotService {
         }
         String[] models = {geminiClient.configuredModel(), "gemini-flash-lite-latest"};
         String prompt = """
-                You are an expert Principal QA Test Analyst embedded inside Serenity Test Analyst Studio.
+                You are an expert Principal QA Test Analyst embedded inside Aegis QA Studio.
                 Answer the user's question concisely (4-8 bullet points or short paragraphs max) grounded
                 strictly in the LIVE STUDIO TELEMETRY below. Do not invent test results not in the data.
 

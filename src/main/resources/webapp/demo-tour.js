@@ -3,11 +3,11 @@
 
     const STOPS = [
         {
-            title: "Welcome to Serenity Test Analyst Studio",
+            title: "Welcome to Aegis QA Studio",
             tab: "workbench",
             selector: ".topbar",
             badge: "Stop 1 of 10 • Overview",
-            body: "This is an end-to-end AI QA Test Analyst platform built on Serenity BDD & Screenplay. The top bar gives you live workspace KPIs, multi-environment switching, Gemini Free Tier status, and the slide-out AI QA Copilot.",
+            body: "Welcome to Aegis QA Studio — your Autonomous Quality Command Center. The top bar gives you live workspace KPIs, multi-environment switching, Executive Wallboard, AI status, and the slide-out AI QA Copilot.",
             talkingPoint: "Talking Point: Everything runs 100% locally at $0 with optional Gemini Free Tier AI."
         },
         {
@@ -59,12 +59,12 @@
             talkingPoint: "Talking Point: Turns flaky locator failures into 1-click self-remediating PR fixes."
         },
         {
-            title: "Grafana-Style Performance & Unified Reporting Hub",
+            title: "Performance Observability & Unified Reporting Hub",
             tab: "reporting",
             selector: "#tab-reporting",
             badge: "Stop 8 of 10 • Observability",
-            body: "Monitor live JVM CPU/Heap/Threads + k6-style HTTP load probes under Performance, and view In-House Pass-Rate Donuts, Sprint Stage breakdowns, embedded Serenity HTML reports, Filmstrip Replay & AI Sign-Off under Reporting.",
-            talkingPoint: "Talking Point: Executives get 1-click Slack/Markdown sign-off and interactive Serenity docs."
+            body: "Monitor live JVM CPU/Heap/Threads + HTTP load probes under Performance, and view In-House Pass-Rate Donuts, RTM Audit Exports, Sprint Stage breakdowns, embedded Interactive & Executive Summary reports, Filmstrip Replay & AI Sign-Off under Reporting.",
+            talkingPoint: "Talking Point: Executives get 1-click Slack/Markdown sign-off, RTM compliance CSV/HTML, and interactive test docs."
         },
         {
             title: "QA Labs: Click-to-Gherkin, Chaos Proxy, OWASP & CI Pack",
@@ -75,11 +75,11 @@
             talkingPoint: "Talking Point: Functional, resilience, security, and CI/CD gates all in one Studio."
         },
         {
-            title: "Serenity Studio Self-Test Analyst & AI Copilot",
+            title: "Aegis Studio Self-Test Analyst & Executive Wallboard",
             tab: "labs",
             selector: "#self-test-trigger-btn",
             badge: "Stop 10 of 10 • Meta-QA",
-            body: "Click Studio Self-Test in the bottom-left sidebar to watch the Self-Test Analyst stream 21 live health checks across UI wiring, BDD glue, HTTP endpoints, security & CI pack — also enforced in mvn test!",
+            body: "Click Studio Self-Test in the bottom-left sidebar to watch Aegis stream 22 live health checks across UI wiring, BDD glue, HTTP endpoints, RTM, security & CI pack — also enforced automatically on every build!",
             talkingPoint: "Talking Point: The Studio even QA-tests itself automatically on every build."
         }
     ];

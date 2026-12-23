@@ -1360,13 +1360,13 @@ function initCommandPalette() {
         } },
         { label: "Go to Self-Healing & Failure Debugger", sub: "Tab 5", run: () => switchTab("triage") },
         { label: "Go to Insights, Quality Gates & Backlog", sub: "Tab 6", run: () => switchTab("insights") },
-        { label: "Go to Performance Monitor (Grafana View)", sub: "Tab 7", run: () => switchTab("performance") },
-        { label: "Go to Reporting Hub (In-House & Serenity)", sub: "Tab 8", run: () => switchTab("reporting") },
-        { label: "Open Serenity Single-Page Summary in Hub", sub: "Report", run: () => {
+        { label: "Go to Performance & Load Monitor", sub: "Observe", run: () => switchTab("performance") },
+        { label: "Go to Reporting Hub (Dashboard, RTM & Reports)", sub: "Observe", run: () => switchTab("reporting") },
+        { label: "Open Single-Page Executive Summary in Hub", sub: "Report", run: () => {
             switchTab("reporting");
             switchReportingView("serenity-summary");
         } },
-        { label: "Run HTTP Performance Load Probe (k6-style)", sub: "Perf", run: () => {
+        { label: "Run HTTP Performance Load Probe", sub: "Perf", run: () => {
             switchTab("performance");
             if (window.SerenityPerfDashboard) { window.SerenityPerfDashboard.runProbe(); }
         } },
@@ -1411,11 +1411,11 @@ function initCommandPalette() {
             switchLabsView("security");
             runSecurityAuditScan();
         } },
-        { label: "Run Serenity Studio Self-Test Analyst (Full Health Audit)", sub: "Self-Test", run: () => openSelfTestModal(true) },
+        { label: "Run Aegis Studio Self-Test Analyst (Full Health Audit)", sub: "Self-Test", run: () => openSelfTestModal(true) },
         { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
         { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
         { label: "Copy Markdown QA Sign-Off Report", sub: "Export", run: () => handleCopyExport("markdown") },
-        { label: "Open Full Interactive Serenity Report", sub: "Report", run: () => window.open("/reports/index.html", "_blank") }
+        { label: "Open Full Interactive Test Report", sub: "Report", run: () => window.open("/reports/index.html", "_blank") }
     ];
 
     let activeIdx = 0;
@@ -2095,7 +2095,7 @@ function runStudioSelfTest() {
     if (logEl) {
         logEl.textContent = "";
     }
-    appendSelfTestLog("Starting Serenity Studio Self-Test Analyst live stream...");
+    appendSelfTestLog("Starting Aegis QA Studio Self-Test Analyst live stream...");
     updateSelfTestProgress(0, 1, "Connecting to Self-Test Analyst stream...", true);
 
     let totalChecks = 0;
@@ -2308,7 +2308,7 @@ async function copySelfTestReport() {
     }
     const r = latestSelfTestReport;
     const lines = [
-        `# Serenity Studio Self-Test Analyst Report`,
+        `# Aegis QA Studio Self-Test Analyst Report`,
         `**Verdict:** ${r.overallVerdict} (${r.passed} passed, ${r.warnings} warning(s), ${r.failed} failed in ${r.totalDurationMs} ms)`,
         `**Timestamp:** ${r.runAt}`,
         ""

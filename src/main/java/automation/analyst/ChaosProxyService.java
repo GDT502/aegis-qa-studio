@@ -286,7 +286,7 @@ public final class ChaosProxyService {
 
         if ("/chaos-health-probe".equals(path)) {
             passedThrough.incrementAndGet();
-            byte[] okBody = "{\"status\":\"UP\",\"proxy\":\"Serenity Chaos Proxy\"}"
+            byte[] okBody = "{\"status\":\"UP\",\"proxy\":\"Aegis Chaos Proxy\"}"
                     .getBytes(StandardCharsets.UTF_8);
             sendRaw(exchange, 200, "application/json", okBody);
             recordLog(method, path, 200, elapsedMs(start), "PASS_THROUGH",
@@ -331,7 +331,7 @@ public final class ChaosProxyService {
     private static void sendRaw(HttpExchange exchange, int status, String contentType, byte[] body)
             throws IOException {
         exchange.getResponseHeaders().set("Content-Type", contentType);
-        exchange.getResponseHeaders().set("X-Serenity-Chaos-Proxy", "active");
+        exchange.getResponseHeaders().set("X-Aegis-Chaos-Proxy", "active");
         exchange.sendResponseHeaders(status, body.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(body);

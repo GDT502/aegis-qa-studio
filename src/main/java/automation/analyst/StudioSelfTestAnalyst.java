@@ -501,7 +501,7 @@ public final class StudioSelfTestAnalyst {
                     + " CI artifacts ready (Dockerfile, docker-compose.yml, qa-pipeline.yml).");
         }));
         tasks.add(new CheckTask(
-                "Toolchain & Reports", "Compiled classes & Serenity report readiness", () -> {
+                "Toolchain & Reports", "Compiled classes & interactive report readiness", () -> {
             WorkspaceSnapshot snapshot = getOrScan(snapshotRef);
             boolean hasClasses = Files.isDirectory(projectRoot.resolve("target/classes"));
             boolean hasReports = snapshot.latestRun().interactiveReportAvailable()
@@ -510,9 +510,9 @@ public final class StudioSelfTestAnalyst {
                 return CheckOutcome.fail("target/classes directory missing — run mvn test-compile.");
             }
             if (!hasReports) {
-                return CheckOutcome.warn("Classes compiled; run any suite once to generate Serenity HTML reports.");
+                return CheckOutcome.warn("Classes compiled; run any suite once to generate HTML test reports.");
             }
-            return CheckOutcome.pass("Compiled classes & Serenity Interactive + Summary reports ready.");
+            return CheckOutcome.pass("Compiled classes & Interactive + Executive Summary reports ready.");
         }));
 
         return tasks;

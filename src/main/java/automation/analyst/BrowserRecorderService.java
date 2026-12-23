@@ -178,7 +178,7 @@ public final class BrowserRecorderService {
         StringBuilder sb = new StringBuilder();
         sb.append("@recorded @ready-for-qa\n");
         sb.append("Feature: Recorded browser user journey\n");
-        sb.append("  Captured interactively via Serenity Studio Click-to-Gherkin Recorder\n\n");
+        sb.append("  Captured interactively via Aegis QA Click-to-Gherkin Recorder\n\n");
         sb.append("  Scenario: Verify recorded user flow on ").append(shortHost(startUrl)).append("\n");
 
         if (steps.isEmpty()) {

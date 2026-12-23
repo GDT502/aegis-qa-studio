@@ -101,7 +101,7 @@ public final class TestDataGraphService {
 
         // === TIER 1: UPSTREAM SOURCES & RULES ===
         String promptNote = customPrompt == null || customPrompt.isBlank()
-                ? "Auto-synthesized from Serenity workspace schema"
+                ? "Auto-synthesized from Aegis QA workspace schema"
                 : customPrompt.trim();
         nodes.add(new DataNode(
                 "up-schema",
@@ -326,8 +326,8 @@ public final class TestDataGraphService {
         }
 
         nodes.add(new DataNode(
-                "down-serenity",
-                "Serenity Report",
+                "down-report",
+                "Interactive Report",
                 ":ReportArtifact",
                 "DOWNSTREAM",
                 "#a855f7",
@@ -335,7 +335,7 @@ public final class TestDataGraphService {
                 orderedMap("interactive", "/reports/index.html", "summary", "/reports/serenity-summary.html")
         ));
         for (String fId : downstreamFeatureIds) {
-            rels.add(new DataRelationship("r" + relSeq++, fId, "down-serenity", "PUBLISHES_TO"));
+            rels.add(new DataRelationship("r" + relSeq++, fId, "down-report", "PUBLISHES_TO"));
         }
 
         Map<String, Object> fixtureDoc = orderedMap(

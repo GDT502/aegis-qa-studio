@@ -140,7 +140,7 @@ public final class TestAnalystApp {
         TestAnalystApp app = new TestAnalystApp(root);
         int boundPort = app.start(port);
         System.out.println("=================================================================");
-        System.out.println("  Serenity Test Analyst Studio running at http://localhost:" + boundPort);
+        System.out.println("  Aegis QA Studio running at http://localhost:" + boundPort);
         System.out.println("  Gemini Free Tier AI: "
                 + (app.analystClient.isConfigured()
                 ? "ENABLED (" + app.analystClient.configuredModel() + ")"
@@ -544,7 +544,7 @@ public final class TestAnalystApp {
             WebhookTestRequest req = readJson(exchange, WebhookTestRequest.class);
             String msg = RunScheduler.sendWebhookNotification(
                     req.webhookUrl(),
-                    "Serenity Test Analyst Studio — Test webhook alert connected successfully!"
+                    "Aegis QA Studio — Test webhook alert connected successfully!"
             );
             sendJson(exchange, 200, Map.of("message", msg));
         } catch (IllegalArgumentException | JsonParseException e) {
@@ -692,7 +692,7 @@ public final class TestAnalystApp {
         Path file = reportRoot.resolve(relative).normalize();
         if (!file.startsWith(reportRoot) || !Files.isRegularFile(file)) {
             sendText(exchange, 404, "text/plain; charset=UTF-8",
-                    "Serenity report file not found. Run a test suite first.");
+                    "Test report file not found. Run a test suite first.");
             return;
         }
         byte[] bytes = Files.readAllBytes(file);
@@ -829,11 +829,11 @@ public final class TestAnalystApp {
         RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
         if (html) {
             exchange.getResponseHeaders().set(
-                    "Content-Disposition", "attachment; filename=\"serenity-rtm-audit.html\"");
+                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit.html\"");
             sendText(exchange, 200, "text/html; charset=UTF-8", TraceabilityService.toAuditHtml(rtm));
         } else {
             exchange.getResponseHeaders().set(
-                    "Content-Disposition", "attachment; filename=\"serenity-rtm-audit.csv\"");
+                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit.csv\"");
             sendText(exchange, 200, "text/csv; charset=UTF-8", TraceabilityService.toCsv(rtm));
         }
     }

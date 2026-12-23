@@ -1,4 +1,4 @@
-/* Interactive Floating Node-Graph Canvas for Serenity Test Analyst Studio */
+/* Interactive Floating Node-Graph Canvas for Aegis QA Studio */
 (function () {
     const POS_STORAGE_KEY = "studio-canvas-positions";
 
@@ -287,7 +287,7 @@
             kind: "database",
             badge: `${historyCount} runs`,
             badgeClass: latestRun && (latestRun.failed + latestRun.broken) > 0 ? "pill-red" : "pill-green",
-            title: "Serenity & History Store",
+            title: "Reports & History Store",
             subtitle: "Unified Reports + JSON Store",
             accent: "#a855f7",
             defaultX: 870,
@@ -303,7 +303,7 @@
                 historySummary: ins && ins.history ? ins.history.speedBenchmark : null,
                 flakyScenarios: ins && ins.history ? ins.history.flakyScenarios : []
             },
-            action: { label: "Open Serenity Report", type: "open-report" }
+            action: { label: "Open Interactive Report", type: "open-report" }
         });
 
         state.nodes = nodes;
@@ -1156,7 +1156,7 @@
 
     function exportCanvas(format) {
         const svgStr = buildExportSvgString();
-        const filename = `serenity-node-canvas-${state.mode}.${format}`;
+        const filename = `aegis-node-canvas-${state.mode}.${format}`;
         if (format === "svg") {
             const blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
             downloadBlob(blob, filename);

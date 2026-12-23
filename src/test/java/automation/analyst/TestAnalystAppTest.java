@@ -27,7 +27,7 @@ class TestAnalystAppTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, htmlRes.statusCode());
-            assertTrue(htmlRes.body().contains("Serenity Test Analyst Studio"));
+            assertTrue(htmlRes.body().contains("Aegis QA Studio"));
 
             HttpResponse<String> wsRes = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/workspace")).GET().build(),

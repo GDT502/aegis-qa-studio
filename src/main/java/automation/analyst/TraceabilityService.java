@@ -145,7 +145,7 @@ public final class TraceabilityService {
     public static String toAuditHtml(RtmSnapshot rtm) {
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\">");
-        sb.append("<title>Serenity Requirements Traceability Matrix (RTM)</title>");
+        sb.append("<title>Aegis QA — Requirements Traceability Matrix (RTM)</title>");
         sb.append("<style>body{font-family:system-ui,sans-serif;margin:28px;color:#0f172a;background:#f8fafc;}");
         sb.append("h1{margin:0 0 6px;} .meta{color:#475569;margin-bottom:16px;}");
         sb.append("table{border-collapse:collapse;width:100%;background:#fff;font-size:13px;}");

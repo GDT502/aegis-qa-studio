@@ -64,7 +64,7 @@ public final class StakeholderExporter {
         }
 
         String slack = """
-                *Serenity QA Sprint Release Update — Verdict: %s*
+                *Aegis QA Sprint Release Update — Verdict: %s*
                 • *Latest Run:* %d passed / %d total (%d failed, %d pending)
                 • *Elastic Analysts:* %s
                 • *Sprint Stages:* %s
@@ -83,7 +83,7 @@ public final class StakeholderExporter {
         ).trim();
 
         StringBuilder md = new StringBuilder();
-        md.append("# Serenity BDD Sprint QA Sign-Off Report\n\n");
+        md.append("# Aegis QA Sprint Sign-Off Report\n\n");
         md.append("- **Generated:** ").append(Instant.now()).append("\n");
         md.append("- **Release Verdict:** **").append(verdict).append("**\n");
         md.append("- **Latest Execution:** ").append(run.passed()).append(" passed / ")

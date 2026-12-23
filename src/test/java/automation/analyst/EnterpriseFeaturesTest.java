@@ -169,6 +169,6 @@ class EnterpriseFeaturesTest {
         );
         assertEquals("GO", export.verdict());
         assertTrue(export.slackText().contains("Verdict: GO"));
-        assertTrue(export.markdownReport().contains("# Serenity BDD Sprint QA Sign-Off Report"));
+        assertTrue(export.markdownReport().contains("# Aegis QA Sprint Sign-Off Report"));
     }
 }

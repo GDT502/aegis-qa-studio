@@ -1,4 +1,4 @@
-/* Grafana Labs-Style Performance Observability Dashboard for Serenity Studio */
+/* Performance & Load Observability Dashboard for Aegis QA Studio */
 (function () {
     let pollTimer = null;
     let latestSnap = null;
@@ -132,7 +132,7 @@
             return;
         }
         if (!probe || !probe.latenciesMs || !probe.latenciesMs.length) {
-            box.innerHTML = `<div class="empty-state">Click <strong>Run HTTP Load Probe</strong> above to fire a live Grafana k6-style latency &amp; throughput test against your target app.</div>`;
+            box.innerHTML = `<div class="empty-state">Click <strong>Run HTTP Load Probe</strong> above to fire a live latency &amp; throughput load test against your target app.</div>`;
             meta.innerHTML = "";
             return;
         }
@@ -220,7 +220,7 @@
             return;
         }
         if (!items || !items.length) {
-            el.innerHTML = `<div class="empty-state">Run any Serenity suite to visualize scenario latency bottlenecks here.</div>`;
+            el.innerHTML = `<div class="empty-state">Run any test suite to visualize scenario latency bottlenecks here.</div>`;
             return;
         }
         const maxMs = Math.max(500, ...items.map(i => i.durationMs || 0));

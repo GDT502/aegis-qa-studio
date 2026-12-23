@@ -13,9 +13,9 @@ public final class CiPackService {
             new PackDescriptor("dockerfile", "Dockerfile", "Dockerfile",
                     "Container image with JDK 17, Maven & Headless Firefox ESR"),
             new PackDescriptor("compose", "Docker Compose", "docker-compose.yml",
-                    "1-command local Serenity Studio + CI runner stack"),
+                    "1-command local Aegis QA Studio + CI runner stack"),
             new PackDescriptor("github_actions", "GitHub Actions Pipeline", ".github/workflows/qa-pipeline.yml",
-                    "PR gate: Checkstyle + Studio Self-Test + Headless Firefox Serenity reports")
+                    "PR gate: Checkstyle + Studio Self-Test + Headless Firefox BDD reports")
     );
 
     private final Path projectRoot;

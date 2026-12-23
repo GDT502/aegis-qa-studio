@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Serenity Test Analyst Studio</title>
+    <title>Aegis QA Studio — Autonomous Quality Command Center</title>
     <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,10 +12,10 @@
     <aside id="studio-sidebar" class="sidebar">
         <div class="sidebar-top">
             <div class="brand">
-                <div class="brand-icon">QA</div>
+                <div class="brand-icon">AQ</div>
                 <div class="brand-text">
-                    <h1>Serenity Studio</h1>
-                    <p class="subtitle">AI Test Analyst</p>
+                    <h1>Aegis QA Studio</h1>
+                    <p class="subtitle">Autonomous Quality Command Center</p>
                 </div>
             </div>
             <button id="sidebar-collapse-btn" type="button" class="icon-btn" title="Collapse sidebar">&#171;</button>
@@ -71,7 +71,7 @@
             </button>
 
             <div class="nav-section-label">Observe</div>
-            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance Observability (Grafana View)">
+            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance & Load Observability">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
                 </span>
@@ -79,7 +79,7 @@
                 <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
             </button>
 
-            <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — In-House, RTM & Serenity BDD">
+            <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — Dashboard, RTM & Executive Reports">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2v4H8z"/><path d="M12 11h2v6h-2z"/><path d="M16 14h2v3h-2z"/></svg>
                 </span>
@@ -105,7 +105,7 @@
         </nav>
 
         <div class="sidebar-footer">
-            <button id="self-test-trigger-btn" type="button" class="sidebar-action" title="Run Serenity Studio Self-Test Analyst">
+            <button id="self-test-trigger-btn" type="button" class="sidebar-action" title="Run Aegis Studio Self-Test Analyst">
                 <span class="nav-label">Studio Self-Test</span>
                 <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">QA</span>
             </button>
@@ -295,7 +295,7 @@ Acceptance Criteria:
                         </div>
                         <div id="analysis-empty" class="empty-state">
                             Paste a user story or click a sample above, then click <strong>Analyze as Test Analyst</strong>.
-                            The analyst inspects your existing Serenity features and step definitions to identify
+                            The analyst inspects your existing BDD feature files and step definitions to identify
                             coverage gaps, risks, clarifying questions, and ready-to-save Gherkin.
                         </div>
                         <div id="analysis-output" class="hidden">
@@ -411,7 +411,7 @@ Acceptance Criteria:
                                 Open Reporting Hub &rarr;
                             </button>
                             <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
-                                Serenity Report &#8599;
+                                Interactive Report &#8599;
                             </a>
                             <a id="link-summary-report" href="/reports/serenity-summary.html" target="_blank" class="btn btn-secondary btn-sm">
                                 Single-Page Summary &#8599;
@@ -423,7 +423,7 @@ Acceptance Criteria:
 
                 <div class="card">
                     <div class="card-header">
-                        <h2>Run Serenity BDD Acceptance Suite</h2>
+                        <h2>Run Automated Acceptance Suite</h2>
                         <span id="run-status-pill" class="pill pill-muted">Idle</span>
                     </div>
                     <form id="run-form">
@@ -546,7 +546,7 @@ Acceptance Criteria:
                         </div>
                     </div>
 
-                    <pre id="run-console" class="console-output">Click "Run Suite" to execute Serenity BDD tests and stream live logs here.</pre>
+                    <pre id="run-console" class="console-output">Click "Run Suite" to execute automated tests and stream live logs here.</pre>
                 </div>
             </section>
 
@@ -780,7 +780,7 @@ STORY-302: As a shopper..."></textarea>
                 <div class="gf-toolbar">
                     <div class="gf-toolbar-left">
                         <span class="gf-logo-dot"></span>
-                        <strong>Studio Performance &amp; k6 Observability</strong>
+                        <strong>Aegis Performance &amp; Load Observability</strong>
                         <span id="gf-live-badge" class="pill pill-green">Telemetry Active</span>
                         <span id="gf-last-updated" class="feature-meta" style="margin:0;">Updated --</span>
                     </div>
@@ -834,7 +834,7 @@ STORY-302: As a shopper..."></textarea>
                     <div class="gf-panel gf-stat-card" id="gf-card-probe">
                         <div class="gf-panel-title">HTTP Probe p95 / RPS</div>
                         <div class="gf-stat-value" id="gf-val-probe">--</div>
-                        <div class="gf-stat-sub" id="gf-sub-probe">Run k6 probe below</div>
+                        <div class="gf-stat-sub" id="gf-sub-probe">Run HTTP load probe below</div>
                         <svg id="gf-spark-probe" class="gf-sparkline" viewBox="0 0 180 34" preserveAspectRatio="none"></svg>
                     </div>
                 </div>
@@ -855,7 +855,7 @@ STORY-302: As a shopper..."></textarea>
 
                     <div class="gf-panel">
                         <div class="gf-panel-header">
-                            <span class="gf-panel-title">k6-Style HTTP Load Probe &amp; SLA Threshold (500ms)</span>
+                            <span class="gf-panel-title">HTTP Load Probe &amp; SLA Threshold (500ms)</span>
                             <div class="gf-legend">
                                 <span class="gf-leg-item"><i style="background:#73bf69"></i>Req Latency (ms)</span>
                                 <span class="gf-leg-item"><i style="background:#f2495c"></i>SLA 500ms</span>
@@ -893,7 +893,7 @@ STORY-302: As a shopper..."></textarea>
                     <div class="gf-panel">
                         <div class="gf-panel-header">
                             <span class="gf-panel-title">Slowest Scenarios — Bottleneck Bar Gauge (ms)</span>
-                            <span class="feature-meta" style="margin:0;">Top 8 from latest Serenity run</span>
+                            <span class="feature-meta" style="margin:0;">Top 8 from latest test run</span>
                         </div>
                         <div id="gf-slowest-bars" class="gf-bar-gauge-list"></div>
                     </div>
@@ -908,8 +908,8 @@ STORY-302: As a shopper..."></textarea>
                             <div class="segmented subtab-strip" id="reporting-subtabs">
                                 <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">Dashboard</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Serenity Full</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Summary</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Interactive Report</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Executive Summary</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Filmstrip</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Sign-Off</button>
                             </div>
@@ -973,24 +973,24 @@ STORY-302: As a shopper..."></textarea>
                     <div class="card">
                         <div class="card-header">
                             <div>
-                                <h2>Serenity BDD Interactive Report (index.html)</h2>
-                                <p class="subtitle">Full living documentation, requirements tree, step screenshots, and custom sprint fields</p>
+                                <h2>Interactive Test Report (index.html)</h2>
+                                <p class="subtitle">Full living documentation, requirements tree, step screenshots, and sprint workflow telemetry</p>
                             </div>
                             <div class="header-controls">
                                 <button id="rep-reload-full-btn" type="button" class="btn btn-secondary btn-sm">Reload Report</button>
                                 <a href="/reports/index.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
                             </div>
                         </div>
-                        <iframe id="full-report-iframe" class="report-iframe report-iframe-tall" title="Serenity Full Interactive Report"></iframe>
+                        <iframe id="full-report-iframe" class="report-iframe report-iframe-tall" title="Interactive Test Report"></iframe>
                     </div>
                 </div>
 
-                <!-- SUB-VIEW 3: SERENITY SINGLE-PAGE SUMMARY (EMBEDDED) -->
+                <!-- SUB-VIEW 3: SINGLE-PAGE EXECUTIVE SUMMARY (EMBEDDED) -->
                 <div id="rep-view-serenity-summary" class="rep-subview hidden">
                     <div class="card">
                         <div class="card-header">
                             <div>
-                                <h2>Serenity Single-Page Executive Summary (serenity-summary.html)</h2>
+                                <h2>Single-Page Executive Test Summary</h2>
                                 <p class="subtitle">Stakeholder-ready single-page HTML summary with Sprint Stages &amp; Elastic Test Analysts</p>
                             </div>
                             <div class="header-controls">
@@ -998,7 +998,7 @@ STORY-302: As a shopper..."></textarea>
                                 <a href="/reports/serenity-summary.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
                             </div>
                         </div>
-                        <iframe id="summary-report-iframe" class="report-iframe report-iframe-tall" title="Serenity Single-Page Summary"></iframe>
+                        <iframe id="summary-report-iframe" class="report-iframe report-iframe-tall" title="Single-Page Executive Test Summary"></iframe>
                     </div>
                 </div>
 
@@ -1008,7 +1008,7 @@ STORY-302: As a shopper..."></textarea>
                         <div class="card-header">
                             <div>
                                 <h2>Step-by-Step Screenshot Filmstrip Replay</h2>
-                                <p class="subtitle">Scrub through Serenity browser screenshots step by step like a video replay</p>
+                                <p class="subtitle">Scrub through browser execution screenshots step by step like a video replay</p>
                             </div>
                             <div class="header-controls">
                                 <select id="filmstrip-scenario-select" class="compact-input wide">
@@ -1099,8 +1099,8 @@ STORY-302: As a shopper..."></textarea>
                             <div class="header-controls">
                                 <input id="rtm-search-input" type="search" class="compact-input wide" placeholder="Filter by Req ID, feature, stage, status...">
                                 <button id="rtm-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh RTM</button>
-                                <a href="/api/rtm/export?format=csv" class="btn btn-success btn-sm" download="serenity-rtm-audit.csv">Export CSV</a>
-                                <a href="/api/rtm/export?format=html" class="btn btn-primary btn-sm" download="serenity-rtm-audit.html">Export Audit HTML</a>
+                                <a href="/api/rtm/export?format=csv" class="btn btn-success btn-sm" download="aegis-rtm-audit.csv">Export CSV</a>
+                                <a href="/api/rtm/export?format=html" class="btn btn-primary btn-sm" download="aegis-rtm-audit.html">Export Audit HTML</a>
                             </div>
                         </div>
                         <div id="rtm-kpi-row" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
@@ -1534,7 +1534,7 @@ STORY-302: As a shopper..."></textarea>
                         <div class="card-header">
                             <div>
                                 <h2>One-Click Docker &amp; GitHub Actions CI Pack</h2>
-                                <p class="subtitle">Production-ready containerization and PR pipeline enforcing Checkstyle, Studio Self-Test &amp; Headless Firefox Serenity BDD reports</p>
+                                <p class="subtitle">Production-ready containerization and PR pipeline enforcing Checkstyle, Studio Self-Test &amp; Headless Firefox BDD reports</p>
                             </div>
                             <div class="header-controls">
                                 <span id="ci-pack-badge" class="pill pill-green">Checking...</span>
@@ -1542,8 +1542,8 @@ STORY-302: As a shopper..."></textarea>
                             </div>
                         </div>
                         <div id="ci-quickstart-box" class="summary-box">
-                            Quick Start: <code>docker compose up --build</code> (launches Serenity Studio on :8080) &bull;
-                            CI Run: <code>docker compose --profile ci run --rm serenity-ci-suite</code>
+                            Quick Start: <code>docker compose up --build</code> (launches Aegis QA Studio on :8080) &bull;
+                            CI Run: <code>docker compose --profile ci run --rm aegis-ci-suite</code>
                         </div>
                         <div id="ci-artifacts-grid" class="grid-three" style="margin-bottom:12px;"></div>
                         <div class="card-header">
@@ -1595,7 +1595,7 @@ STORY-302: As a shopper..."></textarea>
     <div class="copilot-header">
         <div>
             <strong>AI QA Copilot</strong>
-            <div class="feature-meta" style="margin:0;">Grounded in live workspace, Serenity reports &amp; Grafana telemetry</div>
+            <div class="feature-meta" style="margin:0;">Grounded in live workspace, test reports &amp; performance telemetry</div>
         </div>
         <button id="copilot-close-btn" type="button" class="icon-btn">&times;</button>
     </div>
@@ -1650,12 +1650,12 @@ STORY-302: As a shopper..."></textarea>
     </div>
 </div>
 
-<!-- SERENITY STUDIO SELF-TEST ANALYST MODAL -->
+<!-- AEGIS QA STUDIO SELF-TEST ANALYST MODAL -->
 <div id="self-test-backdrop" class="cmd-backdrop hidden">
-    <div class="cmd-modal st-modal" role="dialog" aria-label="Serenity Studio Self-Test Analyst">
+    <div class="cmd-modal st-modal" role="dialog" aria-label="Aegis QA Studio Self-Test Analyst">
         <div class="st-header">
             <div>
-                <h2 style="margin:0; font-size:17px;">Serenity Studio Self-Test Analyst</h2>
+                <h2 style="margin:0; font-size:17px;">Aegis QA Studio Self-Test Analyst</h2>
                 <p class="subtitle" style="margin:2px 0 0;">Live streaming audit across UI, BDD glue, autoscaling, data lineage, HTTP APIs &amp; reports</p>
             </div>
             <div class="header-controls">
