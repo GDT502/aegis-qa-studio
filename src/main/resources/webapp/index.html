@@ -107,7 +107,7 @@
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
                 </span>
-                <span class="nav-label">Training Playground</span>
+                <span class="nav-label">Playground</span>
                 <span id="nav-badge-playground" class="nav-badge nav-badge-cyan">0/6</span>
             </button>
 
@@ -126,7 +126,7 @@
             </button>
             <div class="sidebar-footer-grid">
                 <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Open Quick Command Palette (Cmd+K)">
-                    <span class="nav-label">Commands</span>
+                    <span class="nav-label">Search</span>
                     <kbd class="kbd">&#8984;K</kbd>
                 </button>
                 <button id="theme-toggle-btn" type="button" class="sidebar-action sidebar-action-compact" title="Switch Dark / Light Theme">
@@ -135,12 +135,15 @@
                 </button>
                 <button id="sidebar-reset-btn" type="button" class="sidebar-action sidebar-action-compact" title="Flush features, step definitions &amp; reports">
                     <span class="nav-label">Reset</span>
-                    <span class="nav-badge nav-badge-amber">&#8634;</span>
+                    <span aria-hidden="true">&#8634;</span>
                 </button>
                 <button id="sidebar-logout-btn" type="button" class="sidebar-action sidebar-action-compact" title="Sign out of Aegis QA Studio">
                     <span class="nav-label">Sign Out</span>
-                    <span id="sidebar-user-badge" class="nav-badge">admin</span>
+                    <span aria-hidden="true">&#8599;</span>
                 </button>
+            </div>
+            <div class="sidebar-user-line">
+                <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
             </div>
         </div>
     </aside>
@@ -2003,7 +2006,8 @@ STORY-302: As a shopper..."></textarea>
             <!-- STARTUP SELF-TEST DASHBOARD (ONLY LEFT SIDEBAR VISIBLE) -->
             <section id="tab-selftest" class="tab-panel">
                 <div class="std-wrap">
-                    <div id="std-hero-card" class="card std-hero">
+                    <!-- UNIFIED SELF-TEST DASHBOARD GROUP (TITLE + KPIS + ALL DIAGNOSTIC SUITES + AUDIT LOG) -->
+                    <div id="std-hero-card" class="card std-hero std-selftest-group">
                         <div class="card-header" style="margin-bottom:8px;">
                             <div>
                                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -2021,7 +2025,15 @@ STORY-302: As a shopper..."></textarea>
                                 <button id="std-enter-workbench-btn" type="button" class="btn btn-primary btn-sm">Open Story-to-Gherkin &rarr;</button>
                             </div>
                         </div>
+
                         <div id="std-kpi-row" class="chaos-kpi-grid" style="margin-top:12px;"></div>
+
+                        <div id="std-suites-grid" class="std-suites-grid"></div>
+
+                        <details class="std-audit-drawer">
+                            <summary style="cursor:pointer; font-weight:700; font-size:13px;">Startup Self-Test Audit Log</summary>
+                            <pre id="std-audit-log" class="st-live-log" style="margin-top:10px; max-height:220px;"></pre>
+                        </details>
                     </div>
 
                     <!-- QUICK ACTIONS ROW: TRAINING PLAYGROUND + WORKSPACE RESET SIDE-BY-SIDE -->
@@ -2059,9 +2071,9 @@ STORY-302: As a shopper..."></textarea>
                         </div>
                     </div>
 
-                    <!-- QA CONFIGURATION PRESETS -->
+                    <!-- QA CONFIGURATION PRESETS (SYMMETRICAL 3x2 GRID) -->
                     <div id="std-presets-card" class="card" style="margin-top:14px;">
-                        <div class="card-header" style="margin-bottom:10px;">
+                        <div class="card-header" style="margin-bottom:12px;">
                             <div>
                                 <h2 style="margin:0; font-size:16px;">QA Engineering Configuration Presets</h2>
                                 <p class="feature-meta" style="margin:3px 0 0;">1-click team profiles pre-configured for Engine, Elastic Clones, Viewport, Self-Healing &amp; Scope</p>
@@ -2070,13 +2082,6 @@ STORY-302: As a shopper..."></textarea>
                         </div>
                         <div id="std-presets-grid" class="preset-grid"></div>
                     </div>
-
-                    <div id="std-suites-grid" class="std-suites-grid"></div>
-
-                    <details class="card" style="margin-top:14px;">
-                        <summary style="cursor:pointer; font-weight:700; font-size:13px;">Startup Self-Test Audit Log</summary>
-                        <pre id="std-audit-log" class="st-live-log" style="margin-top:10px; max-height:220px;"></pre>
-                    </details>
                 </div>
             </section>
         </main>
