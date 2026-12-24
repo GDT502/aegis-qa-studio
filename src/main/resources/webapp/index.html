@@ -596,14 +596,19 @@ Acceptance Criteria:
 
                 <!-- RUNNER SUB-VIEW 1: UNIFIED EXECUTION (RUNNER + HYBRID + LIVE CANVAS) -->
                 <div id="runner-view-java" class="runner-subview" data-exec-layout="hybrid">
-                <div id="sprint-stages-card" class="card">
-                    <div class="card-header">
-                        <div>
-                            <h2>Sprint Workflow Stages — Business Overview</h2>
-                            <p class="subtitle">Shows which sprint stories are shipped, ready in QA, or still in Dev during every run</p>
+                <div id="sprint-stages-card" class="card bpf-card">
+                    <div class="bpf-header">
+                        <div class="bpf-header-left">
+                            <span class="bpf-title">Release Lifecycle Pipeline</span>
+                            <span class="bpf-hint">Click any stage chevron to inspect scenarios or filter the runner</span>
+                        </div>
+                        <div class="bpf-header-right">
+                            <span id="bpf-active-filter-pill" class="pill pill-indigo hidden">Filtered</span>
+                            <button id="bpf-clear-filter-btn" type="button" class="btn btn-secondary btn-sm hidden">Show All Stages</button>
                         </div>
                     </div>
-                    <div id="sprint-stage-board" class="stage-board"></div>
+                    <div id="sprint-stage-board" class="bpf-ribbon" role="list" aria-label="Release Lifecycle Stages"></div>
+                    <div id="bpf-stage-flyout" class="bpf-flyout hidden"></div>
                 </div>
 
                 <div class="exec-split-workspace">

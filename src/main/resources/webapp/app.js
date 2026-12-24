@@ -405,69 +405,147 @@ function renderStepList(patterns, filterText = "") {
     }
 }
 
+let selectedBpfStageKey = "";
+let cachedSprintStages = [];
+
+function shortStageLabel(stage, idx) {
+    switch (stage.key) {
+        case "in_dev": return "Backlog / In Dev";
+        case "ready_in_qa": return "Ready in QA";
+        case "shipped": return "Shipped Regression";
+        case "self_healing": return "Self-Healing";
+        default: return stage.label || `Stage ${idx + 1}`;
+    }
+}
+
 function renderSprintStageBoard(stages, runStatus) {
     const board = $("sprint-stage-board");
     if (!board) {
         return;
     }
+    cachedSprintStages = stages || [];
     board.innerHTML = "";
     const isRunning = runStatus && runStatus.running;
     const included = (runStatus && runStatus.includedStages) || [];
-    const excluded = (runStatus && runStatus.excludedStages) || [];
+    const activeTag = ($("run-tags") ? $("run-tags").value : "").trim();
 
-    for (const stage of stages) {
-        const card = document.createElement("div");
-        const inScope = isRunning && included.includes(stage.key);
-        const isExcluded = (isRunning && excluded.includes(stage.key))
-            || (!isRunning && stage.key === "in_dev" && !$("run-include-pending").checked);
-        card.className = `stage-card stage-${stage.key}`
-            + (inScope ? " stage-active-run" : "")
-            + (isExcluded ? " stage-excluded" : "");
-
-        let statusBadge = "";
-        if (inScope) {
-            statusBadge = `<span class="pill pill-indigo">Running in Scope</span>`;
-        } else if (isExcluded) {
-            statusBadge = `<span class="pill pill-muted">Excluded by Default</span>`;
-        } else {
-            statusBadge = `<span class="pill pill-green">In Default Suite</span>`;
+    const clearBtn = $("bpf-clear-filter-btn");
+    const filterPill = $("bpf-active-filter-pill");
+    const matchedFilterStage = cachedSprintStages.find(s => s.tagName === activeTag);
+    if (clearBtn && filterPill) {
+        const hasFilter = Boolean(matchedFilterStage);
+        clearBtn.classList.toggle("hidden", !hasFilter);
+        filterPill.classList.toggle("hidden", !hasFilter);
+        if (hasFilter) {
+            filterPill.textContent = "Filtered: " + shortStageLabel(matchedFilterStage, 0);
         }
-
-        const featuresHtml = (stage.featureTitles || [])
-            .slice(0, 4)
-            .map(title => `<li>${escapeHtml(title)}</li>`)
-            .join("");
-
-        card.innerHTML = `
-            <div class="stage-card-top">
-                <h4>${escapeHtml(stage.label)}</h4>
-                ${statusBadge}
-            </div>
-            <p class="stage-desc">${escapeHtml(stage.description)}</p>
-            <div class="stage-counts">
-                <span class="pill pill-muted">${stage.totalScenarios} scenario(s)</span>
-                ${stage.latestPassed > 0 ? `<span class="pill pill-green">${stage.latestPassed} passed</span>` : ""}
-                ${stage.latestFailed > 0 ? `<span class="pill pill-red">${stage.latestFailed} failed</span>` : ""}
-                ${stage.latestPending > 0 ? `<span class="pill pill-amber">${stage.latestPending} pending</span>` : ""}
-            </div>
-            <ul class="stage-features">${featuresHtml || "<li>No features in this stage yet</li>"}</ul>
-            <div class="stage-card-footer">
-                <code>${escapeHtml(stage.tagName)}</code>
-                <button type="button" class="chip run-stage-btn" data-stage-tag="${escapeHtml(stage.tagName)}"
-                    data-include-pending="${stage.key === "in_dev"}">Filter Stage</button>
-            </div>
-        `;
-        board.appendChild(card);
+        clearBtn.onclick = () => {
+            if ($("run-tags")) { $("run-tags").value = ""; }
+            selectedBpfStageKey = "";
+            renderSprintStageBoard(cachedSprintStages, latestRunStatus);
+            showToast("Cleared stage filter — all default stages active");
+        };
     }
 
-    board.querySelectorAll(".run-stage-btn").forEach(btn => {
+    cachedSprintStages.forEach((stage, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("role", "listitem");
+        const inScope = isRunning && included.includes(stage.key);
+        const hasItems = (stage.totalScenarios || 0) > 0;
+        const hasFails = (stage.latestFailed || 0) > 0;
+        const allPassed = hasItems && !hasFails && (stage.latestPassed || 0) > 0;
+        const isSelected = selectedBpfStageKey === stage.key || activeTag === stage.tagName;
+
+        let cls = "bpf-chevron";
+        if (inScope) { cls += " bpf-running"; }
+        else if (hasFails) { cls += " bpf-failed"; }
+        else if (allPassed) { cls += " bpf-passed"; }
+        else if (hasItems) { cls += " bpf-has-items"; }
+        else { cls += " bpf-empty"; }
+        if (isSelected) { cls += " bpf-selected"; }
+        btn.className = cls;
+
+        const iconText = hasFails ? "!" : (allPassed ? "✓" : String(idx + 1));
+        const label = shortStageLabel(stage, idx);
+        btn.title = `${label} — ${stage.totalScenarios} scenario(s). Click to inspect or filter.`;
+        btn.innerHTML = `
+            <span class="bpf-step-main">
+                <span class="bpf-dot">${iconText}</span>
+                <span class="bpf-stage-name">${escapeHtml(label)}</span>
+            </span>
+            <span class="bpf-stage-meta">
+                <span class="bpf-count">${stage.totalScenarios}</span>
+                ${hasFails ? `<span class="bpf-fail-tag">${stage.latestFailed} fail</span>` : ""}
+            </span>
+        `;
         btn.addEventListener("click", () => {
-            $("run-tags").value = btn.dataset.stageTag;
-            if (btn.dataset.includePending === "true") {
-                $("run-include-pending").checked = true;
-            }
-            showToast("Runner filtered to " + btn.dataset.stageTag);
+            selectedBpfStageKey = (selectedBpfStageKey === stage.key) ? "" : stage.key;
+            renderSprintStageBoard(cachedSprintStages, latestRunStatus);
         });
+        board.appendChild(btn);
+    });
+
+    renderBpfStageFlyout(runStatus);
+}
+
+function renderBpfStageFlyout(runStatus) {
+    const flyout = $("bpf-stage-flyout");
+    if (!flyout) { return; }
+    const stage = cachedSprintStages.find(s => s.key === selectedBpfStageKey);
+    if (!stage) {
+        flyout.classList.add("hidden");
+        flyout.innerHTML = "";
+        return;
+    }
+    flyout.classList.remove("hidden");
+    const isRunning = runStatus && runStatus.running;
+    const isExcluded = !isRunning && stage.key === "in_dev" && $("run-include-pending") && !$("run-include-pending").checked;
+    const statusPill = isExcluded
+        ? `<span class="pill pill-muted">Optional Backlog (not in default run)</span>`
+        : `<span class="pill pill-green">Included in Default Run</span>`;
+    const titles = stage.featureTitles || [];
+    const shown = titles.slice(0, 6);
+    const chipsHtml = shown.length
+        ? shown.map(t => `<span class="bpf-feature-chip">${escapeHtml(t)}</span>`).join("")
+            + (titles.length > 6 ? `<span class="bpf-feature-chip">+${titles.length - 6} more</span>` : "")
+        : `<span class="feature-meta">No test scenarios in this stage yet.</span>`;
+
+    flyout.innerHTML = `
+        <div class="bpf-flyout-top">
+            <div>
+                <strong>${escapeHtml(shortStageLabel(stage, 0))}</strong>
+                ${statusPill}
+                <div class="feature-meta" style="margin-top:2px;">${escapeHtml(stage.description)}</div>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-sm" id="bpf-filter-stage-btn">Filter Runner</button>
+                <button type="button" class="btn btn-primary btn-sm" id="bpf-run-stage-btn" ${stage.totalScenarios === 0 ? "disabled" : ""}>Run This Stage</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="bpf-close-flyout-btn">&times;</button>
+            </div>
+        </div>
+        <div class="bpf-flyout-features">${chipsHtml}</div>
+    `;
+    $("bpf-filter-stage-btn").addEventListener("click", () => {
+        $("run-tags").value = stage.tagName;
+        if (stage.key === "in_dev" && $("run-include-pending")) {
+            $("run-include-pending").checked = true;
+        }
+        renderSprintStageBoard(cachedSprintStages, latestRunStatus);
+        showToast("Runner filtered to " + shortStageLabel(stage, 0));
+    });
+    $("bpf-run-stage-btn").addEventListener("click", () => {
+        $("run-tags").value = stage.tagName;
+        if (stage.key === "in_dev" && $("run-include-pending")) {
+            $("run-include-pending").checked = true;
+        }
+        selectedBpfStageKey = "";
+        renderSprintStageBoard(cachedSprintStages, latestRunStatus);
+        if ($("run-tests-btn")) { $("run-tests-btn").click(); }
+    });
+    $("bpf-close-flyout-btn").addEventListener("click", () => {
+        selectedBpfStageKey = "";
+        renderSprintStageBoard(cachedSprintStages, latestRunStatus);
     });
 }
 
