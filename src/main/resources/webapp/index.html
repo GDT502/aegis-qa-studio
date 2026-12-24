@@ -52,6 +52,13 @@
                 <span class="nav-label">Test Data Graph</span>
             </button>
 
+            <button id="nav-code-editor-btn" class="nav-item" type="button" title="Open Aegis Test Code Editor (strictly sandboxed to test files only)">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                </span>
+                <span class="nav-label">Test Code Editor</span>
+            </button>
+
             <div class="nav-section-label">Execute</div>
             <button class="nav-item tab" data-tab="runner" role="tab" data-title="Execution Studio — Test Runner & Live Canvas">
                 <span class="nav-icon" aria-hidden="true">
@@ -153,7 +160,7 @@
             </div>
             <div class="sidebar-user-line">
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
-                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v1226.2</button>
+                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v1226.3</button>
             </div>
         </div>
         <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
@@ -538,7 +545,13 @@ Acceptance Criteria:
                 <div class="grid-two">
                     <div class="card">
                         <div class="card-header">
-                            <h2>Existing Feature Files</h2>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <h2 style="margin:0;">Existing Feature Files</h2>
+                                <span id="coverage-locked-pill" class="pill pill-green hidden">0 Locked</span>
+                            </div>
+                            <button id="launch-editor-addon-btn" type="button" class="btn btn-secondary btn-sm" title="Open the Aegis Test Code Editor — strictly sandboxed to test files only">
+                                Open Test Code Editor
+                            </button>
                         </div>
                         <div id="features-list" class="stack-list"></div>
                     </div>
@@ -2315,7 +2328,7 @@ STORY-302: As a shopper..."></textarea>
                 <div class="card-header" style="margin-bottom:6px;">
                     <div>
                         <h3 style="margin:0; font-size:14px;">Option 1: Flush Generated &amp; Imported Tests Only</h3>
-                        <p class="feature-meta" style="margin:3px 0 0;">Deletes Autopilot, Excel/CSV, Jira &amp; custom features/steps plus all reports, filmstrips &amp; run history. Keeps core starter demo suite.</p>
+                        <p class="feature-meta" style="margin:3px 0 0;">Deletes Autopilot, Excel/CSV, Jira &amp; unlocked generated features/steps plus all reports, filmstrips &amp; run history. Keeps core starter suite &amp; all locked custom tests.</p>
                     </div>
                     <button id="reset-generated-btn" type="button" class="btn btn-primary btn-sm">Flush Generated</button>
                 </div>
@@ -2328,12 +2341,18 @@ STORY-302: As a shopper..."></textarea>
                         <p class="feature-meta" style="margin:3px 0 0;">Flushes ALL .feature files, custom step definitions, reports, filmstrips &amp; run history down to 0 — fresh first-time setup.</p>
                     </div>
                 </div>
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                <div style="display:flex; flex-direction:column; gap:8px;">
                     <label class="inline-check" style="margin:0;">
-                        <input id="reset-cleanslate-confirm" type="checkbox">
-                        Confirm clean-slate wipe (automatic backup is saved first)
+                        <input id="reset-preserve-locked" type="checkbox" checked>
+                        Preserve locked custom tests (<span id="reset-locked-count">0</span> protected)
                     </label>
-                    <button id="reset-cleanslate-btn" type="button" class="btn btn-danger btn-sm" disabled>Full Clean-Slate Reset</button>
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <label class="inline-check" style="margin:0;">
+                            <input id="reset-cleanslate-confirm" type="checkbox">
+                            Confirm clean-slate wipe (automatic backup is saved first)
+                        </label>
+                        <button id="reset-cleanslate-btn" type="button" class="btn btn-danger btn-sm" disabled>Full Clean-Slate Reset</button>
+                    </div>
                 </div>
             </div>
 
@@ -2410,7 +2429,7 @@ STORY-302: As a shopper..."></textarea>
                     <span id="tm-verdict-pill" class="pill pill-muted">IDLE</span>
                     <span class="pill pill-indigo">Isolated Shadow Instance</span>
                 </div>
-                <p class="subtitle" style="margin:4px 0 0;">Spins up a temporary shadow Aegis server &amp; workspace so your real features, history &amp; reports are never touched &mdash; then drives a real Firefox browser through Login, .xlsx Upload, Self-Healing Patch, Failure Evidence, RTM Timeframes, Filmstrip &amp; all 5 Engines.</p>
+                <p class="subtitle" style="margin:4px 0 0;">Spins up a temporary shadow Aegis server &amp; workspace so your real features, history &amp; reports are never touched &mdash; then drives a real Firefox browser through Login, .xlsx Upload, Self-Healing Patch, Failure Evidence, RTM Timeframes, Filmstrip, all 5 Engines, Custom Test Locks &amp; Test Code Editor Safe Delete / Trash Restore.</p>
             </div>
             <button id="tm-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
         </div>
@@ -2450,7 +2469,7 @@ STORY-302: As a shopper..."></textarea>
         </div>
 
         <div id="tm-steps-list" class="tm-steps-list">
-            <div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 10 end-to-end user journeys.</div>
+            <div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 11 end-to-end user journeys.</div>
         </div>
 
         <div id="tm-shots-section" class="hidden" style="margin-top:12px;">
@@ -2474,7 +2493,7 @@ STORY-302: As a shopper..."></textarea>
                 <div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <h2 id="about-app-name" style="margin:0; font-size:19px;">Aegis QA Studio</h2>
-                        <span id="about-version-badge" class="pill pill-indigo">v1226.2</span>
+                        <span id="about-version-badge" class="pill pill-indigo">v1226.3</span>
                     </div>
                     <p id="about-tagline" class="subtitle" style="margin:3px 0 0;">Autonomous Quality Command Center</p>
                     <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">December 2026 &bull; Iteration 1</div>
@@ -2539,7 +2558,7 @@ STORY-302: As a shopper..."></textarea>
             </button>
         </form>
         <div class="aegis-login-footer">
-            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v1226.2</strong></span>
+            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v1226.3</strong></span>
             <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
         </div>
     </div>

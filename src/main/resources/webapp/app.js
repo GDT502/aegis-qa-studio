@@ -188,11 +188,96 @@ async function fetchJson(url, options = {}) {
     return data;
 }
 
+let lockedTestPaths = new Set();
+
+async function loadCustomTestLocks() {
+    try {
+        const res = await fetchJson("/api/custom-tests/locks");
+        lockedTestPaths = new Set(res.lockedPaths || []);
+        const pill = $("coverage-locked-pill");
+        if (pill) {
+            const count = lockedTestPaths.size;
+            pill.textContent = `${count} Locked`;
+            pill.classList.toggle("hidden", count === 0);
+        }
+    } catch {
+        // Non-blocking
+    }
+}
+
+async function toggleCustomTestLock(rawRelPath) {
+    const fullPath = rawRelPath.startsWith("src/") ? rawRelPath : `src/test/resources/features/${rawRelPath}`;
+    const currentlyLocked = lockedTestPaths.has(fullPath);
+    try {
+        const res = await fetchJson("/api/custom-tests/lock", {
+            method: "POST",
+            body: JSON.stringify({
+                path: fullPath,
+                locked: !currentlyLocked,
+                reason: "Locked from Coverage Explorer"
+            })
+        });
+        lockedTestPaths = new Set(res.lockedPaths || []);
+        const pill = $("coverage-locked-pill");
+        if (pill) {
+            pill.textContent = `${lockedTestPaths.size} Locked`;
+            pill.classList.toggle("hidden", lockedTestPaths.size === 0);
+        }
+        if (workspaceData) {
+            renderCoverageExplorer(workspaceData);
+        }
+        showToast(res.locked
+            ? `Locked ${res.relativePath} — protected from Flush & Autopilot`
+            : `Unlocked ${res.relativePath}`);
+    } catch (err) {
+        showToast("Lock toggle failed: " + err.message, true);
+    }
+}
+
+async function refreshEditorAddonButton() {
+    const btn = $("launch-editor-addon-btn");
+    if (!btn) { return; }
+    try {
+        const st = await fetchJson("/api/editor-addon/status");
+        btn.textContent = st.running ? "Open Test Code Editor ↗" : "Launch Test Code Editor";
+        btn.classList.toggle("btn-success", Boolean(st.running));
+        btn.classList.toggle("btn-secondary", !st.running);
+    } catch {
+        // Keep default label
+    }
+}
+
+async function launchOrOpenEditorAddon(featureRelPath = "") {
+    const btn = $("launch-editor-addon-btn");
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Opening Editor..."; }
+    try {
+        const res = await fetchJson("/api/editor-addon/start", { method: "POST", body: "{}" });
+        const baseUrl = res.url || "http://localhost:8081";
+        let targetUrl = baseUrl;
+        if (featureRelPath) {
+            const fullPath = featureRelPath.startsWith("src/")
+                ? featureRelPath : `src/test/resources/features/${featureRelPath}`;
+            targetUrl = `${baseUrl}/?file=${encodeURIComponent(fullPath)}`;
+        }
+        const edWin = window.open(targetUrl, "aegis_code_editor");
+        if (edWin) { edWin.focus(); }
+        showToast("Opened Aegis Test Code Editor");
+    } catch (err) {
+        showToast("Test Code Editor error: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = orig; }
+        refreshEditorAddonButton();
+    }
+}
+
 async function loadWorkspace() {
     try {
         workspaceData = await fetchJson("/api/workspace");
+        await loadCustomTestLocks();
         updateHeaderAndMetrics(workspaceData);
         renderCoverageExplorer(workspaceData);
+        refreshEditorAddonButton();
         renderTagSelectors(workspaceData.availableTags || []);
         renderSprintStageBoard(workspaceData.sprintStages || [], latestRunStatus);
         renderHealingTable(workspaceData.healingEvents || []);
@@ -268,16 +353,32 @@ function renderCoverageExplorer(data) {
     const featuresEl = $("features-list");
     featuresEl.innerHTML = "";
     for (const feature of data.features) {
+        const fullPath = feature.relativePath.startsWith("src/")
+            ? feature.relativePath : `src/test/resources/features/${feature.relativePath}`;
+        const isLocked = lockedTestPaths.has(fullPath);
         const card = document.createElement("div");
         card.className = "feature-item";
         const tagsHtml = feature.tags.map(t => `<span class="pill pill-indigo">${escapeHtml(t)}</span>`).join(" ");
+        const lockBadge = isLocked ? `<span class="pill pill-green">Locked Custom</span>` : "";
         const scenariosHtml = feature.scenarios.map(s => `<li>${escapeHtml(s)}</li>`).join("");
         card.innerHTML = `
-            <h4>${escapeHtml(feature.featureTitle)}</h4>
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                <h4 style="margin:0;">${escapeHtml(feature.featureTitle)} ${lockBadge}</h4>
+                <div style="display:flex; gap:6px; flex-shrink:0;">
+                    <button type="button" class="btn btn-secondary btn-sm cov-lock-btn" data-path="${escapeHtml(fullPath)}">
+                        ${isLocked ? "Unlock" : "Lock"}
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm cov-edit-btn" data-path="${escapeHtml(fullPath)}" title="Edit in Aegis Test Code Editor">
+                        Edit Code
+                    </button>
+                </div>
+            </div>
             <div class="feature-meta">${escapeHtml(feature.relativePath)} &bull; ${feature.scenarios.length} scenario(s)</div>
             <div>${tagsHtml}</div>
             <ul>${scenariosHtml}</ul>
         `;
+        card.querySelector(".cov-lock-btn").addEventListener("click", () => toggleCustomTestLock(fullPath));
+        card.querySelector(".cov-edit-btn").addEventListener("click", () => launchOrOpenEditorAddon(fullPath));
         featuresEl.appendChild(card);
     }
 
@@ -1933,6 +2034,7 @@ function initCommandPalette() {
             openStoryImportDrawer("excel");
         } },
         { label: "Open App Test Mode (Full 5-Engine E2E Suite)", sub: "E2E", run: () => openTestModeModal() },
+        { label: "Open Aegis Test Code Editor", sub: "Editor", run: () => launchOrOpenEditorAddon() },
         { label: "About Aegis QA Studio (Version, Runtime & Diagnostics)", sub: "About", run: () => openAboutModal() },
         { label: "Connect & Fetch Jira Tickets", sub: "Jira", run: () => {
             switchTab("workbench");
@@ -5458,6 +5560,12 @@ function bindEvents() {
     if ($("reset-modal-close-btn")) {
         $("reset-modal-close-btn").addEventListener("click", closeResetWorkspaceModal);
     }
+    if ($("launch-editor-addon-btn")) {
+        $("launch-editor-addon-btn").addEventListener("click", () => launchOrOpenEditorAddon());
+    }
+    if ($("nav-code-editor-btn")) {
+        $("nav-code-editor-btn").addEventListener("click", () => launchOrOpenEditorAddon());
+    }
     if ($("reset-modal-backdrop")) {
         $("reset-modal-backdrop").addEventListener("click", e => {
             if (e.target === $("reset-modal-backdrop")) { closeResetWorkspaceModal(); }
@@ -5751,15 +5859,17 @@ function closeResetWorkspaceModal() {
 
 function renderResetModalStatus(st) {
     if (!st) { return; }
+    const lockedCount = st.lockedTests || 0;
     const summaryText = `Current workspace: ${st.totalFeatures} feature file(s) `
         + `(${st.generatedFeatures} generated/imported) • ${st.totalStepFiles} step file(s) `
-        + `(${st.generatedStepFiles} custom)`;
+        + `(${st.generatedStepFiles} custom) • ${lockedCount} locked custom test(s)`;
     const backupText = st.hasBackup
         ? `Last auto-backup: ${st.backupCreatedAt} (${st.backupFeatureCount} features, ${st.backupStepCount} step files)`
         : "No backup created yet — an automatic backup is saved right before every reset.";
 
     if ($("reset-status-meta")) { $("reset-status-meta").textContent = summaryText; }
     if ($("std-reset-meta")) { $("std-reset-meta").textContent = summaryText; }
+    if ($("reset-locked-count")) { $("reset-locked-count").textContent = String(lockedCount); }
     if ($("reset-generated-btn")) {
         $("reset-generated-btn").textContent = `Flush Generated (${st.generatedFeatures} features)`;
     }
@@ -5779,9 +5889,13 @@ async function executeWorkspaceReset(action) {
     const orig = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.textContent = "Working..."; }
     try {
+        const payload = { action };
+        if (action === "clean-slate") {
+            payload.preserveLocked = $("reset-preserve-locked") ? $("reset-preserve-locked").checked : true;
+        }
         const res = await fetchJson("/api/workspace/reset", {
             method: "POST",
-            body: JSON.stringify({ action })
+            body: JSON.stringify(payload)
         });
         renderResetModalStatus(res.status);
         if ($("reset-cleanslate-confirm")) { $("reset-cleanslate-confirm").checked = false; }
@@ -6479,8 +6593,8 @@ async function openAboutModal() {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v1226.2"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v1226.2"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v1226.3"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v1226.3"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;

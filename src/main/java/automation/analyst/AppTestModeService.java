@@ -32,7 +32,7 @@ import java.util.zip.ZipOutputStream;
 public final class AppTestModeService {
 
     private static final int MAX_LOG_LINES = 400;
-    private static final int TOTAL_E2E_STEPS = 10;
+    private static final int TOTAL_E2E_STEPS = 11;
 
     private final Path realProjectRoot;
     private final List<TestModeStep> steps = new ArrayList<>();
@@ -405,8 +405,13 @@ public final class AppTestModeService {
             Files.createSymbolicLink(shadow.resolve("src/main"), realSrcMain);
         }
         Path realTestJava = realProjectRoot.resolve("src/test/java");
-        if (Files.exists(realTestJava)) {
-            Files.createSymbolicLink(shadow.resolve("src/test/java"), realTestJava);
+        if (Files.isDirectory(realTestJava)) {
+            copyDirectory(realTestJava, shadow.resolve("src/test/java"));
+            // Keep shadow custom step definitions isolated from user's workspace custom steps
+            deleteShadowWorkspaceSafely(
+                    shadow.resolve("src/test/java/automation/stepdefinitions/custom"));
+            Files.createDirectories(
+                    shadow.resolve("src/test/java/automation/stepdefinitions/custom"));
         }
         for (String res : List.of("junit-platform.properties", "logback-test.xml")) {
             Path src = realProjectRoot.resolve("src/test/resources").resolve(res);
@@ -429,9 +434,11 @@ public final class AppTestModeService {
                 copyDirectory(srcDir, shadowTarget.resolve(dir));
             }
         }
-        Path cpFile = realProjectRoot.resolve("target/test-classpath.txt");
-        if (Files.isRegularFile(cpFile)) {
-            Files.copy(cpFile, shadowTarget.resolve("test-classpath.txt"), StandardCopyOption.REPLACE_EXISTING);
+        for (String cpName : List.of("test-classpath.txt", "aegis-test-classpath.txt")) {
+            Path cpFile = realProjectRoot.resolve("target").resolve(cpName);
+            if (Files.isRegularFile(cpFile)) {
+                Files.copy(cpFile, shadowTarget.resolve(cpName), StandardCopyOption.REPLACE_EXISTING);
+            }
         }
 
         return shadow;
@@ -625,20 +632,20 @@ public final class AppTestModeService {
 
                   // STEP 1: Login Gate + Startup Self-Test Lite
                   let t0 = Date.now();
-                  emitPhase('Step 1/10: Signing in via Login Gate & checking Startup Self-Test...');
+                  emitPhase('Step 1/11: Signing in via Login Gate & checking Startup Self-Test...');
                   await page.goto(ORIGIN + '/');
                   await page.locator('#login-username').fill('admin');
                   await page.locator('#login-password').fill('aegis2026');
                   await page.locator('#login-submit-btn').click();
                   await expect(page.locator('#aegis-login-screen')).toBeHidden({ timeout: 25000 });
                   await expect(page.locator('#aegis-splash-screen')).toBeHidden({ timeout: 35000 });
-                  await page.screenshot({ path: path.join(SHOT_DIR, '01_dashboard_logged_in.png') });
+                  await page.screenshot({ path: path.join(SHOT_DIR, '01_login_dashboard.png') });
                   emitStep('PASS', 'Login Gate & Startup Self-Test',
                     'Signed in cleanly and startup diagnostics passed', Date.now() - t0);
 
                   // STEP 2: All 10 Sidebar Tabs, Layout Overflow Check & About Modal
                   t0 = Date.now();
-                  emitPhase('Step 2/10: Clicking all 10 sidebar tabs, checking layout & About modal...');
+                  emitPhase('Step 2/11: Clicking all 10 sidebar tabs, checking layout & About modal...');
                   const tabs = [
                     'workbench', 'coverage', 'testdata', 'runner', 'triage',
                     'performance', 'reporting', 'insights', 'playground', 'labs'
@@ -653,19 +660,20 @@ public final class AppTestModeService {
                   await page.locator('#about-trigger-btn').click();
                   await expect(page.locator('#about-modal-backdrop')).toBeVisible();
                   await expect(page.locator('#about-version-badge')).toContainText('v1226');
+                  await page.screenshot({ path: path.join(SHOT_DIR, '02_tabs_about_modal.png') });
                   await page.locator('#about-close-btn').click();
                   emitStep('PASS', '10 Sidebar Tabs, Layout & About Modal',
-                    'All 10 tabs visible, 0 horizontal overflow, About v1226.2 verified', Date.now() - t0);
+                    'All 10 tabs visible, 0 horizontal overflow, About v1226.3 verified', Date.now() - t0);
 
                   // STEP 3: Upload .xlsx in Requirements Studio & Run Java BDD via Batch Autopilot
                   t0 = Date.now();
-                  emitPhase('Step 3/10: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
+                  emitPhase('Step 3/11: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
                   await page.locator('.nav-item.tab[data-tab="workbench"]').click();
                   await page.locator('#story-import-drawer summary').click();
                   await page.locator('#excel-file-input').setInputFiles(XLSX_PATH);
                   await page.locator('#excel-upload-validate-btn').click();
                   await expect(page.locator('#import-autopilot-all-btn')).toBeVisible({ timeout: 15000 });
-                  await page.screenshot({ path: path.join(SHOT_DIR, '02_xlsx_import_validated.png') });
+                  await page.screenshot({ path: path.join(SHOT_DIR, '03_xlsx_import_java_bdd.png') });
                   await page.locator('#import-autopilot-all-btn').click();
                   await expect(page.locator('#ap-modal-launch-btn')).toBeVisible({ timeout: 10000 });
                   await page.locator('#ap-modal-engine-pills button[data-ap-engine="java-bdd"]').click();
@@ -681,12 +689,12 @@ public final class AppTestModeService {
 
                   // STEP 4: Execution Studio (Runner / Hybrid / Canvas)
                   await runStep('Execution Studio (Runner / Hybrid / Canvas)', async () => {
-                    emitPhase('Step 4/10: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
+                    emitPhase('Step 4/11: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
                     await page.locator('.nav-item.tab[data-tab="runner"]').click();
                     await page.locator('.exec-layout-btn[data-exec-layout="runner"]').click();
                     await page.locator('.exec-layout-btn[data-exec-layout="hybrid"]').click();
                     await expect(page.locator('#canvas-card')).toBeVisible();
-                    await page.screenshot({ path: path.join(SHOT_DIR, '03_execution_studio_hybrid.png') });
+                    await page.screenshot({ path: path.join(SHOT_DIR, '04_execution_studio_hybrid.png') });
                     await page.locator('.exec-layout-btn[data-exec-layout="canvas"]').click();
                     await expect(page.locator('#node-canvas-nodes')).toBeVisible();
                     return { detail: 'All 3 layout modes & Live Node Canvas verified' };
@@ -694,7 +702,7 @@ public final class AppTestModeService {
 
                   // STEP 5: Triage & Healing — Apply Self-Healing Fix + HTTP 500 Evidence + Mark Resolved
                   t0 = Date.now();
-                  emitPhase('Step 5/10: Verifying Self-Healing Apply Fix & HTTP 500 Failure Evidence...');
+                  emitPhase('Step 5/11: Verifying Self-Healing Apply Fix & HTTP 500 Failure Evidence...');
                   await page.locator('.nav-item.tab[data-tab="triage"]').click();
                   await expect(page.locator('#healing-table-container'))
                     .toContainText('legacy-sign-in-v1', { timeout: 15000 });
@@ -705,7 +713,7 @@ public final class AppTestModeService {
                     .toContainText('Fixed', { timeout: 10000 });
                   await expect(page.locator('#failure-debugger-container'))
                     .toContainText('Backend / API Error (HTTP 500)');
-                  await page.screenshot({ path: path.join(SHOT_DIR, '04_triage_healing_evidence.png') });
+                  await page.screenshot({ path: path.join(SHOT_DIR, '05_triage_healing_evidence.png') });
                   await page.locator('.dismiss-failure-btn').first().click();
                   await expect(page.locator('#failure-debugger-container'))
                     .toContainText('All clear', { timeout: 10000 });
@@ -715,7 +723,7 @@ public final class AppTestModeService {
 
                   // STEP 6: Reporting — Full Report, Filmstrip & RTM Timeframe Breakdown
                   t0 = Date.now();
-                  emitPhase('Step 6/10: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
+                  emitPhase('Step 6/11: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
                   await page.locator('.nav-item.tab[data-tab="reporting"]').click();
                   await page.locator('.rep-subtab-btn[data-rep-view="rtm"]').click();
                   await expect(page.locator('#rtm-timeframe-bar')).toBeVisible();
@@ -727,18 +735,19 @@ public final class AppTestModeService {
                   const fsResp = await request.get(ORIGIN + '/api/filmstrip');
                   const fsData = await fsResp.json();
                   expect((fsData.scenarios || []).length).toBeGreaterThanOrEqual(1);
-                  await page.screenshot({ path: path.join(SHOT_DIR, '05_reporting_filmstrip.png') });
+                  await page.screenshot({ path: path.join(SHOT_DIR, '06_reporting_filmstrip.png') });
                   const fsCount = (fsData.scenarios || []).length;
                   emitStep('PASS', 'Reporting, Filmstrip & RTM Timeframes',
                     `Verified RTM timeframes/filters & ${fsCount} Java BDD filmstrip(s)`, Date.now() - t0);
 
                   // STEP 7: Test Data Graph & Insights Flaky Quarantine
                   t0 = Date.now();
-                  emitPhase('Step 7/10: Checking Synthetic Test Data Graph & Insights Quarantine...');
+                  emitPhase('Step 7/11: Checking Synthetic Test Data Graph & Insights Quarantine...');
                   await page.locator('.nav-item.tab[data-tab="testdata"]').click();
                   const tdResp = await request.get(ORIGIN + '/api/testdata/graph');
                   const tdJson = await tdResp.json();
                   expect((tdJson.nodes || []).length).toBeGreaterThan(0);
+                  await page.screenshot({ path: path.join(SHOT_DIR, '07_testdata_graph_quarantine.png') });
                   const qName = 'AC1 - Test Mode HTTP 500 backend failure evidence';
                   const qResp = await request.post(ORIGIN + '/api/triage/quarantine', {
                     data: { scenarioName: qName, quarantined: true, reason: 'E2E test' }
@@ -766,7 +775,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 2: TypeScript Playwright',
                       'Playwright TS runtime not installed locally — skipped', Date.now() - t0);
                   } else {
-                    emitPhase('Step 8/10: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
+                    emitPhase('Step 8/11: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'playwright-ts', browser: 'firefox', tags: '@shopping or @api',
@@ -775,6 +784,8 @@ public final class AppTestModeService {
                     });
                     const pwSt = await waitForRunIdle(request, 120000);
                     expect(pwSt.passedScenarios).toBeGreaterThanOrEqual(2);
+                    await page.locator('.nav-item.tab[data-tab="runner"]').click();
+                    await page.screenshot({ path: path.join(SHOT_DIR, '08_engine_playwright_ts.png') });
                     emitStep('PASS', 'Engine 2: TypeScript Playwright',
                       `Playwright TS passed ${pwSt.passedScenarios}/${pwSt.completedScenarios} scenario(s)`,
                       Date.now() - t0);
@@ -786,7 +797,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 3: Native Karate API DSL',
                       'Skipped (Core UI + Java BDD quick mode selected)', Date.now() - t0);
                   } else {
-                    emitPhase('Step 9/10: Executing API suite on Engine 3 (Native Karate API DSL)...');
+                    emitPhase('Step 9/11: Executing API suite on Engine 3 (Native Karate API DSL)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'karate-api', browser: 'firefox', tags: '@api',
@@ -795,6 +806,8 @@ public final class AppTestModeService {
                     });
                     const kaSt = await waitForRunIdle(request, 60000);
                     expect(kaSt.passedScenarios).toBeGreaterThanOrEqual(1);
+                    await page.locator('.nav-item.tab[data-tab="reporting"]').click();
+                    await page.screenshot({ path: path.join(SHOT_DIR, '09_engine_karate_api.png') });
                     emitStep('PASS', 'Engine 3: Native Karate API DSL',
                       `Karate API passed ${kaSt.passedScenarios}/${kaSt.completedScenarios} API scenario(s)`,
                       Date.now() - t0);
@@ -804,7 +817,7 @@ public final class AppTestModeService {
                   await runStep('Engines 4 & 5 (Pytest / Cypress) + Zero JS Errors', async () => {
                     const engineNotes: string[] = [];
                     if (ALL_ENGINES && readyMap['pytest-playwright']) {
-                      emitPhase('Step 10/10: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
+                      emitPhase('Step 10/11: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
                       await request.post(ORIGIN + '/api/runs/start', {
                         data: {
                           engine: 'pytest-playwright', browser: 'firefox', tags: '@shopping or @api',
@@ -833,10 +846,154 @@ public final class AppTestModeService {
                       engineNotes.push('Cypress runtime not installed (skipped)');
                     }
                     expect(pageErrors, 'Uncaught browser page errors during Test Mode').toEqual([]);
+                    await page.locator('.nav-item.tab[data-tab="runner"]').click();
+                    await page.screenshot({ path: path.join(SHOT_DIR, '10_engines_pytest_cypress.png') });
                     const allReady = !ALL_ENGINES || (readyMap['pytest-playwright'] && readyMap['cypress-js']);
                     const noteStr = (engineNotes.length ? engineNotes.join(' • ') + ' • ' : '')
                       + '0 uncaught JS errors across E2E run';
                     return { status: allReady ? 'PASS' : 'WARN', detail: noteStr };
+                  });
+
+                  // STEP 11: Custom Test Locking, Flush Guard & Test Code Editor
+                  await runStep('Custom Test Lock, Flush Guard & Test Code Editor', async () => {
+                    emitPhase('Step 11/11: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
+                    await expect(page.locator('#nav-code-editor-btn')).toBeVisible({ timeout: 8000 });
+                    await page.locator('.nav-item.tab[data-tab="coverage"]').click({ timeout: 10000 });
+                    await expect(page.locator('#tab-coverage')).toHaveClass(/active/);
+                    const firstLockBtn = page.locator('.cov-lock-btn').first();
+                    await expect(firstLockBtn).toBeVisible({ timeout: 10000 });
+                    const lockedTargetPath = await firstLockBtn.getAttribute('data-path');
+                    await firstLockBtn.click({ timeout: 10000 });
+                    await expect(page.locator('#coverage-locked-pill')).toContainText('1 Locked', { timeout: 10000 });
+
+                    // Launch companion Test Code Editor Add-On on an isolated shadow port
+                    const shadowEditorPort = 48100 + Math.floor(Math.random() * 8000);
+                    const startResp = await request.post(ORIGIN + '/api/editor-addon/start', {
+                      data: { port: shadowEditorPort }
+                    });
+                    const startJson = await startResp.json();
+                    expect(startResp.ok(), `Editor launch failed: ${JSON.stringify(startJson)}`).toBeTruthy();
+                    const edUrl = startJson.url;
+
+                    try {
+                      // 1. Core Aegis code MUST be rejected with HTTP 403 Forbidden
+                      const secResp = await request.get(
+                        edUrl + '/api/editor/file?path=src/main/java/automation/analyst/AppInfo.java');
+                      expect(secResp.status()).toBe(403);
+
+                      // 2. Create Custom Java Step Definition inside custom/ (auto-locked)
+                      const createResp = await request.post(edUrl + '/api/editor/create', {
+                        data: { engine: 'java-steps', name: 'E2eCustomVerify', autoLock: true }
+                      });
+                      expect(createResp.status()).toBe(201);
+                      const created = await createResp.json();
+                      const stepRel = created.relativePath;
+
+                      // 3. Broken Java is rejected with 422 + Aegis Auto-Fix suggestion
+                      const brokenCode = 'public class E2eCustomVerifySteps { '
+                        + '@Given("e2e ok") public void ok() { Assertions.assertTrue(true) } }';
+                      const brokenResp = await request.post(edUrl + '/api/editor/save', {
+                        data: { path: stepRel, content: brokenCode }
+                      });
+                      expect(brokenResp.status()).toBe(422);
+                      const brokenJson = await brokenResp.json();
+                      const fixedCode = brokenJson.validation.suggestedCode;
+                      expect(fixedCode && fixedCode.length > 20).toBeTruthy();
+
+                      // 4. Saving Aegis's suggested fix compiles cleanly with javac (200) & creates backup
+                      const saveResp = await request.post(edUrl + '/api/editor/save', {
+                        data: { path: stepRel, content: fixedCode, autoLock: true }
+                      });
+                      expect(saveResp.status()).toBe(200);
+                      const saveJson = await saveResp.json();
+                      expect(saveJson.hasBackup).toBeTruthy();
+
+                      // 5. Revert restores previous backup cleanly
+                      const revResp = await request.post(edUrl + '/api/editor/revert', {
+                        data: { path: stepRel }
+                      });
+                      expect(revResp.status()).toBe(200);
+
+                      // 6. Safe Delete guards: 403 on core code, 409 on locked test, Unlock -> Trash -> Restore
+                      const delCore = await request.post(edUrl + '/api/editor/delete', {
+                        data: { path: 'src/main/java/automation/analyst/AppInfo.java' }
+                      });
+                      expect(delCore.status()).toBe(403);
+                      const delLocked = await request.post(edUrl + '/api/editor/delete', {
+                        data: { path: stepRel }
+                      });
+                      expect(delLocked.status()).toBe(409);
+                      await request.post(edUrl + '/api/editor/lock', { data: { path: stepRel, locked: false } });
+                      const delOk = await request.post(edUrl + '/api/editor/delete', { data: { path: stepRel } });
+                      expect(delOk.status()).toBe(200);
+                      const delJson = await delOk.json();
+                      const trashResp = await request.get(edUrl + '/api/editor/trash');
+                      const trashJson = await trashResp.json();
+                      expect(trashJson.count).toBeGreaterThanOrEqual(1);
+                      const restoreResp = await request.post(edUrl + '/api/editor/trash/restore', {
+                        data: { id: delJson.trashId }
+                      });
+                      expect(restoreResp.status()).toBe(200);
+                      await request.post(edUrl + '/api/editor/lock', { data: { path: stepRel, locked: true } });
+
+                      // 7. Generate Missing Java Step, Duplicate, Rename & Live Run Check
+                      const genResp = await request.post(edUrl + '/api/editor/generate-step', {
+                        data: {
+                          keyword: 'When',
+                          stepText: 'the user applies promo "SAVE20" for 2 items',
+                          targetClass: 'E2eCustomVerify'
+                        }
+                      });
+                      expect(genResp.status()).toBe(201);
+                      const genJson = await genResp.json();
+                      expect(genJson.valid, `gen-step invalid: ${JSON.stringify(genJson.diagnostics)}`).toBeTruthy();
+
+                      const dupResp = await request.post(edUrl + '/api/editor/duplicate', {
+                        data: { path: stepRel, newName: 'E2eDupVerify' }
+                      });
+                      expect(dupResp.status()).toBe(201);
+                      const dupJson = await dupResp.json();
+                      const renResp = await request.post(edUrl + '/api/editor/rename', {
+                        data: { path: dupJson.relativePath, newName: 'E2eRenamedVerify' }
+                      });
+                      expect(renResp.status()).toBe(200);
+                      const renJson = await renResp.json();
+                      const runResp = await request.post(edUrl + '/api/editor/run', {
+                        data: { path: renJson.relativePath }
+                      });
+                      expect(runResp.status()).toBe(200);
+                      const runJson = await runResp.json();
+                      expect(runJson.passed).toBeTruthy();
+                      // Clean up the unlocked duplicate before Flush Guard check
+                      await request.post(edUrl + '/api/editor/delete', { data: { path: renJson.relativePath } });
+
+                      const edPage = await page.context().newPage();
+                      await edPage.goto(edUrl + '/?file=' + encodeURIComponent(stepRel));
+                      await expect(edPage.locator('#active-path')).toContainText('E2eCustomVerifySteps.java',
+                        { timeout: 10000 });
+                      await expect(edPage.locator('#code-highlight')).toContainText('package');
+                      for (const id of ['#find-btn', '#diff-btn', '#dup-btn', '#run-btn', '#close-editor-btn']) {
+                        await expect(edPage.locator(id)).toBeVisible({ timeout: 5000 });
+                      }
+                      await edPage.screenshot({ path: path.join(SHOT_DIR, '11_test_code_editor_addon.png') });
+                      await edPage.close();
+                    } finally {
+                      await request.post(ORIGIN + '/api/editor-addon/stop', { data: {} });
+                    }
+
+                    // 7. Flush Generated preserves our 2 locked custom tests while flushing unlocked ones
+                    const flushResp = await request.post(ORIGIN + '/api/workspace/reset', {
+                      data: { action: 'generated-only' }
+                    });
+                    expect(flushResp.ok()).toBeTruthy();
+                    const flushJson = await flushResp.json();
+                    expect(flushJson.message).toContain('Preserved 2 locked custom test(s)');
+                    expect(pageErrors, 'Uncaught browser page errors during Step 11').toEqual([]);
+                    return {
+                      status: 'PASS',
+                      detail: `Locked ${lockedTargetPath ? lockedTargetPath.split('/').pop() : 'feature'}, `
+                        + 'verified 403 sandbox, javac auto-fix, revert, Safe Delete/Trash Restore & Flush Guard'
+                    };
                   });
                 });
                 """.formatted(

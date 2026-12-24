@@ -123,6 +123,9 @@ public final class TestAnalystApp {
     private final TrainingPlaygroundService playgroundService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
     private final AppTestModeService appTestModeService;
+    private final CustomTestLockStore customTestLockStore;
+    private volatile Process managedEditorProcess;
+    private volatile int managedEditorPort = TestEditorAddOnApp.DEFAULT_PORT;
     private HttpServer server;
 
     public TestAnalystApp(Path projectRoot) {
@@ -156,6 +159,7 @@ public final class TestAnalystApp {
         this.resetService = new WorkspaceResetService(this.projectRoot);
         this.playgroundService = new TrainingPlaygroundService();
         this.appTestModeService = new AppTestModeService(this.projectRoot);
+        this.customTestLockStore = new CustomTestLockStore(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -316,6 +320,11 @@ public final class TestAnalystApp {
         registerContext("/api/test-mode/start", this::handleTestModeStart);
         registerContext("/api/test-mode/status", this::handleTestModeStatus);
         registerContext("/api/test-mode/stop", this::handleTestModeStop);
+        registerContext("/api/custom-tests/locks", this::handleCustomTestLocks);
+        registerContext("/api/custom-tests/lock", this::handleCustomTestLockToggle);
+        registerContext("/api/editor-addon/status", this::handleEditorAddonStatus);
+        registerContext("/api/editor-addon/start", this::handleEditorAddonStart);
+        registerContext("/api/editor-addon/stop", this::handleEditorAddonStop);
         registerContext("/reports", this::handleTestReports);
         registerContext("/", this::handleStaticWebApp);
         httpExecutor = Executors.newFixedThreadPool(32, r -> {
@@ -343,6 +352,7 @@ public final class TestAnalystApp {
         polyglotRunner.stopRun();
         runManager.stopRun();
         appTestModeService.stop();
+        stopManagedEditorAddon();
         if (server != null) {
             server.stop(0);
         }
@@ -500,7 +510,8 @@ public final class TestAnalystApp {
                     yield r;
                 }
                 case "clean-slate" -> {
-                    ResetResult r = resetService.fullCleanSlateReset();
+                    boolean preserveLocked = req.preserveLocked() == null || req.preserveLocked();
+                    ResetResult r = resetService.fullCleanSlateReset(preserveLocked);
                     testDataGraphService.clearGraph();
                     yield r;
                 }
@@ -2307,7 +2318,237 @@ public final class TestAnalystApp {
     private record AuthLoginRequest(String username, String password) {
     }
 
-    private record WorkspaceResetRequest(String action) {
+    private void handleCustomTestLocks(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        var entries = customTestLockStore.listLocked();
+        sendJson(exchange, 200, Map.of(
+                "count", entries.size(),
+                "lockedPaths", customTestLockStore.lockedPaths(),
+                "entries", entries
+        ));
+    }
+
+    private void handleCustomTestLockToggle(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            CustomLockRequest req = readJson(exchange, CustomLockRequest.class);
+            if (req == null || req.path() == null || req.path().isBlank()) {
+                sendJson(exchange, 400, Map.of("error", "Missing test file path."));
+                return;
+            }
+            TestCodeValidator validator = new TestCodeValidator(projectRoot);
+            String rel = validator.normalizeSandboxedRelative(req.path());
+            boolean locked;
+            if (req.locked() == null) {
+                locked = customTestLockStore.toggle(rel, req.reason(), "QA Engineer").locked();
+            } else if (req.locked()) {
+                customTestLockStore.lock(rel, req.reason(), "QA Engineer");
+                locked = true;
+            } else {
+                customTestLockStore.unlock(rel);
+                locked = false;
+            }
+            sendJson(exchange, 200, Map.of(
+                    "relativePath", rel,
+                    "locked", locked,
+                    "count", customTestLockStore.count(),
+                    "lockedPaths", customTestLockStore.lockedPaths()
+            ));
+        } catch (SecurityException se) {
+            sendJson(exchange, 403, Map.of("error", se.getMessage()));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleEditorAddonStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        int editorPort = TestEditorAddOnApp.DEFAULT_PORT;
+        boolean running = isLocalPortOpen(editorPort);
+        boolean managed = managedEditorProcess != null && managedEditorProcess.isAlive();
+        sendJson(exchange, 200, Map.of(
+                "running", running,
+                "port", editorPort,
+                "url", "http://localhost:" + editorPort,
+                "managedByStudio", managed,
+                "launchScript", "./start-test-editor.sh"
+        ));
+    }
+
+    private void handleEditorAddonStart(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        EditorStartRequest req = null;
+        try {
+            req = readJson(exchange, EditorStartRequest.class);
+        } catch (JsonParseException ignored) {
+            // Optional JSON body
+        }
+        int editorPort = (req != null && req.port() != null && req.port() >= 1024 && req.port() <= 65535)
+                ? req.port() : TestEditorAddOnApp.DEFAULT_PORT;
+        String url = "http://localhost:" + editorPort;
+        if (isLocalPortOpen(editorPort)) {
+            sendJson(exchange, 200, Map.of(
+                    "running", true,
+                    "port", editorPort,
+                    "url", url,
+                    "managedByStudio", managedEditorProcess != null && managedEditorProcess.isAlive(),
+                    "message", "Aegis Test Code Editor Add-On is already running at " + url
+            ));
+            return;
+        }
+        String startupError = "";
+        synchronized (this) {
+            if (!isLocalPortOpen(editorPort)) {
+                String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+                String cp = resolveChildJvmClasspath();
+                int studioPort = server == null ? DEFAULT_PORT : server.getAddress().getPort();
+                Path logFile = projectRoot.resolve("target/aegis-editor-addon.log");
+                Files.createDirectories(logFile.getParent());
+                ProcessBuilder pb = new ProcessBuilder(
+                        javaBin,
+                        "-Deditor.port=" + editorPort,
+                        "-Daegis.studio.url=http://localhost:" + studioPort,
+                        "-cp", cp,
+                        TestEditorAddOnApp.class.getName()
+                );
+                pb.directory(projectRoot.toFile());
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(logFile.toFile());
+                managedEditorPort = editorPort;
+                managedEditorProcess = pb.start();
+                long deadline = System.currentTimeMillis() + 8000L;
+                while (System.currentTimeMillis() < deadline && !isLocalPortOpen(editorPort)) {
+                    if (!managedEditorProcess.isAlive()) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(150L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (!isLocalPortOpen(editorPort) && Files.isRegularFile(logFile)) {
+                    String raw = Files.readString(logFile, StandardCharsets.UTF_8).trim();
+                    startupError = raw.length() > 360 ? raw.substring(0, 360) : raw;
+                }
+            }
+        }
+        boolean up = isLocalPortOpen(editorPort);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("running", up);
+        body.put("port", editorPort);
+        body.put("url", url);
+        body.put("managedByStudio", managedEditorProcess != null && managedEditorProcess.isAlive());
+        body.put("message", up
+                ? "Launched Aegis Test Code Editor Add-On at " + url
+                : "Could not start Test Editor Add-On"
+                + (startupError.isBlank() ? " — try ./start-test-editor.sh" : ": " + startupError));
+        if (!up) {
+            body.put("error", body.get("message"));
+        }
+        sendJson(exchange, up ? 200 : 500, body);
+    }
+
+    private void handleEditorAddonStop(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        int portToCheck = managedEditorPort;
+        stopManagedEditorAddon();
+        boolean stillUp = isLocalPortOpen(portToCheck);
+        sendJson(exchange, 200, Map.of(
+                "running", stillUp,
+                "message", stillUp
+                        ? "External editor process (started via ./start-test-editor.sh) is still running."
+                        : "Stopped Aegis Test Code Editor Add-On."
+        ));
+    }
+
+    private synchronized void stopManagedEditorAddon() {
+        Process proc = managedEditorProcess;
+        managedEditorProcess = null;
+        if (proc != null && proc.isAlive()) {
+            proc.descendants().forEach(ProcessHandle::destroyForcibly);
+            proc.destroyForcibly();
+        }
+    }
+
+    private String resolveChildJvmClasspath() {
+        java.util.LinkedHashSet<String> entries = new java.util.LinkedHashSet<>();
+        Path classesDir = projectRoot.resolve("target/classes");
+        if (Files.isDirectory(classesDir)) {
+            entries.add(classesDir.toString());
+        }
+        Path testClassesDir = projectRoot.resolve("target/test-classes");
+        if (Files.isDirectory(testClassesDir)) {
+            entries.add(testClassesDir.toString());
+        }
+        // Collect URLClassLoader entries (critical when launched via `mvn exec:java`)
+        ClassLoader cl = TestEditorAddOnApp.class.getClassLoader();
+        while (cl != null) {
+            if (cl instanceof java.net.URLClassLoader urlCl) {
+                for (java.net.URL u : urlCl.getURLs()) {
+                    try {
+                        entries.add(Path.of(u.toURI()).toString());
+                    } catch (Exception ignored) {
+                        // Skip non-file URLs
+                    }
+                }
+            }
+            cl = cl.getParent();
+        }
+        String sep = System.getProperty("path.separator", ":");
+        String jvmCp = System.getProperty("java.class.path", "");
+        if (!jvmCp.isBlank()) {
+            for (String item : jvmCp.split(java.util.regex.Pattern.quote(sep))) {
+                if (!item.isBlank()) {
+                    entries.add(item);
+                }
+            }
+        }
+        for (String cpRel : List.of("target/aegis-test-classpath.txt", "target/test-classpath.txt")) {
+            Path cpFile = projectRoot.resolve(cpRel);
+            if (Files.isRegularFile(cpFile)) {
+                try {
+                    String raw = Files.readString(cpFile, StandardCharsets.UTF_8).trim();
+                    for (String item : raw.split(java.util.regex.Pattern.quote(sep))) {
+                        if (!item.isBlank()) {
+                            entries.add(item);
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // Best-effort
+                }
+            }
+        }
+        return String.join(sep, entries);
+    }
+
+    private static boolean isLocalPortOpen(int port) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private record WorkspaceResetRequest(String action, Boolean preserveLocked) {
+    }
+
+    private record CustomLockRequest(String path, Boolean locked, String reason) {
+    }
+
+    private record EditorStartRequest(Integer port) {
     }
 
     private record PlaygroundActionRequest(

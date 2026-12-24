@@ -256,7 +256,7 @@ class FailureEvidenceAndFlakyTriageTest {
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/about")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, aboutResp.statusCode());
-            assertTrue(aboutResp.body().contains("1226.2"));
+            assertTrue(aboutResp.body().contains(AppInfo.VERSION));
 
             HttpResponse<String> err500 = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port

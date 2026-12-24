@@ -63,9 +63,11 @@ public final class WorkspaceResetService {
     private static final String LEGACY_BACKUP_DIR_REL = "target/aegis-reset-backup";
 
     private final Path projectRoot;
+    private final CustomTestLockStore lockStore;
 
     public WorkspaceResetService(Path projectRoot) {
         this.projectRoot = projectRoot.toAbsolutePath().normalize();
+        this.lockStore = new CustomTestLockStore(this.projectRoot);
     }
 
     public record BackupMeta(
@@ -83,7 +85,8 @@ public final class WorkspaceResetService {
             boolean hasBackup,
             String backupCreatedAt,
             int backupFeatureCount,
-            int backupStepCount) {
+            int backupStepCount,
+            int lockedTests) {
     }
 
     public record ResetResult(
@@ -103,12 +106,14 @@ public final class WorkspaceResetService {
 
         List<Path> features = listFilesWithSuffix(featuresDir, ".feature");
         int generatedFeatures = (int) features.stream()
-                .filter(p -> !CORE_STARTER_FEATURES.contains(relUnix(featuresDir, p)))
+                .filter(p -> !CORE_STARTER_FEATURES.contains(relUnix(featuresDir, p))
+                        && !lockStore.isLocked(p))
                 .count();
 
         List<Path> steps = listFilesWithSuffix(stepsDir, ".java");
         int generatedSteps = (int) steps.stream()
-                .filter(p -> !CORE_STARTER_STEPS.contains(p.getFileName().toString()))
+                .filter(p -> !CORE_STARTER_STEPS.contains(p.getFileName().toString())
+                        && !lockStore.isLocked(p))
                 .count();
 
         BackupMeta meta = readBackupMeta();
@@ -120,7 +125,8 @@ public final class WorkspaceResetService {
                 meta != null,
                 meta == null ? "" : meta.createdAt(),
                 meta == null ? 0 : meta.featureCount(),
-                meta == null ? 0 : meta.stepCount()
+                meta == null ? 0 : meta.stepCount(),
+                lockStore.count()
         );
     }
 
@@ -130,7 +136,12 @@ public final class WorkspaceResetService {
         Path stepsDir = projectRoot.resolve("src/test/java/automation/stepdefinitions");
 
         int removedFeatures = 0;
+        int preservedLocked = 0;
         for (Path f : listFilesWithSuffix(featuresDir, ".feature")) {
+            if (lockStore.isLocked(f)) {
+                preservedLocked++;
+                continue;
+            }
             if (!CORE_STARTER_FEATURES.contains(relUnix(featuresDir, f))) {
                 Files.deleteIfExists(f);
                 removedFeatures++;
@@ -140,14 +151,22 @@ public final class WorkspaceResetService {
 
         int removedSteps = 0;
         for (Path s : listFilesWithSuffix(stepsDir, ".java")) {
+            if (lockStore.isLocked(s)) {
+                preservedLocked++;
+                continue;
+            }
             if (!CORE_STARTER_STEPS.contains(s.getFileName().toString())) {
                 Files.deleteIfExists(s);
                 removedSteps++;
             }
         }
+        pruneEmptyDirectories(stepsDir);
 
         int artifacts = clearRunArtifacts(false);
         ResetStatus updated = inspectStatus();
+        String lockedNote = preservedLocked > 0
+                ? " Preserved " + preservedLocked + " locked custom test(s)."
+                : "";
         return new ResetResult(
                 "generated-only",
                 removedFeatures,
@@ -157,18 +176,27 @@ public final class WorkspaceResetService {
                 backedUp,
                 "Flushed " + removedFeatures + " generated feature(s), " + removedSteps
                         + " custom step file(s), Test Data Graph, Insights, Quality Gates & "
-                        + artifacts + " artifact(s). Core starter suite preserved.",
+                        + artifacts + " artifact(s). Core starter suite preserved." + lockedNote,
                 updated
         );
     }
 
     public ResetResult fullCleanSlateReset() throws IOException {
+        return fullCleanSlateReset(true);
+    }
+
+    public ResetResult fullCleanSlateReset(boolean preserveLocked) throws IOException {
         boolean backedUp = createBackup("Before full clean-slate factory reset");
         Path featuresDir = projectRoot.resolve("src/test/resources/features");
         Path stepsDir = projectRoot.resolve("src/test/java/automation/stepdefinitions");
 
         int removedFeatures = 0;
+        int preservedLocked = 0;
         for (Path f : listFilesWithSuffix(featuresDir, ".feature")) {
+            if (preserveLocked && lockStore.isLocked(f)) {
+                preservedLocked++;
+                continue;
+            }
             Files.deleteIfExists(f);
             removedFeatures++;
         }
@@ -177,10 +205,18 @@ public final class WorkspaceResetService {
 
         int removedSteps = 0;
         for (Path s : listFilesWithSuffix(stepsDir, ".java")) {
+            if (preserveLocked && lockStore.isLocked(s)) {
+                preservedLocked++;
+                continue;
+            }
             if (!INFRA_KEEP_STEPS.contains(s.getFileName().toString())) {
                 Files.deleteIfExists(s);
                 removedSteps++;
             }
+        }
+        pruneEmptyDirectories(stepsDir);
+        if (!preserveLocked) {
+            lockStore.clearAll();
         }
 
         int artifacts = clearRunArtifacts(true);
@@ -188,6 +224,9 @@ public final class WorkspaceResetService {
         String backupNote = backedUp
                 ? " Backup saved in " + BACKUP_DIR_REL + "."
                 : " Existing backup preserved.";
+        String lockedNote = preservedLocked > 0
+                ? " Preserved " + preservedLocked + " locked custom test(s)."
+                : "";
         return new ResetResult(
                 "clean-slate",
                 removedFeatures,
@@ -197,7 +236,7 @@ public final class WorkspaceResetService {
                 backedUp,
                 "Clean-slate reset complete: removed " + removedFeatures + " feature(s), " + removedSteps
                         + " step file(s), Test Data Graph, Insights, Quality Gates & " + artifacts
-                        + " artifact(s)." + backupNote,
+                        + " artifact(s)." + lockedNote + backupNote,
                 updated
         );
     }

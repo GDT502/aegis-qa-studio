@@ -570,6 +570,12 @@ public final class WorkspaceScanner {
         if (!targetPath.startsWith(featuresRoot)) {
             throw new IllegalArgumentException("Invalid feature path");
         }
+        if (new CustomTestLockStore(projectRoot).isLocked(targetPath)) {
+            throw new IllegalStateException(
+                    "Cannot overwrite locked custom test '"
+                            + projectRoot.relativize(targetPath).toString().replace('\\', '/')
+                            + "'. Unlock it in Coverage Explorer or edit it in the Test Code Editor (:8081).");
+        }
 
         Files.createDirectories(targetPath.getParent());
         String normalizedContent = content.endsWith("\n") ? content : content + System.lineSeparator();
@@ -596,6 +602,12 @@ public final class WorkspaceScanner {
         Path targetPath = stepsRoot.resolve(cleanedClass + ".java").normalize();
         if (!targetPath.startsWith(stepsRoot)) {
             throw new IllegalArgumentException("Invalid step definition path");
+        }
+        if (new CustomTestLockStore(projectRoot).isLocked(targetPath)) {
+            throw new IllegalStateException(
+                    "Cannot overwrite locked custom step file '"
+                            + projectRoot.relativize(targetPath).toString().replace('\\', '/')
+                            + "'. Edit it in the Test Code Editor (:8081) or unlock it first.");
         }
 
         String targetFileName = cleanedClass + ".java";
