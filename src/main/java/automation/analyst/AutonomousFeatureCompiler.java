@@ -457,7 +457,7 @@ public final class AutonomousFeatureCompiler {
             sb.append("import * as path from 'path';\n");
             sb.append("import { test, expect, Page } from '@playwright/test';\n");
             sb.append("const BASE = process.env.BASE_URL || '").append(escSingle(baseUrl)).append("';\n");
-            sb.append("const FS_DIR = path.resolve(process.cwd(), 'target/site/serenity/filmstrip');\n");
+            sb.append("const FS_DIR = path.resolve(process.cwd(), 'target/site/aegis-reports/filmstrip');\n");
             sb.append("const toSlug = (n: string) => n.toLowerCase().replace(/ /g, '-');\n");
             sb.append("const slugOf = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-')")
                     .append(".replace(/^-|-$/g, '');\n");
@@ -1257,7 +1257,7 @@ public final class AutonomousFeatureCompiler {
         sb.append("import json\nimport os\nimport re\nimport time\nimport urllib.error\nimport urllib.request\n");
         sb.append("from pathlib import Path\nfrom playwright.sync_api import Page, expect\n\n");
         sb.append("BASE = os.getenv('BASE_URL', '").append(escSingle(baseUrl)).append("').rstrip('/')\n");
-        sb.append("FS_DIR = Path.cwd() / 'target' / 'site' / 'serenity' / 'filmstrip'\n\n");
+        sb.append("FS_DIR = Path.cwd() / 'target' / 'site' / 'aegis-reports' / 'filmstrip'\n\n");
         sb.append("def _slug(name: str) -> str:\n    return name.lower().replace(' ', '-')\n\n");
         sb.append("def _slug_of(name: str) -> str:\n    return re.sub(r'[^a-z0-9]+', '-', (name or '').lower())")
                 .append(".strip('-')\n\n");

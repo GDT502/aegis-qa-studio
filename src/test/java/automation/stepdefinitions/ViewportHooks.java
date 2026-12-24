@@ -1,8 +1,7 @@
 package automation.stepdefinitions;
 
+import automation.browser.BrowserSession;
 import io.cucumber.java.AfterStep;
-import net.thucydides.core.webdriver.ThucydidesWebDriverSupport;
-import org.openqa.selenium.Dimension;
 import org.openqa.selenium.WebDriver;
 
 import java.util.Locale;
@@ -21,23 +20,14 @@ public class ViewportHooks {
             resizedForScenario = true;
             return;
         }
-        if (!ThucydidesWebDriverSupport.isDriverInstantiated()) {
+        if (!BrowserSession.isOpen()) {
             return;
         }
-        WebDriver driver = ThucydidesWebDriverSupport.getDriver();
+        WebDriver driver = BrowserSession.currentDriver();
         if (driver == null) {
             return;
         }
-        Dimension target = switch (viewport) {
-            case "mobile" -> new Dimension(390, 844);
-            case "tablet" -> new Dimension(768, 1024);
-            default -> new Dimension(1440, 900);
-        };
-        try {
-            driver.manage().window().setSize(target);
-            resizedForScenario = true;
-        } catch (RuntimeException ignored) {
-            // Driver may not support resize yet
-        }
+        BrowserSession.applyViewport(driver);
+        resizedForScenario = true;
     }
 }

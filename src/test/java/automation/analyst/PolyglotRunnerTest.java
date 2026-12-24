@@ -101,10 +101,10 @@ class PolyglotRunnerTest {
             var unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
                     tempDir, "karate-api", "Karate DSL • API", "http://127.0.0.1:" + port, reparsed);
             assertEquals(1, unified.passed());
-            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/serenity/index.html")));
-            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/serenity/serenity-summary.html")));
+            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/aegis-reports/index.html")));
+            assertTrue(Files.isRegularFile(tempDir.resolve("target/site/aegis-reports/executive-summary.html")));
 
-            var scanned = new WorkspaceScanner(tempDir).scanSerenityOutcomes();
+            var scanned = new WorkspaceScanner(tempDir).scanTestOutcomes();
             assertEquals(1, scanned.total());
             assertEquals(1, scanned.passed());
             assertTrue(scanned.interactiveReportAvailable());

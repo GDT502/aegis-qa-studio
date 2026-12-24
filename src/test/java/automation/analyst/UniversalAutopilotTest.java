@@ -1,6 +1,6 @@
 package automation.analyst;
 
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StoryAnalysisRequest;
 import automation.analyst.AnalystModels.StoryAnalysisResult;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
@@ -221,7 +221,7 @@ class UniversalAutopilotTest {
                 tempRoot, "cypress-js", "JavaScript • Cypress", "https://the-internet.herokuapp.com", cyFail);
 
         WorkspaceSnapshot snap = scanner.scan(false, "local");
-        SerenityRunSummary run = snap.latestRun();
+        TestRunSummary run = snap.latestRun();
         assertEquals("JavaScript • Cypress", run.engine());
         assertEquals("https://the-internet.herokuapp.com", run.targetUrl());
         assertFalse(run.executedAt().isBlank());
@@ -236,20 +236,20 @@ class UniversalAutopilotTest {
         assertEquals(1, diags.size());
         assertTrue(diags.get(0).errorMessage().contains("AssertionError"));
 
-        String interactiveHtml = Files.readString(tempRoot.resolve("target/site/serenity/index.html"));
+        String interactiveHtml = Files.readString(tempRoot.resolve("target/site/aegis-reports/index.html"));
         assertTrue(interactiveHtml.contains("AUTH-201-AC1"));
         assertTrue(interactiveHtml.contains("Cucumber / Gherkin Specification"));
         assertTrue(interactiveHtml.contains("printFullReport()"));
         assertTrue(interactiveHtml.contains("@media print"));
 
-        String summaryHtml = Files.readString(tempRoot.resolve("target/site/serenity/serenity-summary.html"));
+        String summaryHtml = Files.readString(tempRoot.resolve("target/site/aegis-reports/executive-summary.html"));
         assertTrue(summaryHtml.contains("AUTH-201-AC1"));
         assertTrue(summaryHtml.contains("Print / Save PDF"));
 
         // Verify Java BDD also publishes the exact same unified Aegis Interactive & Executive Report
         UnifiedHtmlReportGenerator.publishJavaBddReport(
                 tempRoot, "https://www.saucedemo.com", run, List.of());
-        String javaInteractive = Files.readString(tempRoot.resolve("target/site/serenity/index.html"));
+        String javaInteractive = Files.readString(tempRoot.resolve("target/site/aegis-reports/index.html"));
         assertTrue(javaInteractive.contains("Aegis QA Interactive Test Report"));
         assertTrue(javaInteractive.contains("Java • BDD"));
         assertTrue(javaInteractive.contains("printFullReport()"));

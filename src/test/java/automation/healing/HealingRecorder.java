@@ -2,7 +2,6 @@ package automation.healing;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import net.serenitybdd.core.Serenity;
 import org.openqa.selenium.By;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,7 +68,6 @@ public final class HealingRecorder {
                 result.reason()
         );
 
-        attachToSerenityReport(event);
         writeReportFile();
     }
 
@@ -81,28 +79,6 @@ public final class HealingRecorder {
         EVENTS.clear();
         HEALED_CACHE.clear();
         ATTEMPTED_DYNAMIC_KEYS.clear();
-    }
-
-    private static void attachToSerenityReport(HealingEvent event) {
-        try {
-            String details = String.format(
-                    "Target: %s%nStrategy: %s (confidence: %.2f)%nBroken Locator: %s%n"
-                            + "Healed Locator: %s%nPage URL: %s%nReason: %s%n"
-                            + "Action Required: Update the primary locator in your UI class.",
-                    event.targetName(),
-                    event.strategy(),
-                    event.confidence(),
-                    event.failedLocator(),
-                    event.healedLocator(),
-                    event.pageUrl(),
-                    event.reason()
-            );
-            Serenity.recordReportData()
-                    .withTitle("Self-Healing Alert: " + event.targetName())
-                    .andContents(details);
-        } catch (RuntimeException ignored) {
-            // Outside an active Serenity step context (e.g. unit tests)
-        }
     }
 
     private static synchronized void writeReportFile() {

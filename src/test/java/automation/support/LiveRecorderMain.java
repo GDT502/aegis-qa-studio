@@ -17,9 +17,9 @@ public final class LiveRecorderMain {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private static final String INJECT_SCRIPT = """
-            if (!window.__serenityRecInstalled) {
-              window.__serenityRecInstalled = true;
-              window.__serenityRecQueue = window.__serenityRecQueue || [];
+            if (!window.__aegisRecInstalled) {
+              window.__aegisRecInstalled = true;
+              window.__aegisRecQueue = window.__aegisRecQueue || [];
               const bestLocator = (el) => {
                 if (!el || el.nodeType !== 1) return '';
                 const dt = el.getAttribute('data-test') || el.getAttribute('data-testid');
@@ -44,8 +44,8 @@ public final class LiveRecorderMain {
                 return String(raw).trim().replace(/\\s+/g, ' ').slice(0, 55);
               };
               const banner = document.createElement('div');
-              banner.id = '__serenity_rec_banner';
-              banner.textContent = '● Serenity Click-to-Gherkin Recorder Active';
+              banner.id = '__aegis_rec_banner';
+              banner.textContent = '● Aegis Click-to-Gherkin Recorder Active';
               banner.style.cssText = 'position:fixed;bottom:10px;right:10px;z-index:2147483647;'
                 + 'background:#0f172a;color:#38bdf8;border:1px solid #38bdf8;padding:6px 12px;'
                 + 'border-radius:999px;font:600 12px system-ui,sans-serif;pointer-events:none;'
@@ -53,9 +53,9 @@ public final class LiveRecorderMain {
               if (document.body) document.body.appendChild(banner);
               document.addEventListener('click', (e) => {
                 const el = e.target.closest('button,a,input,select,[data-test],[role="button"]') || e.target;
-                if (!el || el.id === '__serenity_rec_banner') return;
+                if (!el || el.id === '__aegis_rec_banner') return;
                 if (el.tagName === 'INPUT' && ['text','email','password','search'].includes(el.type)) return;
-                window.__serenityRecQueue.push({
+                window.__aegisRecQueue.push({
                   action: 'CLICK',
                   selector: bestLocator(el),
                   label: bestLabel(el),
@@ -69,7 +69,7 @@ public final class LiveRecorderMain {
                 if (!el) return;
                 const isPwd = el.type === 'password';
                 const action = el.tagName === 'SELECT' ? 'SELECT' : 'TYPE';
-                window.__serenityRecQueue.push({
+                window.__aegisRecQueue.push({
                   action: action,
                   selector: bestLocator(el),
                   label: bestLabel(el),
@@ -79,7 +79,7 @@ public final class LiveRecorderMain {
                 });
               }, true);
             }
-            const drained = (window.__serenityRecQueue || []).splice(0);
+            const drained = (window.__aegisRecQueue || []).splice(0);
             return drained;
             """;
 

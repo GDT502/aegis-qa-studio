@@ -48,12 +48,12 @@ public final class FilmstripService {
     }
 
     public List<ScenarioFilmstrip> scanFilmstrips() {
-        Path serenityDir = projectRoot.resolve("target/site/serenity");
-        if (!Files.isDirectory(serenityDir)) {
+        Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
+        if (!Files.isDirectory(aegisDir)) {
             return List.of();
         }
         List<ScenarioFilmstrip> results = new ArrayList<>();
-        Path polyFilmstripDir = serenityDir.resolve("filmstrip");
+        Path polyFilmstripDir = aegisDir.resolve("filmstrip");
         if (Files.isDirectory(polyFilmstripDir)) {
             try (Stream<Path> files = Files.list(polyFilmstripDir)) {
                 List<Path> manifests = files
@@ -67,13 +67,13 @@ public final class FilmstripService {
                     }
                 }
             } catch (IOException ignored) {
-                // Continue to standard Serenity scan
+                // Continue to standard Aegis scan
             }
         }
         if (!results.isEmpty()) {
             return results;
         }
-        try (Stream<Path> files = Files.list(serenityDir)) {
+        try (Stream<Path> files = Files.list(aegisDir)) {
             List<Path> jsonFiles = files
                     .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
                     .sorted(Comparator.comparing(Path::toString))
@@ -125,7 +125,7 @@ public final class FilmstripService {
             }
         }
 
-        Path destDir = root.resolve("target/site/serenity/filmstrip");
+        Path destDir = root.resolve("target/site/aegis-reports/filmstrip");
         try {
             Files.createDirectories(destDir);
             Map<String, List<Path>> bySlug = new LinkedHashMap<>();

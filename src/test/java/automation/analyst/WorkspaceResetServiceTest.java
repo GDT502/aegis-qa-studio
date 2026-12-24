@@ -140,7 +140,7 @@ class WorkspaceResetServiceTest {
                 "package automation.stepdefinitions; public class AuthenticationSteps {}");
         write(root.resolve("src/test/java/automation/stepdefinitions/CustomGeneratedSteps.java"),
                 "package automation.stepdefinitions; public class CustomGeneratedSteps {}");
-        write(root.resolve("target/site/serenity/index.html"), "<html>report</html>");
+        write(root.resolve("target/site/aegis-reports/index.html"), "<html>report</html>");
         write(root.resolve(".analyst-data/run-history.json"), "[{\"passed\":3}]");
         write(root.resolve("target/quality-a11y-report.json"), "{\"violations\":1}");
         write(root.resolve(".analyst-data/visual-baselines/login.png"), "png");

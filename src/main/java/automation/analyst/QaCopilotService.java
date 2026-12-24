@@ -1,7 +1,7 @@
 package automation.analyst;
 
 import automation.analyst.AnalystModels.FeatureSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
@@ -154,7 +154,7 @@ public final class QaCopilotService {
             PerformanceSnapshot perf,
             EnvironmentProfile env) {
         String q = question.toLowerCase(Locale.ROOT);
-        SerenityRunSummary run = snapshot.latestRun();
+        TestRunSummary run = snapshot.latestRun();
         int failures = run.failed() + run.broken();
         int heals = snapshot.healingEvents() == null ? 0 : snapshot.healingEvents().size();
 
@@ -243,7 +243,7 @@ public final class QaCopilotService {
                 .append(env == null ? "QA" : env.name() + " (" + env.baseUrl() + ")").append("\n");
         sb.append("Features: ").append(snapshot.features().size())
                 .append(" | Reusable Steps: ").append(snapshot.stepPatterns().size()).append("\n");
-        SerenityRunSummary r = snapshot.latestRun();
+        TestRunSummary r = snapshot.latestRun();
         sb.append(String.format("Latest Run: %d total, %d passed, %d failed, %d broken, %d pending%n",
                 r.total(), r.passed(), r.failed(), r.broken(), r.pending()));
         sb.append("Sprint Stages:\n");

@@ -1,4 +1,4 @@
-# Serenity Test Analyst Studio + Headless Firefox BDD Runner
+# Aegis QA Studio + Multi-Engine Headless Browser Runner
 FROM maven:3.9.9-eclipse-temurin-17 AS base
 
 RUN apt-get update \
@@ -23,5 +23,5 @@ EXPOSE 8080
 ENV ANALYST_PORT=8080
 ENV HEADLESS=true
 
-# Default: launch Serenity Test Analyst Studio
+# Default: launch Aegis QA Studio
 CMD ["sh", "-c", "java -cp target/classes:$(cat target/test-classpath.txt) automation.analyst.TestAnalystApp"]

@@ -198,7 +198,7 @@ public final class StepDefinitionScaffolder {
         StringBuilder java = new StringBuilder();
         java.append("package automation.stepdefinitions;\n\n");
         if (usesLiveSelectors) {
-            java.append("import automation.healing.SelfHealingTarget;\n");
+            java.append("import automation.browser.BrowserSession;\n");
         }
         if (usesFallback) {
             java.append("import automation.support.FeatureAvailability;\n");
@@ -212,21 +212,12 @@ public final class StepDefinitionScaffolder {
         if (usedKeywords.contains("When")) {
             java.append("import io.cucumber.java.en.When;\n");
         }
-        if (usesActor) {
-            java.append("import net.serenitybdd.screenplay.Actor;\n");
-        }
-        if (usesClick) {
-            java.append("import net.serenitybdd.screenplay.actions.Click;\n");
-        }
         if (usesEnsure) {
-            java.append("import net.serenitybdd.screenplay.ensure.Ensure;\n");
-            java.append("import net.serenitybdd.screenplay.questions.Visibility;\n");
+            java.append("import org.junit.jupiter.api.Assertions;\n");
         }
         if (usesLiveSelectors) {
-            java.append("import net.serenitybdd.screenplay.targets.Target;\n");
-            java.append("import net.serenitybdd.screenplay.waits.WaitUntil;\n");
             java.append("import org.openqa.selenium.By;\n");
-            java.append("\nimport static net.serenitybdd.screenplay.matchers.WebElementStateMatchers.isVisible;\n");
+            java.append("import org.openqa.selenium.WebDriver;\n");
         }
         java.append("\npublic class ").append(className).append(" {\n");
 
@@ -237,24 +228,16 @@ public final class StepDefinitionScaffolder {
             java.append("\n");
             appendWrappedAnnotation(java, step.keyword(), escapeCucumberAndJava(step.expression()));
             java.append("    public void ").append(methodName).append("(");
-            java.append(String.join(", ", step.javaParams()));
+            java.append(String.join(", ", step.javaParams()).replace("Actor actor", "String actor"));
             java.append(") {\n");
             String selector = matchedSelectors.get(step.annotationKey());
             if (selector != null) {
-                java.append("        Target element = SelfHealingTarget.the(\n");
-                java.append("                \"").append(escapeJava(truncate(step.expression(), 50))).append("\",\n");
-                java.append("                By.cssSelector(\"").append(escapeJava(selector)).append("\")\n");
-                java.append("        );\n");
+                java.append("        WebDriver driver = BrowserSession.getOrCreate();\n");
+                java.append("        By locator = By.cssSelector(\"").append(escapeJava(selector)).append("\");\n");
                 if ("Then".equals(step.keyword())) {
-                    java.append("        actor.attemptsTo(\n");
-                    java.append("                WaitUntil.the(element, isVisible()),\n");
-                    java.append("                Ensure.that(Visibility.of(element)).isTrue()\n");
-                    java.append("        );\n");
+                    java.append("        Assertions.assertTrue(driver.findElement(locator).isDisplayed());\n");
                 } else {
-                    java.append("        actor.attemptsTo(\n");
-                    java.append("                WaitUntil.the(element, isVisible()),\n");
-                    java.append("                Click.on(element)\n");
-                    java.append("        );\n");
+                    java.append("        driver.findElement(locator).click();\n");
                 }
             } else {
                 java.append("        FeatureAvailability.requireNotYetBuilt(\n");

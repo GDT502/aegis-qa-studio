@@ -1,7 +1,7 @@
 package automation.analyst;
 
 import automation.analyst.AnalystModels.OutcomeSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.RunHistoryStore.RunHistoryEntry;
 
 import java.lang.management.ManagementFactory;
@@ -271,7 +271,7 @@ public final class PerformanceMonitorService {
     }
 
     private ScenarioPerfSummary computeScenarioMetrics() {
-        SerenityRunSummary summary = scanner.scanSerenityOutcomes();
+        TestRunSummary summary = scanner.scanTestOutcomes();
         List<OutcomeSummary> outcomes = summary.outcomes();
         if (outcomes == null || outcomes.isEmpty()) {
             return new ScenarioPerfSummary(0, 0, 0, 0, 0, 0, 0.0, 0.0, 100.0, List.of());

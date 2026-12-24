@@ -3,8 +3,6 @@ package automation.quality;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
-import net.serenitybdd.core.Serenity;
-import net.thucydides.core.steps.StepEventBus;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 
@@ -120,30 +118,8 @@ public final class AccessibilityAudit {
                 violations
         );
 
-        attachToSerenity(summary);
         persistReport(summary);
         return summary;
-    }
-
-    private static void attachToSerenity(AuditSummary summary) {
-        if (!StepEventBus.getEventBus().isBaseStepListenerRegistered()) {
-            return;
-        }
-        StringBuilder details = new StringBuilder();
-        details.append("Page: ").append(summary.pageName()).append(" (").append(summary.pageUrl()).append(")\n");
-        details.append("Critical Violations: ").append(summary.criticalCount())
-                .append(" | Warnings: ").append(summary.warningCount()).append("\n");
-        if (summary.violations().isEmpty()) {
-            details.append("PASS — Zero WCAG DOM accessibility violations detected.");
-        } else {
-            for (AuditViolation v : summary.violations()) {
-                details.append(String.format("- [%s] %s (%d): %s%n",
-                        v.severity().toUpperCase(), v.ruleId(), v.count(), v.message()));
-            }
-        }
-        Serenity.recordReportData()
-                .withTitle("WCAG Accessibility Audit: " + summary.pageName())
-                .andContents(details.toString());
     }
 
     private static synchronized void persistReport(AuditSummary summary) {

@@ -114,10 +114,10 @@ class WorkspaceScannerTest {
     }
 
     @Test
-    void countsDataTableExampleRowsAccuratelyInSerenityOutcomes(@TempDir Path tempDir) throws IOException {
-        Path serenityDir = tempDir.resolve("target/site/serenity");
-        Files.createDirectories(serenityDir);
-        Files.writeString(serenityDir.resolve("outline.json"), """
+    void countsDataTableExampleRowsAccuratelyInAegisOutcomes(@TempDir Path tempDir) throws IOException {
+        Path aegisDir = tempDir.resolve("target/site/aegis-reports");
+        Files.createDirectories(aegisDir);
+        Files.writeString(aegisDir.resolve("outline.json"), """
                 {
                   "title": "Invalid credentials display error",
                   "result": "SUCCESS",
@@ -136,7 +136,7 @@ class WorkspaceScannerTest {
                 """);
 
         WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
-        AnalystModels.SerenityRunSummary summary = scanner.scanSerenityOutcomes();
+        AnalystModels.TestRunSummary summary = scanner.scanTestOutcomes();
         assertEquals(5, summary.total());
         assertEquals(5, summary.passed());
     }

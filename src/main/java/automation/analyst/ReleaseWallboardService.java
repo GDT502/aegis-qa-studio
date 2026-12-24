@@ -1,6 +1,6 @@
 package automation.analyst;
 
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.EnvironmentProfileStore.EnvironmentProfile;
 import automation.analyst.PerformanceMonitorService.PerformanceSnapshot;
@@ -51,7 +51,7 @@ public final class ReleaseWallboardService {
         boolean blocker = false;
 
         // 1. Functional Execution Gate
-        SerenityRunSummary run = workspace.latestRun();
+        TestRunSummary run = workspace.latestRun();
         int failures = run.failed() + run.broken();
         int passPct = run.total() > 0 ? (int) Math.round((run.passed() * 100.0) / run.total()) : 0;
         if (failures > 0) {
@@ -64,7 +64,7 @@ public final class ReleaseWallboardService {
             score -= 10;
             signals.add(new GateSignal(
                     "functional", "Functional Pass Rate", "IDLE", "AMBER",
-                    "No Serenity run executed yet — trigger a suite run to verify."));
+                    "No test run executed yet — trigger a suite run to verify."));
         } else {
             signals.add(new GateSignal(
                     "functional", "Functional Pass Rate", passPct + "%", "GREEN",

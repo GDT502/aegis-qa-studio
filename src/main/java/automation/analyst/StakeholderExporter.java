@@ -1,6 +1,6 @@
 package automation.analyst;
 
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.QualityGateService.A11yPageReport;
@@ -27,7 +27,7 @@ public final class StakeholderExporter {
             WorkspaceSnapshot snapshot,
             HistoryInsights history,
             QualitySnapshot quality) {
-        SerenityRunSummary run = snapshot.latestRun();
+        TestRunSummary run = snapshot.latestRun();
         int failures = run.failed() + run.broken();
         int healings = snapshot.healingEvents() == null ? 0 : snapshot.healingEvents().size();
         int a11yCritical = quality == null ? 0

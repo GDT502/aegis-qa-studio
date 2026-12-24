@@ -42,14 +42,14 @@ class TestAnalystAppTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, canvasRes.statusCode());
-            assertTrue(canvasRes.body().contains("SerenityNodeCanvas"));
+            assertTrue(canvasRes.body().contains("AegisNodeCanvas"));
 
             HttpResponse<String> perfJsRes = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/perf-dashboard.js")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, perfJsRes.statusCode());
-            assertTrue(perfJsRes.body().contains("SerenityPerfDashboard"));
+            assertTrue(perfJsRes.body().contains("AegisPerfDashboard"));
 
             HttpResponse<String> perfApiRes = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/performance")).GET().build(),
@@ -63,7 +63,7 @@ class TestAnalystAppTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, tdJsRes.statusCode());
-            assertTrue(tdJsRes.body().contains("SerenityTestDataGraph"));
+            assertTrue(tdJsRes.body().contains("AegisTestDataGraph"));
 
             HttpResponse<String> tdApiRes = client.send(
                     HttpRequest.newBuilder(
@@ -100,7 +100,7 @@ class TestAnalystAppTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, tourJs.statusCode());
-            assertTrue(tourJs.body().contains("SerenityDemoTour"));
+            assertTrue(tourJs.body().contains("AegisDemoTour"));
 
             HttpResponse<String> ciRes = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/ci-pack")).GET().build(),

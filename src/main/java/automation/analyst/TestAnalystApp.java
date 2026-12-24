@@ -243,7 +243,7 @@ public final class TestAnalystApp {
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
         server.createContext("/api/self-test/live-browser", this::handleLiveBrowserSelfTest);
-        server.createContext("/reports", this::handleSerenityReports);
+        server.createContext("/reports", this::handleTestReports);
         server.createContext("/", this::handleStaticWebApp);
         server.setExecutor(Executors.newCachedThreadPool());
         server.start();
@@ -1125,7 +1125,7 @@ public final class TestAnalystApp {
         }
     }
 
-    private void handleSerenityReports(HttpExchange exchange) throws IOException {
+    private void handleTestReports(HttpExchange exchange) throws IOException {
         if (!requireMethod(exchange, "GET")) {
             return;
         }
@@ -1134,7 +1134,7 @@ public final class TestAnalystApp {
         if (relative.isBlank()) {
             relative = "index.html";
         }
-        Path reportRoot = projectRoot.resolve("target/site/serenity").normalize();
+        Path reportRoot = projectRoot.resolve("target/site/aegis-reports").normalize();
         Path file = reportRoot.resolve(relative).normalize();
         if (!file.startsWith(reportRoot) || !Files.isRegularFile(file)) {
             sendText(exchange, 404, "text/plain; charset=UTF-8",

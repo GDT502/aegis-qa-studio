@@ -51,10 +51,10 @@ class NextGenPlatformTest {
     }
 
     @Test
-    void parsesSerenityJsonIntoOrderedScreenshotFilmstrip(@TempDir Path tempDir) throws IOException {
-        Path serenityDir = tempDir.resolve("target/site/serenity");
-        Files.createDirectories(serenityDir);
-        Files.writeString(serenityDir.resolve("sample.json"), """
+    void parsesAegisJsonIntoOrderedScreenshotFilmstrip(@TempDir Path tempDir) throws IOException {
+        Path aegisDir = tempDir.resolve("target/site/aegis-reports");
+        Files.createDirectories(aegisDir);
+        Files.writeString(aegisDir.resolve("sample.json"), """
                 {
                   "title": "Standard user logs in",
                   "result": "SUCCESS",

@@ -223,19 +223,16 @@ public final class BrowserRecorderService {
 
         StringBuilder sb = new StringBuilder();
         sb.append("package automation.ui;\n\n");
-        sb.append("import net.serenitybdd.screenplay.targets.Target;\n");
         sb.append("import org.openqa.selenium.By;\n\n");
         sb.append("public final class RecordedJourneyPage {\n\n");
         sb.append("    private RecordedJourneyPage() {\n    }\n\n");
         if (uniqueTargets.isEmpty()) {
-            sb.append("    // Record clicks or inputs to generate Screenplay Target locators\n");
+            sb.append("    // Record clicks or inputs to generate Selenium Page Object locators\n");
         } else {
             for (Map.Entry<String, String> entry : uniqueTargets.entrySet()) {
-                String readable = entry.getKey().toLowerCase(Locale.ROOT).replace('_', ' ');
-                sb.append("    public static final Target ").append(entry.getKey())
-                        .append(" = Target.the(\"").append(readable).append("\")\n")
-                        .append("            .located(By.cssSelector(\"")
-                        .append(entry.getValue().replace("\"", "\\\"")).append("\"));\n\n");
+                sb.append("    public static final By ").append(entry.getKey())
+                        .append(" = By.cssSelector(\"")
+                        .append(entry.getValue().replace("\"", "\\\"")).append("\");\n\n");
             }
         }
         sb.append("}\n");

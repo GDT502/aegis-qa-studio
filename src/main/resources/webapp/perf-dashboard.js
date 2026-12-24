@@ -362,7 +362,7 @@
         }
     }
 
-    window.SerenityPerfDashboard = {
+    window.AegisPerfDashboard = {
         init() {
             if ($("gf-refresh-now")) {
                 $("gf-refresh-now").addEventListener("click", fetchPerf);

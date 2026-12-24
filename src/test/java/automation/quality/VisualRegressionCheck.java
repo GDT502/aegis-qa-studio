@@ -3,8 +3,6 @@ package automation.quality;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
-import net.serenitybdd.core.Serenity;
-import net.thucydides.core.steps.StepEventBus;
 import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
@@ -28,7 +26,7 @@ public final class VisualRegressionCheck {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
     private static final Path BASELINE_DIR = Path.of(".analyst-data/visual-baselines");
     private static final Path LATEST_DIR = Path.of(".analyst-data/visual-latest");
-    private static final Path DIFF_DIR = Path.of("target/site/serenity");
+    private static final Path DIFF_DIR = Path.of("target/site/aegis-reports");
     private static final Path REPORT_FILE = Path.of("target/quality-visual-report.json");
     private static final Type LIST_TYPE = new TypeToken<List<VisualResult>>() {
     }.getType();
@@ -96,7 +94,6 @@ public final class VisualRegressionCheck {
             );
         }
 
-        attachToSerenity(result);
         persistResult(result);
         return result;
     }
@@ -153,20 +150,6 @@ public final class VisualRegressionCheck {
                 .replaceAll("[^a-z0-9_-]+", "_")
                 .replaceAll("^_+|_+$", "");
         return cleaned.isBlank() ? "page" : cleaned;
-    }
-
-    private static void attachToSerenity(VisualResult result) {
-        if (!StepEventBus.getEventBus().isBaseStepListenerRegistered()) {
-            return;
-        }
-        String details = String.format(
-                "Page Key: %s%nStatus: %s%nPixel Diff: %.2f%% (max allowed: %.2f%%)%nSummary: %s",
-                result.pageKey(), result.status(), result.diffPercent(),
-                result.maxAllowedPercent(), result.message()
-        );
-        Serenity.recordReportData()
-                .withTitle("Visual Regression Check: " + result.pageKey())
-                .andContents(details);
     }
 
     private static synchronized void persistResult(VisualResult result) {

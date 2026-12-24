@@ -25,7 +25,7 @@ class SuperpowersTest {
         assertEquals(7, sample.actionCount());
         assertTrue(sample.generatedFeature().contains("Feature: Recorded browser user journey"));
         assertTrue(sample.generatedFeature().contains("standard_user"));
-        assertTrue(sample.generatedScreenplayJava().contains("public static final Target"));
+        assertTrue(sample.generatedScreenplayJava().contains("public static final By"));
         assertTrue(sample.generatedScreenplayJava().contains("[data-test='checkout']"));
 
         RecorderSnapshot cleared = recorder.clearActions();

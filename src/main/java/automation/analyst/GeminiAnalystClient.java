@@ -3,7 +3,7 @@ package automation.analyst;
 import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.HealingRecord;
 import automation.analyst.AnalystModels.OutcomeSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StoryAnalysisRequest;
 import automation.analyst.AnalystModels.StoryAnalysisResult;
 import automation.analyst.AnalystModels.TriageReport;
@@ -487,7 +487,7 @@ public final class GeminiAnalystClient {
                 : String.join("\n- ", hooks.summaryLines());
 
         return """
-                You are a Senior QA Test Analyst and Serenity BDD Automation Engineer working in an Agile sprint.
+                You are a Senior QA Test Analyst and Java BDD Automation Engineer working in an Agile sprint.
                 Thoroughly analyze EVERY SINGLE acceptance criterion in the user's requirements below.
 
                 Target application URL: %s
@@ -526,7 +526,7 @@ public final class GeminiAnalystClient {
                 3. Stage behavior:
                    - In 'IN REFINEMENT / IN DEV' stage: tag unbuilt scenarios @pending and use
                      automation.support.FeatureAvailability.requireNotYetBuilt(featureName, reason) in Java steps.
-                   - In 'READY IN QA ENV' stage: tag scenarios @automated and wire REAL Serenity Screenplay code
+                   - In 'READY IN QA ENV' stage: tag scenarios @automated and wire REAL Selenium WebDriver BDD code
                      (SelfHealingTarget, Click, Enter, WaitUntil, Ensure) targeting the exact selectors from Dev Context
                      and existing automation.ui.* classes!
                 4. Generated Java step definitions must be compilable Java 17 in package automation.stepdefinitions
@@ -547,7 +547,7 @@ public final class GeminiAnalystClient {
     }
 
     private static String buildTriagePrompt(WorkspaceSnapshot workspace, String scopeLabel) {
-        SerenityRunSummary run = workspace.latestRun();
+        TestRunSummary run = workspace.latestRun();
         String outcomes = run.outcomes().stream()
                 .map(o -> "- [" + o.result() + "] " + o.featureName() + " :: " + o.name()
                         + (o.errorMessage().isBlank() ? "" : " | Error: " + o.errorMessage()))
@@ -561,7 +561,7 @@ public final class GeminiAnalystClient {
 
         return """
                 You are a Senior QA Test Analyst preparing a Release Readiness & Triage Report
-                from a Serenity BDD automated test run and self-healing telemetry.
+                from an Aegis QA Studio automated test run and self-healing telemetry.
 
                 Sign-Off Scope: %s
                 Latest Run Totals: total=%d, passed=%d, failed=%d, broken=%d, pending=%d
@@ -772,7 +772,7 @@ public final class GeminiAnalystClient {
                 ),
                 List.of(
                         "Authentication or checkout validation regressions across browsers.",
-                        "Sensitive values leaking into logs or Serenity reports.",
+                        "Sensitive values leaking into logs or QA HTML reports.",
                         "Locator drift if UI data-test attributes change."
                 ),
                 List.of(
@@ -1074,7 +1074,6 @@ public final class GeminiAnalystClient {
                 import io.cucumber.java.en.Given;
                 import io.cucumber.java.en.Then;
                 import io.cucumber.java.en.When;
-                import net.serenitybdd.core.Serenity;
 
                 import java.io.IOException;
                 import java.net.URI;
@@ -1107,9 +1106,6 @@ public final class GeminiAnalystClient {
                                 request, HttpResponse.BodyHandlers.discarding());
                         lastDurationMs = (System.nanoTime() - start) / 1_000_000L;
                         lastStatusCode = response.statusCode();
-                        Serenity.recordReportData()
-                                .withTitle("HTTP Probe: GET " + baseUrl)
-                                .andContents("Status: " + lastStatusCode + "\\nLatency: " + lastDurationMs + " ms");
                     }
 
                     @Then("the API should respond with HTTP {int} within {long} ms")
@@ -1233,7 +1229,7 @@ public final class GeminiAnalystClient {
                 List.of(
                         "AC1–AC6: Public SauceDemo exposes no backend REST microservices; backend service base URLs "
                                 + "and OpenAPI specs are required to execute contract, auth, and CRUD checks.",
-                        "AC3: Add RestAssured / serenity-screenplay-rest and JSON Schema Validator once OpenAPI "
+                        "AC3: Add Karate API DSL and JSON Schema Validator once OpenAPI "
                                 + "specs are published.",
                         "AC5: Downstream fault injection (502/503/504, circuit breaker) requires WireMock or "
                                 + "staging chaos tooling.",
@@ -1344,36 +1340,34 @@ public final class GeminiAnalystClient {
         String stepJava = """
                 package automation.stepdefinitions;
 
+                import automation.browser.BrowserSession;
                 import automation.support.FeatureAvailability;
                 import io.cucumber.java.en.Given;
                 import io.cucumber.java.en.Then;
                 import io.cucumber.java.en.When;
-                import net.serenitybdd.screenplay.Actor;
-                import net.serenitybdd.screenplay.abilities.BrowseTheWeb;
-                import net.serenitybdd.screenplay.ensure.Ensure;
+                import org.junit.jupiter.api.Assertions;
 
                 public class PasswordPolicySteps {
 
                     private static final String REGISTRATION_FEATURE = "Registration / Password Update Form";
 
                     @Then("{actor} should be on an HTTPS page")
-                    public void actorShouldBeOnAnHttpsPage(Actor actor) {
-                        String currentUrl = BrowseTheWeb.as(actor).getDriver().getCurrentUrl();
-                        actor.attemptsTo(
-                                Ensure.that(currentUrl).startsWith("https://")
-                        );
+                    public void actorShouldBeOnAnHttpsPage(String actor) {
+                        String currentUrl = BrowserSession.getOrCreate().getCurrentUrl();
+                        Assertions.assertTrue(currentUrl.startsWith("https://"),
+                                "Expected HTTPS URL but got: " + currentUrl);
                     }
 
                     @Given("{actor} is on the registration or password update form")
-                    public void actorIsOnRegistrationOrPasswordForm(Actor actor) {
+                    public void actorIsOnRegistrationOrPasswordForm(String actor) {
                         FeatureAvailability.requireNotYetBuilt(
                                 REGISTRATION_FEATURE,
-                                "Registration/password update form is not yet built on SauceDemo"
+                                "Registration/password update form is not yet built on target app"
                         );
                     }
 
                     @When("{actor} enters candidate password {string} and submits the password form")
-                    public void actorEntersCandidatePasswordAndSubmits(Actor actor, String candidatePassword) {
+                    public void actorEntersCandidatePasswordAndSubmits(String actor, String candidatePassword) {
                         FeatureAvailability.requireNotYetBuilt(
                                 REGISTRATION_FEATURE,
                                 "Wire to registration form locators once UI is available"
@@ -1382,7 +1376,7 @@ public final class GeminiAnalystClient {
 
                     @When("{actor} enters candidate password {string} and confirm password {string}")
                     public void actorEntersPasswordAndConfirmPassword(
-                            Actor actor,
+                            String actor,
                             String candidatePassword,
                             String confirmPassword) {
                         FeatureAvailability.requireNotYetBuilt(
@@ -1392,7 +1386,7 @@ public final class GeminiAnalystClient {
                     }
 
                     @When("{actor} toggles password visibility on and off")
-                    public void actorTogglesPasswordVisibility(Actor actor) {
+                    public void actorTogglesPasswordVisibility(String actor) {
                         FeatureAvailability.requireNotYetBuilt(
                                 "Password Visibility Toggle",
                                 "Wire to password visibility toggle once UI is available"
@@ -1485,7 +1479,7 @@ public final class GeminiAnalystClient {
     }
 
     TriageReport localFallbackTriage(WorkspaceSnapshot workspace, String fallbackReason, String scopeLabel) {
-        SerenityRunSummary run = workspace.latestRun();
+        TestRunSummary run = workspace.latestRun();
         List<HealingRecord> healings = workspace.healingEvents();
 
         String verdict;
@@ -1526,10 +1520,10 @@ public final class GeminiAnalystClient {
 
         List<String> nextSteps = new ArrayList<>();
         if (run.total() == 0) {
-            nextSteps.add("Run the Serenity suite from the Test Runner tab to generate fresh test evidence.");
+            nextSteps.add("Run a test suite from the Test Runner tab to generate fresh test evidence.");
         }
         if (!defects.isEmpty()) {
-            nextSteps.add("Investigate failing scenarios and attach Serenity screenshots to defect tickets.");
+            nextSteps.add("Investigate failing scenarios and attach Filmstrip screenshots to defect tickets.");
         }
         if (!unbuilt.isEmpty()) {
             nextSteps.add("Keep @pending specs linked to upcoming stories; run with -Dstrict.features=true "
@@ -1543,7 +1537,7 @@ public final class GeminiAnalystClient {
         }
 
         String summary = run.total() == 0
-                ? "No Serenity test results found yet. Run a suite before issuing release sign-off."
+                ? "No test results found yet. Run a suite before issuing release sign-off."
                 : String.format(
                         "Shipped features: %d passed, %d failed/broken. Backlog / not-yet-built specs: %d. "
                                 + "Self-healing alerts: %d. Release recommendation: %s.",
@@ -1572,7 +1566,7 @@ public final class GeminiAnalystClient {
         if (normalizedTag.isBlank()) {
             return workspace;
         }
-        SerenityRunSummary run = workspace.latestRun();
+        TestRunSummary run = workspace.latestRun();
         List<OutcomeSummary> matching = run.outcomes().stream()
                 .filter(o -> o.tags().stream().anyMatch(t -> t.equalsIgnoreCase(normalizedTag)))
                 .toList();
@@ -1589,7 +1583,7 @@ public final class GeminiAnalystClient {
                 default -> pending++;
             }
         }
-        SerenityRunSummary filteredRun = new SerenityRunSummary(
+        TestRunSummary filteredRun = new TestRunSummary(
                 matching.size(),
                 passed,
                 failed,

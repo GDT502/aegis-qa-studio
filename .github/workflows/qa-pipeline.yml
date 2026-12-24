@@ -1,4 +1,4 @@
-name: Serenity QA Pipeline & Studio Self-Test
+name: Aegis QA Studio Pipeline & Self-Test
 
 on:
   push:
@@ -33,11 +33,11 @@ jobs:
       - name: Publish Self-Test Summary
         if: always()
         run: |
-          echo "### Serenity Studio Self-Test & Unit Gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Aegis QA Studio Self-Test & Unit Gate" >> "$GITHUB_STEP_SUMMARY"
           echo "- Checkstyle + Unit Tests + Studio Self-Test Analyst completed with status: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
 
   bdd-acceptance-suite:
-    name: Headless Firefox Serenity BDD Suite
+    name: Headless Firefox Java BDD Acceptance Suite
     needs: unit-and-studio-self-test
     runs-on: ubuntu-latest
     steps:
@@ -51,7 +51,7 @@ jobs:
           java-version: "17"
           cache: maven
 
-      - name: Run Serenity BDD Acceptance Tests (Headless Firefox)
+      - name: Run Java BDD Acceptance Tests (Headless Firefox)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -61,20 +61,20 @@ jobs:
             -Dself.healing.strategy=heuristic-first \
             -Dcucumber.filter.tags="$TAGS"
 
-      - name: Upload Serenity BDD Interactive & Summary Reports
+      - name: Upload Aegis Interactive & Summary Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: serenity-bdd-reports
+          name: aegis-qa-reports
           path: |
-            target/site/serenity/
+            target/site/aegis-reports/
             target/healing-report.json
           retention-days: 14
 
       - name: Post QA Sign-Off Summary
         if: always()
         run: |
-          echo "### Serenity BDD Acceptance Run Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Aegis QA Studio Acceptance Run Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "- Browser: Headless Firefox" >> "$GITHUB_STEP_SUMMARY"
           echo "- Outcome: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Download the \`serenity-bdd-reports\` artifact for interactive HTML & single-page summary reports." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Download the \`aegis-qa-reports\` artifact for interactive HTML & executive summary reports." >> "$GITHUB_STEP_SUMMARY"

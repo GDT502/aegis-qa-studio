@@ -3,7 +3,7 @@ package automation.analyst;
 import automation.analyst.AnalystModels.HealingRecord;
 import automation.analyst.AnalystModels.OutcomeSummary;
 import automation.analyst.AnalystModels.ScalingDecision;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AutonomousFeatureCompiler.CompilationResult;
 import automation.analyst.AutonomousFeatureCompiler.PolyglotBatch;
@@ -465,7 +465,7 @@ public final class TestRunManager {
                 phase = "Publishing Full Interactive Report & Filmstrip";
                 progressPercent = 92;
                 notifyListeners();
-                SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                TestRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
                         projectRoot, engine, engineLabel, origin + "/playground", merged);
                 expectedScenarios = unified.total();
                 completedScenarios = unified.total();
@@ -502,7 +502,7 @@ public final class TestRunManager {
                 import { test, expect, Page } from '@playwright/test';
 
                 const ORIGIN = '{{ORIGIN}}';
-                const FS_DIR = path.resolve(process.cwd(), 'target/site/serenity/filmstrip');
+                const FS_DIR = path.resolve(process.cwd(), 'target/site/aegis-reports/filmstrip');
 
                 async function snap(page: Page, slug: string, desc: string, res: string, frames: any[]) {
                   try {
@@ -769,7 +769,7 @@ public final class TestRunManager {
                 progressPercent = 92;
                 notifyListeners();
 
-                SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                TestRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
                         projectRoot, engine, engineLabel, activeBaseUrl, merged);
                 expectedScenarios = unified.total();
                 completedScenarios = unified.total();
@@ -1201,7 +1201,7 @@ public final class TestRunManager {
     }
 
     public synchronized RunStatus startRerunFailed(RunRequest request) {
-        SerenityRunSummary latest = scanner.scanSerenityOutcomes();
+        TestRunSummary latest = scanner.scanTestOutcomes();
         List<String> failedNames = new ArrayList<>();
         for (OutcomeSummary outcome : latest.outcomes()) {
             if ("FAILURE".equalsIgnoreCase(outcome.result())
@@ -1238,7 +1238,7 @@ public final class TestRunManager {
             List<WorkBatch> batches,
             String customLabel) {
         if (running) {
-            throw new IllegalStateException("A Serenity test run is already in progress.");
+            throw new IllegalStateException("A test run is already in progress.");
         }
         validateRequest(request);
 
@@ -1514,10 +1514,29 @@ public final class TestRunManager {
             }
             notifyListeners();
 
-            SerenityRunSummary javaRaw = scanner.scanSerenityOutcomes();
-            List<FilmstripService.ScenarioFilmstrip> javaStrips = new FilmstripService(projectRoot).scanFilmstrips();
-            SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishJavaBddReport(
-                    projectRoot, activeBaseUrl, javaRaw, javaStrips);
+            Path junitDir = projectRoot.resolve("target/universal-reports");
+            List<ImportedReportSummary> javaBatchReports = new ArrayList<>();
+            if (Files.isDirectory(junitDir)) {
+                try (var stream = Files.list(junitDir)) {
+                    for (Path xml : stream.filter(p -> p.getFileName().toString().startsWith("java-bdd-")
+                            && p.getFileName().toString().endsWith(".xml")).toList()) {
+                        javaBatchReports.add(UniversalReportImporter.parseJunitXml(
+                                Files.readString(xml, StandardCharsets.UTF_8), "Java • BDD"));
+                    }
+                }
+            }
+            TestRunSummary unified;
+            if (!javaBatchReports.isEmpty()) {
+                ImportedReportSummary mergedJava = mergePolyglotSummaries("Java • BDD", javaBatchReports);
+                unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                        projectRoot, "java-bdd", "Java • BDD", activeBaseUrl, mergedJava);
+            } else {
+                TestRunSummary javaRaw = scanner.scanTestOutcomes();
+                List<FilmstripService.ScenarioFilmstrip> javaStrips =
+                        new FilmstripService(projectRoot).scanFilmstrips();
+                unified = UnifiedHtmlReportGenerator.publishJavaBddReport(
+                        projectRoot, activeBaseUrl, javaRaw, javaStrips);
+            }
             if (unified.total() > 0) {
                 expectedScenarios = unified.total();
                 completedScenarios = unified.total();
@@ -1765,7 +1784,7 @@ public final class TestRunManager {
             phase = "Running Unit Tests";
             progressPercent = Math.max(progressPercent, 20);
         } else if (line.contains("GENERATING REPORTS FOR:")) {
-            phase = "Aggregating Serenity Reports";
+            phase = "Aggregating Aegis Reports";
             progressPercent = Math.max(progressPercent, 91);
         } else if (line.contains("Single Page HTML Summary:")) {
             progressPercent = Math.max(progressPercent, 96);
@@ -1791,9 +1810,9 @@ public final class TestRunManager {
     }
 
     private void cleanPreviousRunArtifacts() {
-        Path serenityDir = projectRoot.resolve("target/site/serenity");
-        if (Files.isDirectory(serenityDir)) {
-            try (Stream<Path> walk = Files.walk(serenityDir)) {
+        Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
+        if (Files.isDirectory(aegisDir)) {
+            try (Stream<Path> walk = Files.walk(aegisDir)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(path -> {
                     try {
                         Files.deleteIfExists(path);
@@ -1893,8 +1912,11 @@ public final class TestRunManager {
         cmd.add("io.cucumber.core.cli.Main");
         cmd.add("--glue");
         cmd.add("automation.stepdefinitions");
+        Path junitDir = projectRoot.resolve("target/universal-reports");
+        String batchXml = junitDir.resolve("java-bdd-" + batch.id().toLowerCase(Locale.ROOT) + ".xml")
+                .toAbsolutePath().toString();
         cmd.add("--plugin");
-        cmd.add("net.serenitybdd.cucumber.core.plugin.SerenityReporterParallel");
+        cmd.add("junit:" + batchXml);
         cmd.add("--plugin");
         cmd.add("pretty");
         cmd.add("--threads");
@@ -1906,56 +1928,6 @@ public final class TestRunManager {
             cmd.add(effectiveTags);
         }
         cmd.addAll(batch.featureTargets());
-        return cmd;
-    }
-
-    private List<String> buildSerenityReportCommand(RunRequest request, List<StageSummary> stages) {
-        List<String> cmd = new ArrayList<>();
-        cmd.add("mvn");
-        cmd.add("--batch-mode");
-        cmd.add("serenity:aggregate");
-        cmd.add("serenity:reports");
-        cmd.add("-Dreport.customfields.Run_Scope=" + buildScopeSummary(request));
-
-        String stageCountsSummary = formatStageCounts(stages);
-        if (!stageCountsSummary.isBlank()) {
-            cmd.add("-Dreport.customfields.Sprint_Stages=" + stageCountsSummary);
-        }
-
-        int totalAnalysts = Math.max(1, workerStates.size());
-        String analystSummary;
-        if (clonesSpawned > 0) {
-            analystSummary = String.format(
-                    "%d Analysts (%d Base + %d Runtime Clone%s; cloned at %s)",
-                    totalAnalysts,
-                    totalAnalysts - clonesSpawned,
-                    clonesSpawned,
-                    clonesSpawned > 1 ? "s" : "",
-                    String.join(", ", cloneTimestamps)
-            );
-        } else {
-            analystSummary = String.format("%d Analyst%s (%d parallel threads)",
-                    totalAnalysts, totalAnalysts > 1 ? "s" : "", parallelThreads);
-        }
-        cmd.add("-Dreport.customfields.Test_Analysts=" + analystSummary);
-        String vp = normalizeViewport(request == null ? "desktop" : request.viewport());
-        String vpLabel = switch (vp) {
-            case "mobile" -> "Mobile (390x844)";
-            case "tablet" -> "Tablet (768x1024)";
-            default -> "Desktop (1440x900)";
-        };
-        cmd.add("-Dreport.customfields.Viewport=" + vpLabel);
-
-        String strategy = request == null || request.healingStrategy() == null
-                ? "heuristic-first"
-                : request.healingStrategy().trim().toLowerCase(Locale.ROOT);
-        if ("disabled".equals(strategy)) {
-            cmd.add("-Dreport.customfields.Self_Healing=Disabled");
-        } else if ("ai-first".equals(strategy)) {
-            cmd.add("-Dreport.customfields.Self_Healing=AI-first (Gemini Free Tier -> Local DOM)");
-        } else {
-            cmd.add("-Dreport.customfields.Self_Healing=Heuristic-first (Local DOM -> Gemini Free Tier)");
-        }
         return cmd;
     }
 
@@ -2186,7 +2158,7 @@ public final class TestRunManager {
         long duration = startedInstant == null
                 ? 0L
                 : Math.max(1L, Duration.between(startedInstant, Instant.now()).toSeconds());
-        SerenityRunSummary runSummary = scanner.scanSerenityOutcomes();
+        TestRunSummary runSummary = scanner.scanTestOutcomes();
         List<String> failedNames = new ArrayList<>();
         Map<String, String> scenarioMap = new LinkedHashMap<>();
         for (OutcomeSummary o : runSummary.outcomes()) {
@@ -2232,7 +2204,7 @@ public final class TestRunManager {
         if (activeRequest != null && activeRequest.webhookUrl() != null && !activeRequest.webhookUrl().isBlank()) {
             String url = activeRequest.webhookUrl();
             String msg = String.format(
-                    "Serenity QA Run %s: %d passed, %d failed, %d pending (%d analyst(s), %d clone(s)).",
+                    "Aegis QA Run %s: %d passed, %d failed, %d pending (%d analyst(s), %d clone(s)).",
                     exitCode == 0 ? "PASSED" : "FAILED",
                     passedScenarios, failedScenarios, pendingScenarios,
                     Math.max(1, workerStates.size()), clonesSpawned

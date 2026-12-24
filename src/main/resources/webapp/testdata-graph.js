@@ -674,7 +674,7 @@
         render();
     }
 
-    window.SerenityTestDataGraph = {
+    window.AegisTestDataGraph = {
         init() {
             bindEvents();
             loadGraph();

@@ -156,8 +156,8 @@ async function loadWorkspace() {
         renderTagSelectors(workspaceData.availableTags || []);
         renderSprintStageBoard(workspaceData.sprintStages || [], latestRunStatus);
         renderHealingTable(workspaceData.healingEvents || []);
-        if (window.SerenityNodeCanvas) {
-            window.SerenityNodeCanvas.updateWorkspace(workspaceData);
+        if (window.AegisNodeCanvas) {
+            window.AegisNodeCanvas.updateWorkspace(workspaceData);
         }
         await loadInsights();
         await loadFilmstrips();
@@ -972,8 +972,8 @@ function renderRunStatus(status) {
     renderScalingBanner("runner-scaling-banner", status.scalingDecision);
     renderScalingTimeline(status.scalingTimeline || []);
     renderAnalystLanes(status.analystLanes || []);
-    if (window.SerenityNodeCanvas) {
-        window.SerenityNodeCanvas.updateRun(status);
+    if (window.AegisNodeCanvas) {
+        window.AegisNodeCanvas.updateRun(status);
     }
 
     if (workspaceData) {
@@ -1105,8 +1105,8 @@ async function loadInsights() {
         renderFailureDebugger(data.failures || []);
         renderHistoryInsights(data.history || {});
         renderQualityGates(data.quality || {});
-        if (window.SerenityNodeCanvas) {
-            window.SerenityNodeCanvas.updateInsights(data);
+        if (window.AegisNodeCanvas) {
+            window.AegisNodeCanvas.updateInsights(data);
         }
         renderReportingHub();
     } catch (err) {
@@ -1469,8 +1469,8 @@ function initThemeAndSidebar() {
         collapseBtn.addEventListener("click", () => {
             const collapsed = sidebar.classList.toggle("collapsed");
             collapseBtn.innerHTML = collapsed ? "&#187;" : "&#171;";
-            if (window.SerenityNodeCanvas) {
-                setTimeout(() => window.SerenityNodeCanvas.redraw(), 220);
+            if (window.AegisNodeCanvas) {
+                setTimeout(() => window.AegisNodeCanvas.redraw(), 220);
             }
         });
     }
@@ -1499,8 +1499,8 @@ function initThemeAndSidebar() {
                 document.body.classList.remove("resizing-sidebar");
                 window.removeEventListener("mousemove", onMove);
                 window.removeEventListener("mouseup", onUp);
-                if (window.SerenityNodeCanvas) {
-                    setTimeout(() => window.SerenityNodeCanvas.redraw(), 80);
+                if (window.AegisNodeCanvas) {
+                    setTimeout(() => window.AegisNodeCanvas.redraw(), 80);
                 }
             };
             window.addEventListener("mousemove", onMove);
@@ -1575,7 +1575,7 @@ function initCommandPalette() {
         { label: "Go to Test Data Graph (Upstream & Downstream Lineage)", sub: "Data", run: () => switchTab("testdata") },
         { label: "Generate Fresh Synthetic Test Data Graph", sub: "Data", run: () => {
             switchTab("testdata");
-            if (window.SerenityTestDataGraph) { window.SerenityTestDataGraph.generate(); }
+            if (window.AegisTestDataGraph) { window.AegisTestDataGraph.generate(); }
         } },
         { label: "Go to Self-Healing & Failure Debugger", sub: "Tab 5", run: () => switchTab("triage") },
         { label: "Go to Insights, Quality Gates & Backlog", sub: "Tab 6", run: () => switchTab("insights") },
@@ -1583,11 +1583,11 @@ function initCommandPalette() {
         { label: "Go to Reporting Hub (Dashboard, RTM & Reports)", sub: "Observe", run: () => switchTab("reporting") },
         { label: "Open Single-Page Executive Summary in Hub", sub: "Report", run: () => {
             switchTab("reporting");
-            switchReportingView("serenity-summary");
+            switchReportingView("exec-summary");
         } },
         { label: "Run HTTP Performance Load Probe", sub: "Perf", run: () => {
             switchTab("performance");
-            if (window.SerenityPerfDashboard) { window.SerenityPerfDashboard.runProbe(); }
+            if (window.AegisPerfDashboard) { window.AegisPerfDashboard.runProbe(); }
         } },
         { label: "Run Full Acceptance Suite", sub: "Runner", run: () => triggerTagRun("") },
         { label: "Run @smoke Scenarios", sub: "Runner", run: () => triggerTagRun("@smoke") },
@@ -1634,7 +1634,7 @@ function initCommandPalette() {
         { label: "Open QA Training Playground (Practice App, Bug Drills & Missions)", sub: "Training", run: () => switchTab("playground") },
         { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
         { label: "Start Guided Stakeholder Demo Tour (11 Stops)", sub: "Demo", run: () => {
-            if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
+            if (window.AegisDemoTour) { window.AegisDemoTour.start(); }
         } },
         { label: "Run OWASP Security Audit Scan", sub: "Security", run: () => {
             switchTab("labs");
@@ -2148,7 +2148,7 @@ function refreshReportIframes() {
     }
     const summary = $("summary-report-iframe");
     if (summary) {
-        summary.src = "/reports/serenity-summary.html?t=" + ts;
+        summary.src = "/reports/executive-summary.html?t=" + ts;
         summary.dataset.loaded = "1";
     }
     document.querySelectorAll('a[href^="/reports/"]').forEach(a => {
@@ -2172,16 +2172,16 @@ function switchReportingView(viewKey) {
         loadFilmstrips();
     } else if (viewKey === "importer") {
         runUniversalImport("scan-local");
-    } else if (viewKey === "serenity-full") {
+    } else if (viewKey === "full-report") {
         const frame = $("full-report-iframe");
         if (frame) {
             frame.src = "/reports/index.html?t=" + Date.now();
             frame.dataset.loaded = "1";
         }
-    } else if (viewKey === "serenity-summary") {
+    } else if (viewKey === "exec-summary") {
         const frame = $("summary-report-iframe");
         if (frame) {
-            frame.src = "/reports/serenity-summary.html?t=" + Date.now();
+            frame.src = "/reports/executive-summary.html?t=" + Date.now();
             frame.dataset.loaded = "1";
         }
     }
@@ -4047,14 +4047,14 @@ function bindEvents() {
             if ($("active-view-title") && tab.dataset.title) {
                 $("active-view-title").textContent = tab.dataset.title;
             }
-            if (tab.dataset.tab === "canvas" && window.SerenityNodeCanvas) {
-                window.SerenityNodeCanvas.redraw();
+            if (tab.dataset.tab === "canvas" && window.AegisNodeCanvas) {
+                window.AegisNodeCanvas.redraw();
             }
-            if (tab.dataset.tab === "performance" && window.SerenityPerfDashboard) {
-                window.SerenityPerfDashboard.refresh();
+            if (tab.dataset.tab === "performance" && window.AegisPerfDashboard) {
+                window.AegisPerfDashboard.refresh();
             }
-            if (tab.dataset.tab === "testdata" && window.SerenityTestDataGraph) {
-                window.SerenityTestDataGraph.refresh();
+            if (tab.dataset.tab === "testdata" && window.AegisTestDataGraph) {
+                window.AegisTestDataGraph.refresh();
             }
             if (tab.dataset.tab === "reporting") {
                 refreshAllReportingViews();
@@ -4255,9 +4255,9 @@ function bindEvents() {
     }
     if ($("impact-canvas-btn")) {
         $("impact-canvas-btn").addEventListener("click", () => {
-            if (latestImpactResult && window.SerenityNodeCanvas) {
+            if (latestImpactResult && window.AegisNodeCanvas) {
                 switchTab("canvas");
-                window.SerenityNodeCanvas.highlightImpact(
+                window.AegisNodeCanvas.highlightImpact(
                     latestImpactResult.impactedFeatures.map(f => f.featureTitle)
                 );
             }
@@ -4355,7 +4355,7 @@ function bindEvents() {
     if ($("toggle-summary-preview-btn")) {
         $("toggle-summary-preview-btn").addEventListener("click", () => {
             switchTab("reporting");
-            switchReportingView("serenity-summary");
+            switchReportingView("exec-summary");
         });
     }
     if ($("runner-open-reporting-btn")) {
@@ -4396,13 +4396,13 @@ function bindEvents() {
     }
     if ($("refresh-report-iframe-btn")) {
         $("refresh-report-iframe-btn").addEventListener("click", () => {
-            $("summary-report-iframe").src = "/reports/serenity-summary.html?t=" + Date.now();
+            $("summary-report-iframe").src = "/reports/executive-summary.html?t=" + Date.now();
         });
     }
     if ($("rep-print-btn")) {
         $("rep-print-btn").addEventListener("click", () => {
-            const fullView = $("rep-view-serenity-full");
-            const sumView = $("rep-view-serenity-summary");
+            const fullView = $("rep-view-full-report");
+            const sumView = $("rep-view-exec-summary");
             if (fullView && !fullView.classList.contains("hidden") && $("full-report-iframe")?.contentWindow) {
                 const win = $("full-report-iframe").contentWindow;
                 if (typeof win.printFullReport === "function") { win.printFullReport(); } else { win.print(); }
@@ -4647,7 +4647,7 @@ function bindEvents() {
     }
     if ($("demo-tour-btn")) {
         $("demo-tour-btn").addEventListener("click", () => {
-            if (window.SerenityDemoTour) { window.SerenityDemoTour.start(); }
+            if (window.AegisDemoTour) { window.AegisDemoTour.start(); }
         });
     }
     document.querySelectorAll(".labs-subtab-btn").forEach(btn => {
@@ -5248,8 +5248,8 @@ async function executeWorkspaceReset(action) {
         await loadWorkspace();
         await loadInsights();
         await refreshAllReportingViews();
-        if (window.SerenityTestDataGraph) {
-            window.SerenityTestDataGraph.refresh();
+        if (window.AegisTestDataGraph) {
+            window.AegisTestDataGraph.refresh();
         }
         showToast(res.message);
     } catch (err) {
@@ -5876,14 +5876,14 @@ function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {
 initThemeAndSidebar();
 initCommandPalette();
 bindEvents();
-if (window.SerenityNodeCanvas) {
-    window.SerenityNodeCanvas.init();
+if (window.AegisNodeCanvas) {
+    window.AegisNodeCanvas.init();
 }
-if (window.SerenityPerfDashboard) {
-    window.SerenityPerfDashboard.init();
+if (window.AegisPerfDashboard) {
+    window.AegisPerfDashboard.init();
 }
-if (window.SerenityTestDataGraph) {
-    window.SerenityTestDataGraph.init();
+if (window.AegisTestDataGraph) {
+    window.AegisTestDataGraph.init();
 }
 initAuthAndBootFlow();
 loadWorkspace();

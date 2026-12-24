@@ -1997,7 +1997,7 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     margin: 4px 0 8px;
 }
 
-/* === SERENITY STUDIO SELF-TEST ANALYST MODAL === */
+/* === AEGIS STUDIO SELF-TEST ANALYST MODAL === */
 .st-modal {
     width: min(860px, 94vw);
     max-height: 86vh;

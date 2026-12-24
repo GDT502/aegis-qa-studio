@@ -557,7 +557,7 @@ Acceptance Criteria:
                             <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
                                 Full Report &#8599;
                             </a>
-                            <a id="link-summary-report" href="/reports/serenity-summary.html" target="_blank" class="btn btn-secondary btn-sm">
+                            <a id="link-summary-report" href="/reports/executive-summary.html" target="_blank" class="btn btn-secondary btn-sm">
                                 Summary &#8599;
                             </a>
                         </div>
@@ -1156,7 +1156,7 @@ STORY-302: As a shopper..."></textarea>
                 </div>
             </section>
 
-            <!-- TAB 8: UNIFIED REPORTING HUB (IN-HOUSE DASHBOARD + SERENITY BDD REPORTS + FILMSTRIP + SIGN-OFF) -->
+            <!-- TAB 8: UNIFIED REPORTING HUB (IN-HOUSE DASHBOARD + AEGIS QA REPORTS + FILMSTRIP + SIGN-OFF) -->
             <section id="tab-reporting" class="tab-panel">
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom: 0;">
@@ -1164,8 +1164,8 @@ STORY-302: As a shopper..."></textarea>
                             <div class="segmented subtab-strip" id="reporting-subtabs">
                                 <button type="button" class="seg-btn active rep-subtab-btn" data-rep-view="inhouse">Dashboard</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="rtm">RTM &amp; Audit</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-full">Full Report</button>
-                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="serenity-summary">Summary</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="full-report">Full Report</button>
+                                <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="exec-summary">Summary</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="filmstrip">Filmstrip</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="signoff">AI Sign-Off</button>
                                 <button type="button" class="seg-btn rep-subtab-btn" data-rep-view="importer">Import XML/JSON</button>
@@ -1226,8 +1226,8 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                 </div>
 
-                <!-- SUB-VIEW 2: SERENITY FULL INTERACTIVE REPORT (EMBEDDED) -->
-                <div id="rep-view-serenity-full" class="rep-subview hidden">
+                <!-- SUB-VIEW 2: AEGIS FULL INTERACTIVE REPORT (EMBEDDED) -->
+                <div id="rep-view-full-report" class="rep-subview hidden">
                     <div class="card">
                         <div class="card-header">
                             <div>
@@ -1244,7 +1244,7 @@ STORY-302: As a shopper..."></textarea>
                 </div>
 
                 <!-- SUB-VIEW 3: SINGLE-PAGE EXECUTIVE SUMMARY (EMBEDDED) -->
-                <div id="rep-view-serenity-summary" class="rep-subview hidden">
+                <div id="rep-view-exec-summary" class="rep-subview hidden">
                     <div class="card">
                         <div class="card-header">
                             <div>
@@ -1253,7 +1253,7 @@ STORY-302: As a shopper..."></textarea>
                             </div>
                             <div class="header-controls">
                                 <button id="refresh-report-iframe-btn" type="button" class="btn btn-secondary btn-sm">Reload Summary</button>
-                                <a href="/reports/serenity-summary.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
+                                <a href="/reports/executive-summary.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
                             </div>
                         </div>
                         <iframe id="summary-report-iframe" class="report-iframe report-iframe-tall" title="Single-Page Executive Test Summary"></iframe>

@@ -2,7 +2,7 @@ package automation.analyst;
 
 import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.OutcomeSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.FilmstripService.FilmstripFrame;
 import automation.analyst.FilmstripService.ScenarioFilmstrip;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
@@ -47,15 +47,15 @@ public final class UnifiedHtmlReportGenerator {
             String cucumberBlock) {
     }
 
-    public static SerenityRunSummary publishPolyglotReport(
+    public static TestRunSummary publishPolyglotReport(
             Path projectRoot,
             String engineId,
             String engineLabel,
             String targetUrl,
             ImportedReportSummary imported) throws IOException {
-        Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/serenity");
+        Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/aegis-reports");
         Files.createDirectories(reportDir);
-        cleanStaleSerenityJson(reportDir);
+        cleanStaleReportJson(reportDir);
 
         List<FeatureSummary> workspaceFeatures = new WorkspaceScanner(projectRoot).scanFeatures();
         List<OutcomeSummary> outcomes = new ArrayList<>();
@@ -93,7 +93,7 @@ public final class UnifiedHtmlReportGenerator {
 
         int total = passed + failed + pending;
         String executedAt = Instant.now().toString();
-        SerenityRunSummary runSummary = new SerenityRunSummary(
+        TestRunSummary runSummary = new TestRunSummary(
                 total,
                 passed,
                 failed,
@@ -121,19 +121,19 @@ public final class UnifiedHtmlReportGenerator {
                 StandardCharsets.UTF_8
         );
         Files.writeString(
-                reportDir.resolve("serenity-summary.html"),
+                reportDir.resolve("executive-summary.html"),
                 renderExecutiveSummaryHtml(engineLabel, targetUrl, imported, runSummary, specs),
                 StandardCharsets.UTF_8
         );
         return runSummary;
     }
 
-    public static SerenityRunSummary publishJavaBddReport(
+    public static TestRunSummary publishJavaBddReport(
             Path projectRoot,
             String targetUrl,
-            SerenityRunSummary javaSummary,
+            TestRunSummary javaSummary,
             List<ScenarioFilmstrip> filmstrips) throws IOException {
-        Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/serenity");
+        Path reportDir = projectRoot.toAbsolutePath().normalize().resolve("target/site/aegis-reports");
         Files.createDirectories(reportDir);
 
         List<FeatureSummary> workspaceFeatures = new WorkspaceScanner(projectRoot).scanFeatures();
@@ -155,7 +155,7 @@ public final class UnifiedHtmlReportGenerator {
                 executedAt, "Java BDD", "Java • BDD", total, passed, failed + broken, pending,
                 pct, totalSec, passed + "/" + total + " passed (" + pct + "%)", List.of());
 
-        SerenityRunSummary unified = new SerenityRunSummary(
+        TestRunSummary unified = new TestRunSummary(
                 total, passed, failed, broken, pending, true, true,
                 outcomes, "Java • BDD", url, executedAt);
 
@@ -170,7 +170,7 @@ public final class UnifiedHtmlReportGenerator {
                 StandardCharsets.UTF_8
         );
         Files.writeString(
-                reportDir.resolve("serenity-summary.html"),
+                reportDir.resolve("executive-summary.html"),
                 renderExecutiveSummaryHtml("Java • BDD", url, synth, unified, specs),
                 StandardCharsets.UTF_8
         );
@@ -181,7 +181,7 @@ public final class UnifiedHtmlReportGenerator {
             String engineLabel,
             String targetUrl,
             ImportedReportSummary imported,
-            SerenityRunSummary summary,
+            TestRunSummary summary,
             List<ScenarioSpec> specs,
             List<ScenarioFilmstrip> filmstrips) {
         int passPct = summary.total() > 0
@@ -458,7 +458,7 @@ public final class UnifiedHtmlReportGenerator {
             String engineLabel,
             String targetUrl,
             ImportedReportSummary imported,
-            SerenityRunSummary summary,
+            TestRunSummary summary,
             List<ScenarioSpec> specs) {
         int passPct = summary.total() > 0
                 ? (int) Math.round((summary.passed() * 100.0) / summary.total()) : 0;
@@ -707,7 +707,7 @@ public final class UnifiedHtmlReportGenerator {
         return out.toString().trim();
     }
 
-    private static void cleanStaleSerenityJson(Path reportDir) {
+    private static void cleanStaleReportJson(Path reportDir) {
         try (Stream<Path> files = Files.list(reportDir)) {
             files.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
                     .forEach(p -> {

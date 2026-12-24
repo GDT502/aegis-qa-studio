@@ -6,8 +6,6 @@
         </encoder>
     </appender>
 
-    <logger name="net.serenitybdd" level="INFO"/>
-    <logger name="net.thucydides" level="INFO"/>
     <logger name="org.openqa.selenium" level="WARN"/>
 
     <root level="INFO">

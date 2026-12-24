@@ -236,7 +236,7 @@
             }
         });
 
-        // 4. Right Column: Self-Healing, Quality Gates & Serenity Reports / Store
+        // 4. Right Column: Self-Healing, Quality Gates & Aegis Reports / Store
         nodes.push({
             id: "healing",
             kind: "service",
@@ -1188,7 +1188,7 @@
         a.remove();
     }
 
-    window.SerenityNodeCanvas = {
+    window.AegisNodeCanvas = {
         init() {
             bindCanvasControls();
             syncModeButtons();

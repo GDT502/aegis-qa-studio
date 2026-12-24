@@ -4,20 +4,21 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.example.automation</groupId>
-    <artifactId>serenity-bdd-web-automation</artifactId>
+    <groupId>com.aegis.qa</groupId>
+    <artifactId>aegis-qa-studio</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
-    <name>Serenity BDD Web Automation</name>
-    <description>Web automation framework using Serenity BDD, Cucumber, JUnit Platform, and the Screenplay Pattern</description>
+    <name>Aegis QA Studio</name>
+    <description>Autonomous Multi-Engine QA Studio supporting Playwright TS, Cypress JS, Pytest Python, Karate API, and Java BDD (Cucumber + Selenium WebDriver)</description>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
-        <serenity.version>5.4.3</serenity.version>
         <cucumber.version>8.1.0</cucumber.version>
+        <selenium.version>4.54.0</selenium.version>
+        <hamcrest.version>2.2</hamcrest.version>
         <junit.version>6.1.3</junit.version>
         <logback.version>1.5.12</logback.version>
         <gson.version>2.15.0</gson.version>
@@ -27,54 +28,41 @@
         <exec.maven.version>3.5.0</exec.maven.version>
     </properties>
 
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>net.serenity-bdd</groupId>
-                <artifactId>serenity-bom</artifactId>
-                <version>${serenity.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
     <dependencies>
-        <!-- Test Analyst Web App runtime dependency -->
+        <!-- Aegis QA Studio Web App runtime dependency -->
         <dependency>
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
             <version>${gson.version}</version>
         </dependency>
 
-        <!-- Serenity BDD Core, Cucumber, Screenplay & Assertions -->
+        <!-- Java BDD: Cucumber + Selenium WebDriver + Hamcrest -->
         <dependency>
-            <groupId>net.serenity-bdd</groupId>
-            <artifactId>serenity-core</artifactId>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-java</artifactId>
+            <version>${cucumber.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>net.serenity-bdd</groupId>
-            <artifactId>serenity-cucumber</artifactId>
+            <groupId>io.cucumber</groupId>
+            <artifactId>cucumber-junit-platform-engine</artifactId>
+            <version>${cucumber.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>net.serenity-bdd</groupId>
-            <artifactId>serenity-screenplay</artifactId>
+            <groupId>org.seleniumhq.selenium</groupId>
+            <artifactId>selenium-java</artifactId>
+            <version>${selenium.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>net.serenity-bdd</groupId>
-            <artifactId>serenity-screenplay-webdriver</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>net.serenity-bdd</groupId>
-            <artifactId>serenity-ensure</artifactId>
+            <groupId>org.hamcrest</groupId>
+            <artifactId>hamcrest</artifactId>
+            <version>${hamcrest.version}</version>
             <scope>test</scope>
         </dependency>
 
-        <!-- JUnit Platform Suite, Jupiter (unit tests) & Cucumber Engine -->
+        <!-- JUnit Platform Suite & Jupiter (unit tests) -->
         <dependency>
             <groupId>org.junit.platform</groupId>
             <artifactId>junit-platform-suite</artifactId>
@@ -97,12 +85,6 @@
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter-engine</artifactId>
             <version>${junit.version}</version>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>io.cucumber</groupId>
-            <artifactId>cucumber-junit-platform-engine</artifactId>
-            <version>${cucumber.version}</version>
             <scope>test</scope>
         </dependency>
 
@@ -189,32 +171,6 @@
             </plugin>
 
             <plugin>
-                <groupId>net.serenity-bdd.maven.plugins</groupId>
-                <artifactId>serenity-maven-plugin</artifactId>
-                <version>${serenity.version}</version>
-                <configuration>
-                    <reports>single-page-html</reports>
-                </configuration>
-                <dependencies>
-                    <dependency>
-                        <groupId>net.serenity-bdd</groupId>
-                        <artifactId>serenity-single-page-report</artifactId>
-                        <version>${serenity.version}</version>
-                    </dependency>
-                </dependencies>
-                <executions>
-                    <execution>
-                        <id>serenity-reports</id>
-                        <phase>post-integration-test</phase>
-                        <goals>
-                            <goal>aggregate</goal>
-                            <goal>reports</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
-
-            <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>${exec.maven.version}</version>
@@ -236,7 +192,6 @@
                         <configuration>
                             <systemPropertyVariables>
                                 <headless.mode>true</headless.mode>
-                                <serenity.take.screenshots>FOR_FAILURES</serenity.take.screenshots>
                             </systemPropertyVariables>
                         </configuration>
                     </plugin>

@@ -3,7 +3,7 @@ package automation.analyst;
 import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.HealingRecord;
 import automation.analyst.AnalystModels.OutcomeSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AnalystModels.StepPattern;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
@@ -57,7 +57,7 @@ public final class WorkspaceScanner {
         for (FeatureSummary feature : features) {
             tags.addAll(feature.tags());
         }
-        SerenityRunSummary latestRun = scanSerenityOutcomes();
+        TestRunSummary latestRun = scanTestOutcomes();
         List<StageSummary> sprintStages = buildSprintStageBreakdown(features, latestRun);
         List<HealingRecord> healingEvents = readHealingEvents();
         return new WorkspaceSnapshot(
@@ -75,7 +75,7 @@ public final class WorkspaceScanner {
     public List<StageSummary> scanSprintStages() {
         return buildSprintStageBreakdown(
                 scanFeatures(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of())
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of())
         );
     }
 
@@ -189,7 +189,7 @@ public final class WorkspaceScanner {
 
     private List<StageSummary> buildSprintStageBreakdown(
             List<FeatureSummary> features,
-            SerenityRunSummary latestRun) {
+            TestRunSummary latestRun) {
         int inDevTotal = 0;
         int readyTotal = 0;
         int shippedTotal = 0;
@@ -276,7 +276,7 @@ public final class WorkspaceScanner {
         );
     }
 
-    private static int[] countOutcomesForStage(SerenityRunSummary run, String stageKey) {
+    private static int[] countOutcomesForStage(TestRunSummary run, String stageKey) {
         int passed = 0;
         int failed = 0;
         int pending = 0;
@@ -443,20 +443,20 @@ public final class WorkspaceScanner {
         return patterns;
     }
 
-    public SerenityRunSummary scanSerenityOutcomes() {
-        Path serenityDir = projectRoot.resolve("target/site/serenity");
-        boolean interactiveAvailable = Files.isRegularFile(serenityDir.resolve("index.html"));
-        boolean summaryAvailable = Files.isRegularFile(serenityDir.resolve("serenity-summary.html"));
-        if (!Files.isDirectory(serenityDir)) {
-            return new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of());
+    public TestRunSummary scanTestOutcomes() {
+        Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
+        boolean interactiveAvailable = Files.isRegularFile(aegisDir.resolve("index.html"));
+        boolean summaryAvailable = Files.isRegularFile(aegisDir.resolve("executive-summary.html"));
+        if (!Files.isDirectory(aegisDir)) {
+            return new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of());
         }
 
-        Path polyglotRunJson = serenityDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
+        Path polyglotRunJson = aegisDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
         if (Files.isRegularFile(polyglotRunJson)) {
             try {
-                SerenityRunSummary poly = new com.google.gson.Gson().fromJson(
+                TestRunSummary poly = new com.google.gson.Gson().fromJson(
                         Files.readString(polyglotRunJson, StandardCharsets.UTF_8),
-                        SerenityRunSummary.class
+                        TestRunSummary.class
                 );
                 if (poly != null) {
                     String eng = (poly.engine() == null || poly.engine().isBlank())
@@ -465,7 +465,7 @@ public final class WorkspaceScanner {
                     String ts = (poly.executedAt() == null || poly.executedAt().isBlank())
                             ? Files.getLastModifiedTime(polyglotRunJson).toInstant().toString()
                             : poly.executedAt();
-                    return new SerenityRunSummary(
+                    return new TestRunSummary(
                             poly.total(),
                             poly.passed(),
                             poly.failed(),
@@ -480,7 +480,7 @@ public final class WorkspaceScanner {
                     );
                 }
             } catch (Exception ignored) {
-                // Fall back to standard Serenity JSON scan.
+                // Fall back to standard Aegis JSON scan.
             }
         }
 
@@ -491,7 +491,7 @@ public final class WorkspaceScanner {
         int pending = 0;
         String latestTs = "";
 
-        try (Stream<Path> files = Files.list(serenityDir)) {
+        try (Stream<Path> files = Files.list(aegisDir)) {
             List<Path> jsonFiles = files
                     .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
                     .sorted(Comparator.comparing(Path::toString))
@@ -502,7 +502,7 @@ public final class WorkspaceScanner {
                 if (ft.compareTo(latestTs) > 0) {
                     latestTs = ft;
                 }
-                OutcomeSummary outcome = parseSerenityOutcome(jsonFile);
+                OutcomeSummary outcome = parseTestOutcome(jsonFile);
                 if (outcome != null) {
                     outcomes.add(outcome);
                     int weight = Math.max(1, outcome.exampleCount());
@@ -515,11 +515,11 @@ public final class WorkspaceScanner {
                 }
             }
         } catch (IOException ignored) {
-            return new SerenityRunSummary(0, 0, 0, 0, 0, interactiveAvailable, summaryAvailable, List.of());
+            return new TestRunSummary(0, 0, 0, 0, 0, interactiveAvailable, summaryAvailable, List.of());
         }
 
         int totalCount = passed + failed + broken + pending;
-        return new SerenityRunSummary(
+        return new TestRunSummary(
                 totalCount,
                 passed,
                 failed,
@@ -668,7 +668,7 @@ public final class WorkspaceScanner {
         }
     }
 
-    private OutcomeSummary parseSerenityOutcome(Path jsonFile) {
+    private OutcomeSummary parseTestOutcome(Path jsonFile) {
         try {
             String raw = Files.readString(jsonFile, StandardCharsets.UTF_8);
             JsonObject obj = GSON.fromJson(raw, JsonObject.class);

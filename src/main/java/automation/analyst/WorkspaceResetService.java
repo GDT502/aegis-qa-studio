@@ -265,7 +265,7 @@ public final class WorkspaceResetService {
     private int clearRunArtifacts(boolean includeVisualBaselines) {
         int cleared = 0;
         List<Path> dirsToWipe = new java.util.ArrayList<>(List.of(
-                projectRoot.resolve("target/site/serenity"),
+                projectRoot.resolve("target/site/aegis-reports"),
                 projectRoot.resolve("target/aegis-generated"),
                 projectRoot.resolve("target/universal-reports"),
                 projectRoot.resolve("cypress/screenshots"),

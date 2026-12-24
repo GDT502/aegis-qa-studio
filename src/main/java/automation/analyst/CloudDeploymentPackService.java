@@ -92,7 +92,7 @@ public final class CloudDeploymentPackService {
                           artifacts:
                             when: always
                             paths:
-                              - target/site/serenity/
+                              - target/site/aegis-reports/
                               - target/failsafe-reports/
                             reports:
                               junit: target/surefire-reports/TEST-*.xml

@@ -102,7 +102,7 @@ public final class SecurityAuditService {
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(12))
-                    .header("User-Agent", "Serenity-Studio-OWASP-Auditor/1.0")
+                    .header("User-Agent", "Aegis-QA-Studio-OWASP-Auditor/1.0")
                     .GET()
                     .build();
             HttpResponse<String> res = HTTP.send(req, HttpResponse.BodyHandlers.ofString());

@@ -242,5 +242,5 @@
         if (cardEl) { cardEl.classList.add("hidden"); }
     }
 
-    window.SerenityDemoTour = { start, stop, next, prev };
+    window.AegisDemoTour = { start, stop, next, prev };
 })();

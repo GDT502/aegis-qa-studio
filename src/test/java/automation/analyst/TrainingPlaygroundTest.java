@@ -121,10 +121,10 @@ class TrainingPlaygroundTest {
                 "Expected exit 0, logs: " + finalStatus.get("logs"));
         assertEquals(3, finalStatus.get("passedScenarios").getAsInt());
         assertEquals(0, finalStatus.get("failedScenarios").getAsInt());
-        assertTrue(Files.isRegularFile(Path.of("target/site/serenity/index.html")));
-        assertTrue(Files.isRegularFile(Path.of("target/site/serenity/serenity-summary.html")));
+        assertTrue(Files.isRegularFile(Path.of("target/site/aegis-reports/index.html")));
+        assertTrue(Files.isRegularFile(Path.of("target/site/aegis-reports/executive-summary.html")));
         assertTrue(Files.isRegularFile(
-                Path.of("target/site/serenity/filmstrip/selftest_01_login_gate.json")));
+                Path.of("target/site/aegis-reports/filmstrip/selftest_01_login_gate.json")));
     }
 
     private HttpResponse<String> get(String path) throws Exception {

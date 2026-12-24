@@ -336,7 +336,7 @@ public final class TestDataGraphService {
             }
         }
 
-        // === TIER 3: DOWNSTREAM CONSUMERS (LIVE FEATURES, FIXTURE, SERENITY REPORT) ===
+        // === TIER 3: DOWNSTREAM CONSUMERS (LIVE FEATURES, FIXTURE, AEGIS REPORT) ===
         List<FeatureSummary> features = scanner.scanFeatures();
         List<FeatureSummary> matchedFeatures = matchDownstreamFeatures(features, domain);
         List<String> downstreamFeatureIds = new ArrayList<>();
@@ -384,7 +384,7 @@ public final class TestDataGraphService {
                 "DOWNSTREAM",
                 "#a855f7",
                 "Living Evidence",
-                orderedMap("interactive", "/reports/index.html", "summary", "/reports/serenity-summary.html")
+                orderedMap("interactive", "/reports/index.html", "summary", "/reports/executive-summary.html")
         ));
         for (String fId : downstreamFeatureIds) {
             rels.add(new DataRelationship("r" + relSeq++, fId, "down-report", "PUBLISHES_TO"));

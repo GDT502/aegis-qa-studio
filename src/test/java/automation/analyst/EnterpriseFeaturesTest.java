@@ -1,6 +1,6 @@
 package automation.analyst;
 
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
 import automation.analyst.BacklogBatchAnalyzer.BatchAnalysisResponse;
 import automation.analyst.FailureDebugger.FailureDiagnosis;
@@ -146,7 +146,7 @@ class EnterpriseFeaturesTest {
         BacklogBatchAnalyzer batch = new BacklogBatchAnalyzer(orchestrator);
         WorkspaceSnapshot snapshot = new WorkspaceSnapshot(
                 false, "gemini-flash-latest", List.of(), List.of(),
-                new SerenityRunSummary(10, 10, 0, 0, 0, true, true, List.of()), List.of()
+                new TestRunSummary(10, 10, 0, 0, 0, true, true, List.of()), List.of()
         );
 
         String backlog = """

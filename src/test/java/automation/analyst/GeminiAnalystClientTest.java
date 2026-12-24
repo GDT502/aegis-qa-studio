@@ -2,7 +2,7 @@ package automation.analyst;
 
 import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.HealingRecord;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StoryAnalysisRequest;
 import automation.analyst.AnalystModels.StoryAnalysisResult;
 import automation.analyst.AnalystModels.TriageReport;
@@ -58,7 +58,7 @@ class GeminiAnalystClientTest {
                         ""
                 )),
                 List.of(),
-                new SerenityRunSummary(2, 2, 0, 0, 0, true, true, List.of()),
+                new TestRunSummary(2, 2, 0, 0, 0, true, true, List.of()),
                 List.of()
         );
 
@@ -81,7 +81,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -104,7 +104,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(2, 2, 0, 0, 0, true, true, List.of()),
+                new TestRunSummary(2, 2, 0, 0, 0, true, true, List.of()),
                 List.of(new HealingRecord(
                         "2026-12-23T10:00:00Z",
                         "finish order button",
@@ -133,7 +133,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(
+                new TestRunSummary(
                         3, 2, 0, 0, 1, true, true,
                         List.of(
                                 new AnalystModels.OutcomeSummary("AC5 Masking", "Password", "SUCCESS", 500, ""),
@@ -175,7 +175,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -204,7 +204,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -272,7 +272,7 @@ class GeminiAnalystClientTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -316,7 +316,7 @@ class GeminiAnalystClientTest {
         GeminiAnalystClient client = new GeminiAnalystClient();
         WorkspaceSnapshot snapshot = new WorkspaceSnapshot(
                 false, "gemini-flash-latest", List.of(), List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()), List.of()
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()), List.of()
         );
 
         String story = """
@@ -337,7 +337,8 @@ class GeminiAnalystClientTest {
         assertTrue(result.featureContent().contains("@STORY-104"));
         assertTrue(result.featureContent().contains("@automated"));
         assertFalse(result.devTestabilityContract().isEmpty());
-        assertTrue(result.stepDefinitionJava().contains("SelfHealingTarget.the"));
+        assertTrue(result.stepDefinitionJava().contains("By.cssSelector("));
+        assertTrue(result.stepDefinitionJava().contains("BrowserSession.getOrCreate()"));
         assertTrue(result.stepDefinitionJava().contains("[data-test='submit-review']"));
         assertTrue(result.stepDefinitionJava().contains("[data-test='review-rating']"));
     }
@@ -346,7 +347,7 @@ class GeminiAnalystClientTest {
     void scopesTriageReportToSpecificSprintStoryTag() {
         WorkspaceSnapshot snapshot = new WorkspaceSnapshot(
                 false, "gemini-flash-latest", List.of(), List.of(), List.of("@STORY-104", "@smoke"),
-                new SerenityRunSummary(
+                new TestRunSummary(
                         2, 1, 1, 0, 0, true, true,
                         List.of(
                                 new AnalystModels.OutcomeSummary(

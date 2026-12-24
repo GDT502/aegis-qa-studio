@@ -1,28 +1,20 @@
 package automation.stepdefinitions;
 
+import automation.browser.BrowserSession;
 import automation.model.Customer;
 import automation.model.SortOrder;
 import automation.model.UserAccount;
 import io.cucumber.java.After;
-import io.cucumber.java.Before;
 import io.cucumber.java.DataTableType;
 import io.cucumber.java.ParameterType;
-import net.serenitybdd.screenplay.Actor;
-import net.serenitybdd.screenplay.actors.OnStage;
-import net.serenitybdd.screenplay.actors.OnlineCast;
 
-import java.util.Locale;
 import java.util.Map;
 
 public class ParameterDefinitions {
 
     @ParameterType("he|she|they|He|She|They|[A-Z][a-z]+")
-    public Actor actor(String actorName) {
-        String normalized = actorName.toLowerCase(Locale.ROOT);
-        if ("he".equals(normalized) || "she".equals(normalized) || "they".equals(normalized)) {
-            return OnStage.theActorInTheSpotlight();
-        }
-        return OnStage.theActorCalled(actorName);
+    public String actor(String actorName) {
+        return actorName;
     }
 
     @ParameterType("\"([^\"]+)\"")
@@ -43,13 +35,8 @@ public class ParameterDefinitions {
         return new Customer(firstName, lastName, postalCode);
     }
 
-    @Before
-    public void setTheStage() {
-        OnStage.setTheStage(new OnlineCast());
-    }
-
     @After
-    public void drawTheCurtain() {
-        OnStage.drawTheCurtain();
+    public void closeBrowserSession() {
+        BrowserSession.close();
     }
 }

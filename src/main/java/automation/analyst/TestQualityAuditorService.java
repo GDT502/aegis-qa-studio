@@ -224,7 +224,7 @@ public final class TestQualityAuditorService {
                     "Flaky Anti-Pattern",
                     rel,
                     "Hard-coded Thread.sleep() detected in step definitions.",
-                    "Replace Thread.sleep() with Serenity WaitUntil / WebElementState matchers."
+                    "Replace Thread.sleep() with Aegis WaitUntil / WebElementState matchers."
             ));
         }
         if (BRITTLE_XPATH.matcher(content).find()) {

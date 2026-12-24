@@ -168,7 +168,7 @@ public final class ExploratorySessionService {
                 tickets.append("- **Observed At:** ").append(b.timestamp()).append("\n");
                 tickets.append("- **Summary:** ").append(b.note()).append("\n");
                 tickets.append("- **Recommended Action:** Reproduce via generated `@exploratory` scenario "
-                        + "and attach Serenity screenshot filmstrip.\n\n");
+                        + "and attach Aegis screenshot filmstrip.\n\n");
             }
         }
 

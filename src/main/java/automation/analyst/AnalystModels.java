@@ -48,7 +48,7 @@ public final class AnalystModels {
         }
     }
 
-    public record SerenityRunSummary(
+    public record TestRunSummary(
             int total,
             int passed,
             int failed,
@@ -61,7 +61,7 @@ public final class AnalystModels {
             String targetUrl,
             String executedAt) {
 
-        public SerenityRunSummary(
+        public TestRunSummary(
                 int total,
                 int passed,
                 int failed,
@@ -106,7 +106,7 @@ public final class AnalystModels {
             List<StepPattern> stepPatterns,
             List<String> availableTags,
             List<StageSummary> sprintStages,
-            SerenityRunSummary latestRun,
+            TestRunSummary latestRun,
             List<HealingRecord> healingEvents) {
 
         public WorkspaceSnapshot(
@@ -115,7 +115,7 @@ public final class AnalystModels {
                 List<FeatureSummary> features,
                 List<StepPattern> stepPatterns,
                 List<String> availableTags,
-                SerenityRunSummary latestRun,
+                TestRunSummary latestRun,
                 List<HealingRecord> healingEvents) {
             this(geminiConfigured, geminiModel, features, stepPatterns, availableTags,
                     List.of(), latestRun, healingEvents);
@@ -126,7 +126,7 @@ public final class AnalystModels {
                 String geminiModel,
                 List<FeatureSummary> features,
                 List<StepPattern> stepPatterns,
-                SerenityRunSummary latestRun,
+                TestRunSummary latestRun,
                 List<HealingRecord> healingEvents) {
             this(geminiConfigured, geminiModel, features, stepPatterns, List.of(),
                     List.of(), latestRun, healingEvents);

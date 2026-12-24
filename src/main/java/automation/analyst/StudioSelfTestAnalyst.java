@@ -463,7 +463,7 @@ public final class StudioSelfTestAnalyst {
                             "x-content-type-options", List.of("nosniff")
                     ), "<html><body>ok</body></html>");
             if (!sample.generatedFeature().contains("Scenario:")
-                    || !sample.generatedScreenplayJava().contains("Target ")
+                    || !sample.generatedScreenplayJava().contains("By.cssSelector(")
                     || sec.score() < 80) {
                 return CheckOutcome.fail("QA Labs engine self-check failed.");
             }

@@ -1,6 +1,6 @@
 package automation.analyst;
 
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.StepPattern;
 import automation.analyst.AnalystModels.StoryAnalysisRequest;
 import automation.analyst.AnalystModels.StoryAnalysisResult;
@@ -28,7 +28,7 @@ class MultiAnalystOrchestratorTest {
                                 "Given", "{actor} is viewing a product detail page", "OpenProductDetailPageSteps.java"),
                         new StepPattern("Given", "{actor} is on the SauceDemo login page", "AuthenticationSteps.java")
                 ),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -72,7 +72,7 @@ class MultiAnalystOrchestratorTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 
@@ -97,7 +97,7 @@ class MultiAnalystOrchestratorTest {
                 "gemini-flash-latest",
                 List.of(),
                 List.of(),
-                new SerenityRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
+                new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of()),
                 List.of()
         );
 

@@ -1,7 +1,7 @@
 package automation.analyst;
 
 import automation.analyst.AnalystModels.OutcomeSummary;
-import automation.analyst.AnalystModels.SerenityRunSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -42,16 +42,16 @@ public final class FailureDebugger {
     }
 
     public List<FailureDiagnosis> inspectLatestFailures() {
-        Path serenityDir = projectRoot.resolve("target/site/serenity");
-        if (!Files.isDirectory(serenityDir)) {
+        Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
+        if (!Files.isDirectory(aegisDir)) {
             return List.of();
         }
-        Path polyglotRunJson = serenityDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
+        Path polyglotRunJson = aegisDir.resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
         if (Files.isRegularFile(polyglotRunJson)) {
             try {
-                SerenityRunSummary poly = GSON.fromJson(
+                TestRunSummary poly = GSON.fromJson(
                         Files.readString(polyglotRunJson, StandardCharsets.UTF_8),
-                        SerenityRunSummary.class
+                        TestRunSummary.class
                 );
                 if (poly != null && poly.outcomes() != null) {
                     List<FailureDiagnosis> polyFailures = new ArrayList<>();
@@ -71,11 +71,11 @@ public final class FailureDebugger {
                     return polyFailures;
                 }
             } catch (IOException | JsonParseException ignored) {
-                // Fall back to Serenity JSON scan
+                // Fall back to Aegis JSON scan
             }
         }
         List<FailureDiagnosis> diagnoses = new ArrayList<>();
-        try (Stream<Path> files = Files.list(serenityDir)) {
+        try (Stream<Path> files = Files.list(aegisDir)) {
             List<Path> jsonFiles = files
                     .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().endsWith(".json"))
                     .sorted(Comparator.comparing(Path::toString))
@@ -179,7 +179,7 @@ public final class FailureDebugger {
             md.append("- **Failing Step:** `").append(failingStep).append("`\n");
         }
         if (screenshotUrl != null && !screenshotUrl.isBlank()) {
-            md.append("- **Serenity Screenshot:** `").append(screenshotUrl).append("`\n");
+            md.append("- **Aegis Screenshot:** `").append(screenshotUrl).append("`\n");
         }
         md.append("\n### Steps to Reproduce\n");
         if (reproSteps == null || reproSteps.isEmpty()) {
