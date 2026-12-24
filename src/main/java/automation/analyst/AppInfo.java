@@ -31,6 +31,14 @@ public final class AppInfo {
             boolean ready) {
     }
 
+    public record RoadmapMilestone(
+            String version,
+            String title,
+            String status,
+            String targetWindow,
+            List<String> highlights) {
+    }
+
     public record AboutSnapshot(
             String appName,
             String tagline,
@@ -53,7 +61,8 @@ public final class AppInfo {
             int stepCount,
             List<EngineBadge> engines,
             List<String> techStack,
-            List<String> capabilities) {
+            List<String> capabilities,
+            List<RoadmapMilestone> roadmap) {
     }
 
     public static AboutSnapshot buildSnapshot(
@@ -128,7 +137,84 @@ public final class AppInfo {
                         "Self-Test Lite (Startup) & Full Codebase Hardening Audit",
                         "Failure Evidence (Console + Network Capture) & Flaky Triage",
                         "Protected Custom Tests & Sandboxed Test Code Editor",
+                        "Cross-Platform Native Windows, macOS & Linux Support",
                         "Unified Interactive HTML Reports, Filmstrips & RTM Hub"
+                ),
+                buildProductRoadmap()
+        );
+    }
+
+    public static List<RoadmapMilestone> buildProductRoadmap() {
+        return List.of(
+                new RoadmapMilestone(
+                        "v1226.1",
+                        "Core Platform Hardening, Full Self-Test & Synthetic Data",
+                        "SHIPPED",
+                        "Dec 2026",
+                        List.of(
+                                "Startup Self-Test Lite & Full Codebase Hardening Audit",
+                                "Dynamic Synthetic Test Data Graph (zero static test data)",
+                                "Hardened Workspace Reset & Backup/Restore across all 5 engines"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v1226.2",
+                        "Failure Evidence, Flaky Triage & Unified Execution Studio",
+                        "SHIPPED",
+                        "Dec 2026",
+                        List.of(
+                                "Automatic Browser Console, Failed XHR/Fetch & DOM Failure Evidence",
+                                "Flaky Stability Radar, 8-Run Sparklines, Quarantine & Targeted Re-runs",
+                                "Unified Execution Studio (Runner / Hybrid / Live Canvas) & RTM Timeframes",
+                                "Java BDD Filmstrip Capture, Full-Screen Wallboard & 11-Step App Test Mode"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v1226.3",
+                        "Protected Custom Tests, Test Code Editor & Cross-Platform",
+                        "SHIPPED",
+                        "Dec 2026 (Current)",
+                        List.of(
+                                "Custom Test Locking protecting hand-tuned work from Flush & Autopilot",
+                                "Sandboxed Test Code Editor: javac Auto-Fix, Highlighting, Diff, Find/Replace, "
+                                        + "Save & Run, Safe Delete & Trash Restore",
+                                "Dynamics-style Release Lifecycle Pipeline with 1-Click Stage Promotion",
+                                "Hardware-Aware Elastic Scaling (CPU/RAM auto-detect up to 12 Cloud) "
+                                        + "& Full Windows/macOS/Linux Support"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v1226.4",
+                        "GitHub Actions CI, PR Quality Gates & Slack/Teams Webhooks",
+                        "UP_NEXT",
+                        "Next Release",
+                        List.of(
+                                "One-click .github/workflows/aegis-qa.yml CI pipeline generator",
+                                "Automated GitHub PR Quality Gate Summary with Go/No-Go verdict & Failure Evidence",
+                                "Rich Slack Block Kit & Microsoft Teams Adaptive Card webhook alerts"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v1227.1",
+                        "AI Failure Assistant & Visual Regression Diffing",
+                        "PLANNED",
+                        "Q1 2027",
+                        List.of(
+                                "Ask-Aegis AI root-cause chat & custom Java step body generator",
+                                "Pixel-level visual regression baseline diffing with tolerance masks",
+                                "API Contract OpenAPI/Swagger drift alerts"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v1227.2",
+                        "Enterprise Team Governance & Performance Trend Alerts",
+                        "PLANNED",
+                        "Q1 2027",
+                        List.of(
+                                "Multi-user Role-Based Access Control (Admin / QA Lead / Viewer)",
+                                "Immutable compliance audit trail & signed PDF release certificates",
+                                "Automated latency & memory regression alerts across builds"
+                        )
                 )
         );
     }

@@ -3867,6 +3867,52 @@ html[data-theme="light"] #tab-selftest .std-quick-card {
     flex-wrap: wrap;
 }
 
+.about-tabs-bar {
+    margin: 12px 0 14px;
+    display: flex;
+    align-items: center;
+}
+
+.roadmap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 46vh;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.roadmap-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+
+.roadmap-card.rm-shipped { border-left-color: var(--success); }
+.roadmap-card.rm-up_next { border-left-color: var(--primary); background: rgba(99, 102, 241, 0.08); }
+.roadmap-card.rm-planned { border-left-color: var(--amber); }
+
+.roadmap-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+
+.roadmap-card ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    color: var(--text-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
 
 
 

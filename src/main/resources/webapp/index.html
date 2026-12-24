@@ -2510,22 +2510,44 @@ STORY-302: As a shopper..."></textarea>
             <button id="about-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
         </div>
 
-        <div class="about-section">
-            <div class="about-section-title">Runtime &amp; Build Diagnostics</div>
-            <div id="about-runtime-grid" class="about-grid">
-                <div class="about-kv"><span>Status</span><strong>Loading...</strong></div>
+        <div class="about-tabs-bar">
+            <div class="segmented" id="about-subtab-bar">
+                <button id="about-tab-info" type="button" class="seg-btn active" data-about-tab="info">About &amp; System Info</button>
+                <button id="about-tab-roadmap" type="button" class="seg-btn" data-about-tab="roadmap">Product Roadmap &amp; Releases</button>
             </div>
         </div>
 
-        <div class="about-section">
-            <div class="about-section-title">5-Engine Automation Readiness</div>
-            <div id="about-engines-strip" class="about-engines-strip"></div>
+        <div id="about-pane-info">
+            <div class="about-section">
+                <div class="about-section-title">Runtime &amp; Build Diagnostics</div>
+                <div id="about-runtime-grid" class="about-grid">
+                    <div class="about-kv"><span>Status</span><strong>Loading...</strong></div>
+                </div>
+            </div>
+
+            <div class="about-section">
+                <div class="about-section-title">5-Engine Automation Readiness</div>
+                <div id="about-engines-strip" class="about-engines-strip"></div>
+            </div>
+
+            <div class="about-section">
+                <div class="about-section-title">Core Capabilities &amp; Stack</div>
+                <div id="about-capabilities-list" class="about-tags-wrap"></div>
+                <div id="about-stack-list" class="about-tags-wrap" style="margin-top:8px;"></div>
+            </div>
         </div>
 
-        <div class="about-section">
-            <div class="about-section-title">Core Capabilities &amp; Stack</div>
-            <div id="about-capabilities-list" class="about-tags-wrap"></div>
-            <div id="about-stack-list" class="about-tags-wrap" style="margin-top:8px;"></div>
+        <div id="about-pane-roadmap" class="hidden">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+                <span class="feature-meta" style="margin:0;">Track shipped milestones, what is up next, and planned enterprise capabilities.</span>
+                <div class="segmented" id="about-roadmap-filter">
+                    <button type="button" class="seg-btn active" data-rm-filter="ALL">All</button>
+                    <button type="button" class="seg-btn" data-rm-filter="SHIPPED">Shipped</button>
+                    <button type="button" class="seg-btn" data-rm-filter="UP_NEXT">Up Next</button>
+                    <button type="button" class="seg-btn" data-rm-filter="PLANNED">Planned</button>
+                </div>
+            </div>
+            <div id="about-roadmap-list" class="roadmap-list"></div>
         </div>
 
         <div class="about-footer">

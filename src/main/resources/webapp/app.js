@@ -2273,7 +2273,8 @@ function initCommandPalette() {
         } },
         { label: "Open App Test Mode (Full 5-Engine E2E Suite)", sub: "E2E", run: () => openTestModeModal() },
         { label: "Open Aegis Test Code Editor", sub: "Editor", run: () => launchOrOpenEditorAddon() },
-        { label: "About Aegis QA Studio (Version, Runtime & Diagnostics)", sub: "About", run: () => openAboutModal() },
+        { label: "About Aegis QA Studio (Version, Runtime & Diagnostics)", sub: "About", run: () => openAboutModal("info") },
+        { label: "View Aegis Product Roadmap & Releases", sub: "Roadmap", run: () => openAboutModal("roadmap") },
         { label: "Connect & Fetch Jira Tickets", sub: "Jira", run: () => {
             switchTab("workbench");
             openStoryImportDrawer("jira");
@@ -5382,8 +5383,20 @@ function bindEvents() {
         $("std-full-audit-btn").addEventListener("click", () => openSelfTestModal(true, "full"));
     }
     if ($("about-trigger-btn")) {
-        $("about-trigger-btn").addEventListener("click", () => openAboutModal());
+        $("about-trigger-btn").addEventListener("click", () => openAboutModal("info"));
     }
+    document.querySelectorAll("#about-subtab-bar .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchAboutTab(btn.dataset.aboutTab));
+    });
+    document.querySelectorAll("#about-roadmap-filter .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            aboutRoadmapFilter = btn.dataset.rmFilter || "ALL";
+            document.querySelectorAll("#about-roadmap-filter .seg-btn").forEach(x => {
+                x.classList.toggle("active", x === btn);
+            });
+            renderAboutRoadmap((latestAboutSnapshot && latestAboutSnapshot.roadmap) || []);
+        });
+    });
     if ($("about-close-btn")) {
         $("about-close-btn").addEventListener("click", closeAboutModal);
     }
@@ -6826,10 +6839,55 @@ function formatUptime(totalSecs) {
     return `${secs}s`;
 }
 
-async function openAboutModal() {
+let aboutRoadmapFilter = "ALL";
+
+function switchAboutTab(tab = "info") {
+    const showRoadmap = tab === "roadmap";
+    if ($("about-pane-info")) { $("about-pane-info").classList.toggle("hidden", showRoadmap); }
+    if ($("about-pane-roadmap")) { $("about-pane-roadmap").classList.toggle("hidden", !showRoadmap); }
+    document.querySelectorAll("#about-subtab-bar .seg-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.aboutTab === tab);
+    });
+}
+
+function renderAboutRoadmap(milestones) {
+    const box = $("about-roadmap-list");
+    if (!box) { return; }
+    const items = (milestones || []).filter(m =>
+        aboutRoadmapFilter === "ALL" || m.status === aboutRoadmapFilter);
+    if (!items.length) {
+        box.innerHTML = `<div class="empty-state">No milestones in this category.</div>`;
+        return;
+    }
+    box.innerHTML = items.map(m => {
+        const cls = "rm-" + String(m.status || "planned").toLowerCase();
+        const badgeCls = m.status === "SHIPPED" ? "pill-green"
+            : (m.status === "UP_NEXT" ? "pill-indigo" : "pill-amber");
+        const statusLabel = m.status === "UP_NEXT" ? "UP NEXT" : m.status;
+        const bullets = (m.highlights || []).map(h => `<li>${escapeHtml(h)}</li>`).join("");
+        return `
+            <div class="roadmap-card ${cls}">
+                <div class="roadmap-card-head">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <span class="pill pill-muted">${escapeHtml(m.version)}</span>
+                        <strong>${escapeHtml(m.title)}</strong>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        <span class="feature-meta" style="margin:0;">${escapeHtml(m.targetWindow || "")}</span>
+                        <span class="pill ${badgeCls}">${escapeHtml(statusLabel)}</span>
+                    </div>
+                </div>
+                <ul>${bullets}</ul>
+            </div>
+        `;
+    }).join("");
+}
+
+async function openAboutModal(defaultTab = "info") {
     const backdrop = $("about-modal-backdrop");
     if (!backdrop) { return; }
     backdrop.classList.remove("hidden");
+    switchAboutTab(defaultTab);
     try {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
@@ -6874,6 +6932,7 @@ async function openAboutModal() {
         if ($("about-author-line")) {
             $("about-author-line").textContent = `Built by ${info.author || "Graham Thomson"} • ${info.license || ""}`;
         }
+        renderAboutRoadmap(info.roadmap || []);
     } catch (err) {
         showToast("Could not load About info: " + err.message, true);
     }

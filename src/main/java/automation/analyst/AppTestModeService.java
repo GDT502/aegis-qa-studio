@@ -661,10 +661,12 @@ public final class AppTestModeService {
                   await page.locator('#about-trigger-btn').click();
                   await expect(page.locator('#about-modal-backdrop')).toBeVisible();
                   await expect(page.locator('#about-version-badge')).toContainText('v1226');
+                  await page.locator('#about-tab-roadmap').click();
+                  await expect(page.locator('#about-roadmap-list')).toContainText('v1226.4');
                   await page.screenshot({ path: path.join(SHOT_DIR, '02_tabs_about_modal.png') });
                   await page.locator('#about-close-btn').click();
                   emitStep('PASS', '10 Sidebar Tabs, Layout & About Modal',
-                    'All 10 tabs visible, 0 horizontal overflow, About v1226.3 verified', Date.now() - t0);
+                    'All 10 tabs visible, 0 horizontal overflow, About v1226.3 & Roadmap verified', Date.now() - t0);
 
                   // STEP 3: Upload .xlsx in Requirements Studio & Run Java BDD via Batch Autopilot
                   t0 = Date.now();
