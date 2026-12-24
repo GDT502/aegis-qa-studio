@@ -3011,14 +3011,14 @@ html[data-theme="light"] #tab-selftest .std-quick-card {
     }
 
     .studio-layout.selftest-focus-mode #std-hero-card.std-selftest-group {
-        flex: 1 1 auto;
+        flex: 0 1 auto;
         min-height: 0;
         display: flex;
         flex-direction: column;
     }
 
     .studio-layout.selftest-focus-mode #std-suites-grid {
-        flex: 1 1 auto;
+        flex: 0 1 auto;
         min-height: 0;
         overflow-y: auto;
         align-content: start;
