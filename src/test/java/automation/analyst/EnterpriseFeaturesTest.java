@@ -62,6 +62,56 @@ class EnterpriseFeaturesTest {
         String patchedSource = Files.readString(uiFile, StandardCharsets.UTF_8);
         assertTrue(patchedSource.contains("By.cssSelector(\"[data-test='finish']\")"));
         assertFalse(patchedSource.contains("old-finish"));
+
+        // Also verify patching drifted locators directly inside Gherkin .feature files
+        // AND marking the event patched inside target/healing-report.json
+        Path healingJson = tempDir.resolve("target/healing-report.json");
+        Files.createDirectories(healingJson.getParent());
+        Files.writeString(healingJson, """
+                [
+                  {
+                    "timestamp": "2026-12-24T10:00:00Z",
+                    "targetName": "Sign In button",
+                    "failedLocator": "By.cssSelector: [data-test='legacy-sign-in-v1']",
+                    "healedLocator": "By.cssSelector: [data-test='sign-in']",
+                    "strategy": "DOM_HEURISTIC",
+                    "confidence": 0.95,
+                    "reason": "Matched button",
+                    "pageUrl": "http://localhost:8080/playground"
+                  }
+                ]
+                """, StandardCharsets.UTF_8);
+
+        Path featFile = tempDir.resolve("src/test/resources/features/self_healing/heal_301.feature");
+        Files.createDirectories(featFile.getParent());
+        Files.writeString(featFile, """
+                @self_healing
+                Feature: Sign in drift
+                  Scenario: Heals login button
+                    When Sarah clicks "Sign In button" using locator "[data-test='legacy-sign-in-v1']"
+                """, StandardCharsets.UTF_8);
+
+        PatchPreview featPreview = patcher.previewFix(
+                "Sign In button",
+                "By.cssSelector: [data-test='legacy-sign-in-v1']",
+                "By.cssSelector: [data-test='sign-in']"
+        );
+        assertTrue(featPreview.found());
+        assertEquals("src/test/resources/features/self_healing/heal_301.feature", featPreview.relativePath());
+        assertTrue(featPreview.afterLine().contains("\"[data-test='sign-in']\""));
+
+        PatchResult featApplied = patcher.applyFix(
+                "Sign In button",
+                "By.cssSelector: [data-test='legacy-sign-in-v1']",
+                "By.cssSelector: [data-test='sign-in']"
+        );
+        assertTrue(featApplied.applied());
+        String patchedFeat = Files.readString(featFile, StandardCharsets.UTF_8);
+        assertTrue(patchedFeat.contains("using locator \"[data-test='sign-in']\""));
+        assertFalse(patchedFeat.contains("legacy-sign-in-v1"));
+        String updatedHealing = Files.readString(healingJson, StandardCharsets.UTF_8);
+        assertTrue(updatedHealing.contains("\"patched\": true"));
+        assertTrue(updatedHealing.contains("heal_301.feature"));
     }
 
     @Test

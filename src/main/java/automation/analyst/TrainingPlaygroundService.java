@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class TrainingPlaygroundService {
 
@@ -15,6 +16,7 @@ public final class TrainingPlaygroundService {
     private volatile boolean slowApiDelay;
     private volatile boolean apiCheckout500;
     private final Set<String> completedMissions = ConcurrentHashMap.newKeySet();
+    private final Map<String, AtomicInteger> flakyAttemptCounters = new ConcurrentHashMap<>();
 
     public record BugToggles(
             boolean brokenButtonId,
@@ -102,7 +104,15 @@ public final class TrainingPlaygroundService {
         this.slowApiDelay = false;
         this.apiCheckout500 = false;
         this.completedMissions.clear();
+        this.flakyAttemptCounters.clear();
         return state(originBaseUrl);
+    }
+
+    /** Alternates fail (odd attempts: 1, 3, 5...) and pass (even attempts: 2, 4, 6...) per case ID. */
+    public boolean nextFlakyAttemptShouldFail(String caseId) {
+        String key = (caseId == null || caseId.isBlank()) ? "default" : caseId.trim().toLowerCase(Locale.ROOT);
+        int attempt = flakyAttemptCounters.computeIfAbsent(key, k -> new AtomicInteger(0)).incrementAndGet();
+        return (attempt % 2) == 1;
     }
 
     public boolean isSlowApiDelay() {
@@ -214,14 +224,16 @@ public final class TrainingPlaygroundService {
                             <option value="Books">Books</option>
                             <option value="Gear">Gear</option>
                           </select>
-                          <button class="secondary" onclick="doLogout()">Sign Out</button>
+                          <button id="sign-out-btn" data-test="sign-out-btn"
+                            class="secondary" onclick="doLogout()">Sign Out</button>
                         </div>
                       </div>
                       <div id="catalog-grid" class="grid"></div>
                       <div style="margin-top:16px;padding-top:12px;border-top:1px solid #334155;
                         display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
                         <div id="cart-summary">Cart Total: $0.00</div>
-                        <button class="success" onclick="doCheckout()">Checkout</button>
+                        <button id="checkout-btn" data-test="checkout-btn"
+                          class="success" onclick="doCheckout()">Checkout</button>
                       </div>
                       <div id="order-msg" class="ok"></div>
                     </div>
@@ -265,7 +277,8 @@ public final class TrainingPlaygroundService {
                       + '<div><strong>' + p.name + '</strong></div>'
                       + '<div style="color:#94a3b8;font-size:12px;margin:4px 0 8px;">'
                       + p.category + ' &bull; $' + p.price.toFixed(2) + '</div>'
-                      + '<button onclick="addCart(' + p.id + ')">Add ' + p.name + '</button></div>'
+                      + '<button id="add-product-' + p.id + '" data-test="add-product-' + p.id
+                      + '" onclick="addCart(' + p.id + ')">Add ' + p.name + '</button></div>'
                     ).join('');
                   }
                   function addCart(id) {
@@ -281,8 +294,53 @@ public final class TrainingPlaygroundService {
                   function doCheckout() {
                     const sub = cart.reduce((s, i) => s + i.price, 0);
                     const tot = cart.length ? sub + OVERCHARGE : 0;
-                    document.getElementById('order-msg').textContent =
-                      'Order Confirmed — Total: $' + tot.toFixed(2);
+                    const params = new URLSearchParams(window.location.search);
+                    const fault = (params.get('fault') || '').toLowerCase();
+                    const caseId = params.get('case') || 'default';
+                    const msgEl = document.getElementById('order-msg');
+                    if (fault === 'jserror') {
+                      msgEl.className = 'err';
+                      msgEl.setAttribute('role', 'alert');
+                      msgEl.setAttribute('data-test', 'error');
+                      msgEl.textContent = 'Client rendering error during checkout calculation';
+                      setTimeout(() => {
+                        throw new TypeError("Cannot read properties of undefined (reading 'calculateOrderTotal')");
+                      }, 0);
+                      return;
+                    }
+                    if (fault === 'api500' || fault === 'auth401' || fault === 'flaky' || fault === 'slow') {
+                      msgEl.textContent = 'Processing order...';
+                      const url = '/api/playground/orders?fault=' + encodeURIComponent(fault)
+                        + '&case=' + encodeURIComponent(caseId);
+                      fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+                        .then(async (resp) => {
+                          if (!resp.ok) {
+                            const detail = resp.status === 401
+                              ? 'Session expired — please sign in again (HTTP 401)'
+                              : 'Checkout failed: Payment gateway returned HTTP ' + resp.status;
+                            console.error('Checkout request failed (' + resp.status + '): ' + detail);
+                            msgEl.className = 'err';
+                            msgEl.setAttribute('role', 'alert');
+                            msgEl.setAttribute('data-test', 'error');
+                            msgEl.textContent = detail;
+                            return;
+                          }
+                          msgEl.className = 'ok';
+                          msgEl.removeAttribute('role');
+                          msgEl.removeAttribute('data-test');
+                          msgEl.textContent = 'Order Confirmed — Total: $' + tot.toFixed(2);
+                        })
+                        .catch((err) => {
+                          console.error('Checkout network exception: ' + err);
+                          msgEl.className = 'err';
+                          msgEl.setAttribute('role', 'alert');
+                          msgEl.setAttribute('data-test', 'error');
+                          msgEl.textContent = 'Network failure contacting checkout API';
+                        });
+                      return;
+                    }
+                    msgEl.className = 'ok';
+                    msgEl.textContent = 'Order Confirmed — Total: $' + tot.toFixed(2);
                   }
                 </script>
                 </body>

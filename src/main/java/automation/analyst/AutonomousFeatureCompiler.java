@@ -458,6 +458,7 @@ public final class AutonomousFeatureCompiler {
             sb.append("import { test, expect, Page } from '@playwright/test';\n");
             sb.append("const BASE = process.env.BASE_URL || '").append(escSingle(baseUrl)).append("';\n");
             sb.append("const FS_DIR = path.resolve(process.cwd(), 'target/site/aegis-reports/filmstrip');\n");
+            sb.append("const EV_DIR = path.resolve(process.cwd(), 'target/site/aegis-reports/evidence');\n");
             sb.append("const toSlug = (n: string) => n.toLowerCase().replace(/ /g, '-');\n");
             sb.append("const slugOf = (n: string) => n.toLowerCase().replace(/[^a-z0-9]+/g, '-')")
                     .append(".replace(/^-|-$/g, '');\n");
@@ -477,6 +478,7 @@ public final class AutonomousFeatureCompiler {
                 sb.append("    let lastApiBody = '';\n");
                 sb.append("    let expectedCartCount = 0;\n");
                 sb.append("    const fsFrames: any[] = [];\n");
+                sb.append("    const ev = attachEvidence(page);\n");
                 sb.append("    const fsT0 = Date.now();\n");
                 sb.append("    let fsRes = 'SUCCESS';\n");
                 sb.append("    try {\n");
@@ -495,6 +497,9 @@ public final class AutonomousFeatureCompiler {
                 if (!isApiOnly) {
                     sb.append("      await snapStep(page, '").append(escSingle(fsSlug))
                             .append("', 'Failure Screenshot', 'FAILURE', fsFrames);\n");
+                    sb.append("      await saveEvidence(page, '").append(escSingle(fsSlug)).append("', '")
+                            .append(escSingle(sc.scenarioTitle())).append("', '")
+                            .append(escSingle(sc.featureTitle())).append("', ev);\n");
                 }
                 sb.append("      throw err;\n");
                 sb.append("    } finally {\n");
@@ -553,6 +558,17 @@ public final class AutonomousFeatureCompiler {
         }
         if (low.contains("types ") && low.contains("into recorded selector") && q.size() >= 2) {
             return "    await page.locator(\"" + escDouble(q.get(1)) + "\").fill('" + escSingle(q.get(0)) + "');\n";
+        }
+        if (low.contains("enters ") && low.contains("using locator") && q.size() >= 3) {
+            return "    if (await page.locator(\"" + escDouble(q.get(2)) + "\").count() > 0) { "
+                    + "await page.locator(\"" + escDouble(q.get(2)) + "\").fill('" + escSingle(q.get(0))
+                    + "'); } else { await smartFill(page, '" + escSingle(q.get(1)) + "', '"
+                    + escSingle(q.get(0)) + "'); }\n";
+        }
+        if (low.contains("clicks ") && low.contains("using locator") && q.size() >= 2) {
+            return "    if (await page.locator(\"" + escDouble(q.get(1)) + "\").count() > 0) { "
+                    + "await page.locator(\"" + escDouble(q.get(1)) + "\").click(); } else { "
+                    + "await smartClick(page, '" + escSingle(q.get(0)) + "'); }\n";
         }
         if (low.contains("clicks recorded selector") && !q.isEmpty()) {
             return "    await page.locator(\"" + escDouble(q.get(0)) + "\").click();\n";
@@ -940,6 +956,12 @@ public final class AutonomousFeatureCompiler {
         if (low.contains("types ") && low.contains("into recorded selector") && q.size() >= 2) {
             return cyType(q.get(1), q.get(0));
         }
+        if (low.contains("enters ") && low.contains("using locator") && q.size() >= 3) {
+            return "    smartFill('" + escSingle(q.get(1)) + "', '" + escSingle(q.get(0)) + "');\n";
+        }
+        if (low.contains("clicks ") && low.contains("using locator") && q.size() >= 2) {
+            return "    smartClick('" + escSingle(q.get(0)) + "');\n";
+        }
         if (low.contains("clicks recorded selector") && !q.isEmpty()) {
             return "    cy.get(\"" + escDouble(q.get(0)) + "\").click();\n";
         }
@@ -1257,7 +1279,8 @@ public final class AutonomousFeatureCompiler {
         sb.append("import json\nimport os\nimport re\nimport time\nimport urllib.error\nimport urllib.request\n");
         sb.append("from pathlib import Path\nfrom playwright.sync_api import Page, expect\n\n");
         sb.append("BASE = os.getenv('BASE_URL', '").append(escSingle(baseUrl)).append("').rstrip('/')\n");
-        sb.append("FS_DIR = Path.cwd() / 'target' / 'site' / 'aegis-reports' / 'filmstrip'\n\n");
+        sb.append("FS_DIR = Path.cwd() / 'target' / 'site' / 'aegis-reports' / 'filmstrip'\n");
+        sb.append("EV_DIR = Path.cwd() / 'target' / 'site' / 'aegis-reports' / 'evidence'\n\n");
         sb.append("def _slug(name: str) -> str:\n    return name.lower().replace(' ', '-')\n\n");
         sb.append("def _slug_of(name: str) -> str:\n    return re.sub(r'[^a-z0-9]+', '-', (name or '').lower())")
                 .append(".strip('-')\n\n");
@@ -1283,6 +1306,7 @@ public final class AutonomousFeatureCompiler {
             sb.append("    last_api_body = ''\n");
             sb.append("    expected_cart = 0\n");
             sb.append("    fs_frames = []\n");
+            sb.append("    ev_bag = _attach_evidence(page)\n");
             sb.append("    fs_t0 = time.time()\n");
             sb.append("    fs_res = 'SUCCESS'\n");
             sb.append("    try:\n");
@@ -1301,6 +1325,9 @@ public final class AutonomousFeatureCompiler {
             if (!isApiOnly) {
                 sb.append("        _snap_step(page, \"").append(escDouble(scSlug))
                         .append("\", 'Failure Screenshot', 'FAILURE', fs_frames)\n");
+                sb.append("        _save_evidence(page, \"").append(escDouble(scSlug)).append("\", \"")
+                        .append(escDouble(sc.scenarioTitle())).append("\", \"")
+                        .append(escDouble(sc.featureTitle())).append("\", ev_bag)\n");
             }
             sb.append("        raise\n");
             sb.append("    finally:\n");
@@ -1328,6 +1355,18 @@ public final class AutonomousFeatureCompiler {
         }
         if (low.contains("types ") && low.contains("into recorded selector") && q.size() >= 2) {
             return "    page.locator(\"" + escDouble(q.get(1)) + "\").fill(\"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if (low.contains("enters ") && low.contains("using locator") && q.size() >= 3) {
+            return "    if page.locator(\"" + escDouble(q.get(2)) + "\").count() > 0:\n"
+                    + "        page.locator(\"" + escDouble(q.get(2)) + "\").fill(\"" + escDouble(q.get(0)) + "\")\n"
+                    + "    else:\n"
+                    + "        _smart_fill(page, \"" + escDouble(q.get(1)) + "\", \"" + escDouble(q.get(0)) + "\")\n";
+        }
+        if (low.contains("clicks ") && low.contains("using locator") && q.size() >= 2) {
+            return "    if page.locator(\"" + escDouble(q.get(1)) + "\").count() > 0:\n"
+                    + "        page.locator(\"" + escDouble(q.get(1)) + "\").click()\n"
+                    + "    else:\n"
+                    + "        _smart_click(page, \"" + escDouble(q.get(0)) + "\")\n";
         }
         if (low.contains("clicks recorded selector") && !q.isEmpty()) {
             return "    page.locator(\"" + escDouble(q.get(0)) + "\").click()\n";
@@ -1750,6 +1789,69 @@ public final class AutonomousFeatureCompiler {
                 fs.writeFileSync(path.join(FS_DIR, id + '.json'), JSON.stringify(data, null, 2));
               } catch { /* non-fatal */ }
             }
+            function attachEvidence(page: Page) {
+              const bag: { consoleErrors: any[]; networkFailures: any[] } = {
+                consoleErrors: [], networkFailures: []
+              };
+              page.on('console', (msg) => {
+                if (bag.consoleErrors.length >= 40) return;
+                const t = msg.type();
+                if (t === 'error' || t === 'warning') {
+                  bag.consoleErrors.push({ level: t === 'error' ? 'ERROR' : 'WARN',
+                    message: msg.text().slice(0, 500), source: 'console',
+                    timestamp: new Date().toISOString() });
+                }
+              });
+              page.on('pageerror', (err) => {
+                if (bag.consoleErrors.length >= 40) return;
+                bag.consoleErrors.push({ level: 'PAGEERROR', message: String(err).slice(0, 500),
+                  source: 'pageerror', timestamp: new Date().toISOString() });
+              });
+              page.on('response', (resp) => {
+                if (bag.networkFailures.length >= 40 || resp.status() < 400) return;
+                bag.networkFailures.push({ method: resp.request().method(),
+                  url: resp.url().slice(0, 400), status: resp.status(),
+                  statusText: resp.statusText(), durationMs: 0,
+                  resourceType: resp.request().resourceType(), errorText: '' });
+              });
+              page.on('requestfailed', (req) => {
+                if (bag.networkFailures.length >= 40) return;
+                bag.networkFailures.push({ method: req.method(), url: req.url().slice(0, 400),
+                  status: 0, statusText: 'RequestFailed', durationMs: 0,
+                  resourceType: req.resourceType(),
+                  errorText: (req.failure()?.errorText || 'Network failure').slice(0, 240) });
+              });
+              return bag;
+            }
+            async function saveEvidence(page: Page, id: string, sc: string, feat: string, bag: any) {
+              try {
+                fs.mkdirSync(EV_DIR, { recursive: true });
+                let shotUrl = '';
+                try {
+                  const png = `${id}.png`;
+                  await page.screenshot({ path: path.join(EV_DIR, png), fullPage: false });
+                  shotUrl = '/reports/evidence/' + png;
+                } catch { /* non-fatal */ }
+                let snippet = '';
+                try {
+                  snippet = await page.evaluate(() => {
+                    const errs = Array.from(document.querySelectorAll(
+                      "[data-test='error'], [role='alert'], .error, .alert-danger"))
+                      .map(e => (e.textContent || '').trim()).filter(Boolean);
+                    return errs.length ? errs.join(' | ').slice(0, 1000)
+                      : (document.body?.innerText || '').trim().slice(0, 500);
+                  });
+                } catch { /* non-fatal */ }
+                const payload = {
+                  id, scenarioName: sc, featureName: feat, engine: 'TypeScript • Playwright',
+                  capturedAt: new Date().toISOString(), pageUrl: page.url(),
+                  pageTitle: await page.title().catch(() => ''), screenshotUrl: shotUrl,
+                  consoleErrors: bag.consoleErrors, networkFailures: bag.networkFailures,
+                  domSnippet: snippet, summary: ''
+                };
+                fs.writeFileSync(path.join(EV_DIR, id + '.json'), JSON.stringify(payload, null, 2));
+              } catch { /* non-fatal */ }
+            }
             """;
 
     private static final String PY_FILMSTRIP_HELPERS = """
@@ -1772,6 +1874,77 @@ public final class AutonomousFeatureCompiler {
                     payload = {'id': fid, 'scenarioName': sc, 'featureName': feat,
                                'result': res, 'durationMs': dur, 'frames': frames}
                     (FS_DIR / f'{fid}.json').write_text(json.dumps(payload, indent=2), encoding='utf-8')
+                except Exception:
+                    pass
+
+            def _attach_evidence(page: Page) -> dict:
+                bag = {'consoleErrors': [], 'networkFailures': []}
+                def _on_console(msg):
+                    if len(bag['consoleErrors']) >= 40:
+                        return
+                    if msg.type in ('error', 'warning'):
+                        bag['consoleErrors'].append({
+                            'level': 'ERROR' if msg.type == 'error' else 'WARN',
+                            'message': (msg.text or '')[:500], 'source': 'console',
+                            'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                        })
+                def _on_pageerror(err):
+                    if len(bag['consoleErrors']) < 40:
+                        bag['consoleErrors'].append({
+                            'level': 'PAGEERROR', 'message': str(err)[:500], 'source': 'pageerror',
+                            'timestamp': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+                        })
+                def _on_resp(resp):
+                    if len(bag['networkFailures']) < 40 and resp.status >= 400:
+                        bag['networkFailures'].append({
+                            'method': resp.request.method, 'url': resp.url[:400],
+                            'status': resp.status, 'statusText': resp.status_text or '',
+                            'durationMs': 0, 'resourceType': resp.request.resource_type,
+                            'errorText': ''
+                        })
+                def _on_fail(req):
+                    if len(bag['networkFailures']) < 40:
+                        bag['networkFailures'].append({
+                            'method': req.method, 'url': req.url[:400], 'status': 0,
+                            'statusText': 'RequestFailed', 'durationMs': 0,
+                            'resourceType': req.resource_type,
+                            'errorText': str(req.failure or 'Network failure')[:240]
+                        })
+                page.on('console', _on_console)
+                page.on('pageerror', _on_pageerror)
+                page.on('response', _on_resp)
+                page.on('requestfailed', _on_fail)
+                return bag
+
+            def _save_evidence(page: Page, eid: str, sc: str, feat: str, bag: dict) -> None:
+                try:
+                    EV_DIR.mkdir(parents=True, exist_ok=True)
+                    shot_url = ''
+                    try:
+                        png = f'{eid}.png'
+                        page.screenshot(path=str(EV_DIR / png), full_page=False)
+                        shot_url = '/reports/evidence/' + png
+                    except Exception:
+                        pass
+                    snippet = ''
+                    try:
+                        snippet = page.evaluate(
+                            '''() => { const e = Array.from(document.querySelectorAll(
+                            "[data-test='error'],[role='alert'],.error,.alert-danger"))
+                            .map(x => (x.textContent||'').trim()).filter(Boolean);
+                            return e.length ? e.join(' | ').slice(0,1000)
+                            : (document.body?.innerText||'').trim().slice(0,500); }'''
+                        )
+                    except Exception:
+                        pass
+                    payload = {
+                        'id': eid, 'scenarioName': sc, 'featureName': feat,
+                        'engine': 'Python • Pytest', 'capturedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                        'pageUrl': page.url, 'pageTitle': page.title(), 'screenshotUrl': shot_url,
+                        'consoleErrors': bag['consoleErrors'], 'networkFailures': bag['networkFailures'],
+                        'domSnippet': snippet, 'summary': ''
+                    }
+                    (EV_DIR / f'{eid}.json').write_text(json.dumps(payload, indent=2), encoding='utf-8')
                 except Exception:
                     pass
             """;

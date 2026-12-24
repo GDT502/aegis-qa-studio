@@ -338,13 +338,17 @@ public final class WorkspaceResetService {
                 // Best effort
             }
         }
-        List<Path> filesToDelete = List.of(
+        List<Path> filesToDelete = new java.util.ArrayList<>(List.of(
                 projectRoot.resolve("target/healing-report.json"),
                 projectRoot.resolve("target/run-history.json"),
                 projectRoot.resolve("target/quality-a11y-report.json"),
                 projectRoot.resolve("target/quality-visual-report.json"),
-                projectRoot.resolve(".analyst-data/run-history.json")
-        );
+                projectRoot.resolve(".analyst-data/run-history.json"),
+                projectRoot.resolve(".analyst-data/active-triage.json")
+        ));
+        if (includeVisualBaselines) {
+            filesToDelete.add(projectRoot.resolve(".analyst-data/quarantine.json"));
+        }
         for (Path f : filesToDelete) {
             try {
                 if (Files.deleteIfExists(f)) {

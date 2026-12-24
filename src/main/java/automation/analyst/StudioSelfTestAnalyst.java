@@ -49,7 +49,7 @@ public final class StudioSelfTestAnalyst {
     );
 
     private static final List<String> EXPECTED_TABS = List.of(
-            "workbench", "coverage", "runner", "canvas", "testdata",
+            "workbench", "coverage", "runner", "testdata",
             "triage", "insights", "performance", "reporting", "labs", "playground"
     );
 
@@ -246,7 +246,7 @@ public final class StudioSelfTestAnalyst {
             return CheckOutcome.pass("Verified all " + REQUIRED_ASSETS.size() + " static web assets.");
         }));
 
-        tasks.add(new CheckTask("Studio UI & Assets", "All 11 sidebar tabs wired to matching panels", () -> {
+        tasks.add(new CheckTask("Studio UI & Assets", "All 10 sidebar tabs & unified Execution Canvas wired", () -> {
             String html = readClasspathText("/webapp/index.html");
             List<String> broken = new ArrayList<>();
             for (String tab : EXPECTED_TABS) {
@@ -256,10 +256,14 @@ public final class StudioSelfTestAnalyst {
                     broken.add(tab);
                 }
             }
+            if (!html.contains("id=\"exec-layout-bar\"") || !html.contains("id=\"canvas-card\"")) {
+                broken.add("execution-canvas");
+            }
             if (!broken.isEmpty()) {
                 return CheckOutcome.fail("Missing nav/panel wiring for: " + String.join(", ", broken));
             }
-            return CheckOutcome.pass("All " + EXPECTED_TABS.size() + " sidebar tabs and panels verified.");
+            return CheckOutcome.pass("All " + EXPECTED_TABS.size()
+                    + " sidebar tabs, panels & unified Runner/Hybrid/Canvas controls verified.");
         }));
 
         tasks.add(new CheckTask("Studio UI & Assets", "No duplicate HTML element IDs in index.html", () -> {
@@ -561,8 +565,8 @@ public final class StudioSelfTestAnalyst {
             tasks.add(new CheckTask(
                     "Live Studio HTTP Probes", "Workspace, Insights, Playground & Env APIs live", () ->
                     probeEndpoints(livePort, List.of(
-                            "/api/workspace", "/api/insights", "/api/environments",
-                            "/api/schedules", "/playground", "/api/playground/state"))));
+                            "/api/workspace", "/api/insights", "/api/evidence", "/api/triage/flaky",
+                            "/api/environments", "/api/schedules", "/playground", "/api/playground/state"))));
 
             tasks.add(new CheckTask(
                     "Live Studio HTTP Probes", "Performance, Test Data, RTM & QA Labs APIs live", () ->

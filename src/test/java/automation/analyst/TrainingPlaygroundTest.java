@@ -5,6 +5,7 @@ import com.google.gson.JsonParser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -19,13 +20,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TrainingPlaygroundTest {
 
+    @TempDir
+    Path tempWorkspace;
+
     private TestAnalystApp app;
     private int port;
     private HttpClient http;
 
     @BeforeEach
     void setUp() throws Exception {
-        app = new TestAnalystApp(Path.of("").toAbsolutePath().normalize());
+        Path realNodeModules = Path.of("node_modules").toAbsolutePath().normalize();
+        if (Files.isDirectory(realNodeModules)) {
+            Files.createSymbolicLink(tempWorkspace.resolve("node_modules"), realNodeModules);
+        }
+        app = new TestAnalystApp(tempWorkspace);
         port = app.start(0);
         http = HttpClient.newHttpClient();
     }
@@ -121,10 +129,10 @@ class TrainingPlaygroundTest {
                 "Expected exit 0, logs: " + finalStatus.get("logs"));
         assertEquals(3, finalStatus.get("passedScenarios").getAsInt());
         assertEquals(0, finalStatus.get("failedScenarios").getAsInt());
-        assertTrue(Files.isRegularFile(Path.of("target/site/aegis-reports/index.html")));
-        assertTrue(Files.isRegularFile(Path.of("target/site/aegis-reports/executive-summary.html")));
+        assertTrue(Files.isRegularFile(tempWorkspace.resolve("target/site/aegis-reports/index.html")));
+        assertTrue(Files.isRegularFile(tempWorkspace.resolve("target/site/aegis-reports/executive-summary.html")));
         assertTrue(Files.isRegularFile(
-                Path.of("target/site/aegis-reports/filmstrip/selftest_01_login_gate.json")));
+                tempWorkspace.resolve("target/site/aegis-reports/filmstrip/selftest_01_login_gate.json")));
     }
 
     private HttpResponse<String> get(String path) throws Exception {

@@ -3,6 +3,9 @@ package automation.analyst;
 import automation.analyst.AnalystModels.FeatureSummary;
 import automation.analyst.AnalystModels.OutcomeSummary;
 import automation.analyst.AnalystModels.TestRunSummary;
+import automation.analyst.FailureEvidenceStore.ConsoleEntry;
+import automation.analyst.FailureEvidenceStore.NetworkFailure;
+import automation.analyst.FailureEvidenceStore.ScenarioEvidence;
 import automation.analyst.FilmstripService.FilmstripFrame;
 import automation.analyst.FilmstripService.ScenarioFilmstrip;
 import automation.analyst.UniversalReportImporter.ImportedReportSummary;
@@ -109,6 +112,7 @@ public final class UnifiedHtmlReportGenerator {
 
         List<ScenarioSpec> specs = extractAllScenarioSpecs(workspaceFeatures);
         List<ScenarioFilmstrip> filmstrips = new FilmstripService(projectRoot).scanFilmstrips();
+        List<ScenarioEvidence> evidences = new FailureEvidenceStore(projectRoot).loadAll();
 
         Files.writeString(
                 reportDir.resolve(POLYGLOT_SUMMARY_JSON),
@@ -117,7 +121,7 @@ public final class UnifiedHtmlReportGenerator {
         );
         Files.writeString(
                 reportDir.resolve("index.html"),
-                renderInteractiveHtml(engineLabel, targetUrl, imported, runSummary, specs, filmstrips),
+                renderInteractiveHtml(engineLabel, targetUrl, imported, runSummary, specs, filmstrips, evidences),
                 StandardCharsets.UTF_8
         );
         Files.writeString(
@@ -159,6 +163,7 @@ public final class UnifiedHtmlReportGenerator {
                 total, passed, failed, broken, pending, true, true,
                 outcomes, "Java • BDD", url, executedAt);
 
+        List<ScenarioEvidence> evidences = new FailureEvidenceStore(projectRoot).loadAll();
         Files.writeString(
                 reportDir.resolve(POLYGLOT_SUMMARY_JSON),
                 GSON.toJson(unified),
@@ -166,7 +171,7 @@ public final class UnifiedHtmlReportGenerator {
         );
         Files.writeString(
                 reportDir.resolve("index.html"),
-                renderInteractiveHtml("Java • BDD", url, synth, unified, specs, filmstrips),
+                renderInteractiveHtml("Java • BDD", url, synth, unified, specs, filmstrips, evidences),
                 StandardCharsets.UTF_8
         );
         Files.writeString(
@@ -183,7 +188,8 @@ public final class UnifiedHtmlReportGenerator {
             ImportedReportSummary imported,
             TestRunSummary summary,
             List<ScenarioSpec> specs,
-            List<ScenarioFilmstrip> filmstrips) {
+            List<ScenarioFilmstrip> filmstrips,
+            List<ScenarioEvidence> evidences) {
         int passPct = summary.total() > 0
                 ? (int) Math.round((summary.passed() * 100.0) / summary.total()) : 0;
         Map<String, List<OutcomeSummary>> bySuite = new LinkedHashMap<>();
@@ -209,6 +215,7 @@ public final class UnifiedHtmlReportGenerator {
                 String errMsg = o.errorMessage() == null ? "" : o.errorMessage();
                 ScenarioSpec spec = matchSpec(o.name(), specs);
                 ScenarioFilmstrip strip = matchFilmstrip(o.name(), filmstrips);
+                ScenarioEvidence ev = FailureEvidenceStore.matchEvidence(o.name(), evidences);
                 String reqId = spec != null ? spec.requirementId() : "TEST-" + rowId;
                 String scTitle = spec != null ? spec.scenarioTitle() : o.name();
                 String featTitle = spec != null ? spec.featureTitle() : o.featureName();
@@ -255,6 +262,9 @@ public final class UnifiedHtmlReportGenerator {
                 if (!errMsg.isBlank()) {
                     suitesHtml.append("<div class=\"err-box\"><strong>Failure Detail:</strong> ")
                             .append(esc(errMsg)).append("</div>");
+                }
+                if (ev != null && ev.hasSignals()) {
+                    suitesHtml.append(renderEvidenceHtml(ev));
                 }
                 suitesHtml.append("<div class=\"lbl\" style=\"margin-top:10px;\">")
                         .append("Cucumber / Gherkin Specification</div>")
@@ -332,6 +342,12 @@ public final class UnifiedHtmlReportGenerator {
                   .val{font-size:13px;color:#f1f5f9;}
                   .err-box{margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(239,68,68,.12);
                     border:1px solid rgba(239,68,68,.35);color:#fca5a5;font-size:12px;}
+                  .ev-box{margin-top:10px;padding:10px 12px;border-radius:8px;background:#0a1324;
+                    border:1px solid #334155;font-size:12px;}
+                  .ev-table{width:100%%;border-collapse:collapse;margin-top:6px;font-size:11.5px;}
+                  .ev-table th,.ev-table td{padding:5px 8px;border-bottom:1px solid #1e293b;}
+                  .ev-list{margin:6px 0 0;padding-left:18px;color:#fda4af;}
+                  .ev-list li{margin-bottom:3px;font-family:ui-monospace,SFMono-Regular,monospace;font-size:11.5px;}
                   .gherkin-pre{margin:4px 0 0;padding:12px 14px;border-radius:8px;background:#070c17;
                     border:1px solid #1e293b;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,monospace;
                     font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-x:auto;}
@@ -776,6 +792,55 @@ public final class UnifiedHtmlReportGenerator {
         }
         String r = result.trim().toUpperCase(Locale.ROOT);
         return "FAILURE".equals(r) || "ERROR".equals(r) || "COMPROMISED".equals(r) || "FAILED".equals(r);
+    }
+
+    private static String renderEvidenceHtml(ScenarioEvidence ev) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class=\"ev-box\"><div class=\"lbl\">Captured Failure Evidence");
+        if (ev.summary() != null && !ev.summary().isBlank()) {
+            sb.append(" &mdash; ").append(esc(ev.summary()));
+        }
+        sb.append("</div>");
+        if (ev.pageUrl() != null && !ev.pageUrl().isBlank()) {
+            sb.append("<div class=\"sub-line\">Page URL: <code>").append(esc(ev.pageUrl())).append("</code></div>");
+        }
+        if (ev.networkFailures() != null && !ev.networkFailures().isEmpty()) {
+            sb.append("<table class=\"ev-table\"><thead><tr>")
+                    .append("<th>Status</th><th>Method</th><th>Request URL</th><th>Duration</th></tr></thead><tbody>");
+            int limit = Math.min(12, ev.networkFailures().size());
+            for (int i = 0; i < limit; i++) {
+                NetworkFailure nf = ev.networkFailures().get(i);
+                String stBadge = nf.status() >= 500 || nf.status() == 0 ? "bad" : "warn";
+                String stText = nf.status() > 0 ? String.valueOf(nf.status()) : "ERR";
+                sb.append("<tr><td><span class=\"badge ").append(stBadge).append("\">")
+                        .append(esc(stText)).append("</span></td><td><code>").append(esc(nf.method()))
+                        .append("</code></td><td><code>").append(esc(nf.url()))
+                        .append("</code></td><td>").append(nf.durationMs()).append(" ms</td></tr>");
+            }
+            sb.append("</tbody></table>");
+        }
+        if (ev.consoleErrors() != null && !ev.consoleErrors().isEmpty()) {
+            sb.append("<div class=\"lbl\" style=\"margin-top:8px;\">Browser Console / JS Errors (")
+                    .append(ev.consoleErrors().size()).append(")</div><ul class=\"ev-list\">");
+            int limit = Math.min(12, ev.consoleErrors().size());
+            for (int i = 0; i < limit; i++) {
+                ConsoleEntry ce = ev.consoleErrors().get(i);
+                sb.append("<li>[").append(esc(ce.level())).append("] ").append(esc(ce.message())).append("</li>");
+            }
+            sb.append("</ul>");
+        }
+        if (ev.domSnippet() != null && !ev.domSnippet().isBlank()) {
+            sb.append("<div class=\"lbl\" style=\"margin-top:8px;\">Captured DOM / Alert Text</div>")
+                    .append("<pre class=\"gherkin-pre\">").append(esc(ev.domSnippet())).append("</pre>");
+        }
+        String safeShot = sanitizeReportImageUrl(ev.screenshotUrl());
+        if (!safeShot.isBlank()) {
+            sb.append("<div style=\"margin-top:8px;\"><figure class=\"shot-card\" style=\"max-width:340px;\">")
+                    .append("<img src=\"").append(esc(safeShot)).append("\" alt=\"Failure evidence screenshot\">")
+                    .append("<figcaption>Captured Failure Snapshot</figcaption></figure></div>");
+        }
+        sb.append("</div>");
+        return sb.toString();
     }
 
     private static String sanitizeReportImageUrl(String url) {

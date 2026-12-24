@@ -160,7 +160,18 @@ class NextGenPlatformTest {
 
     @Test
     void synthesizesNeo4jTestDataGraphWithUpstreamAndDownstreamLineage(@TempDir Path tempDir) throws IOException {
-        TestDataGraphService service = new TestDataGraphService(Path.of(""));
+        Path feat = tempDir.resolve("src/test/resources/features/shopping/checkout.feature");
+        Files.createDirectories(feat.getParent());
+        Files.writeString(feat, """
+                @story:SHOP-101 @checkout
+                Feature: Checkout Flow
+                  Scenario: Complete order with valid customer
+                    Given Sarah is logged in as "a standard user"
+                    When Sarah completes checkout
+                    Then Sarah should see the order confirmation
+                """, StandardCharsets.UTF_8);
+
+        TestDataGraphService service = new TestDataGraphService(tempDir);
         TestDataGraphService.DataGraphResponse graph = service.generate("ecommerce", 3, true, "Sprint checkout");
 
         assertTrue(graph.nodes().stream().anyMatch(n -> "UPSTREAM".equals(n.tier())));

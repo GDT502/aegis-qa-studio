@@ -30,11 +30,11 @@
             </button>
 
             <div class="nav-section-label">Design</div>
-            <button class="nav-item tab active" data-tab="workbench" role="tab" data-title="Story-to-Gherkin & Gaps">
+            <button class="nav-item tab active" data-tab="workbench" role="tab" data-title="Requirements & Test Design Studio">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
                 </span>
-                <span class="nav-label">Story-to-Gherkin</span>
+                <span class="nav-label">Requirements Studio</span>
             </button>
 
             <button class="nav-item tab" data-tab="coverage" role="tab" data-title="Coverage Explorer">
@@ -53,27 +53,20 @@
             </button>
 
             <div class="nav-section-label">Execute</div>
-            <button class="nav-item tab" data-tab="runner" role="tab" data-title="Test Runner & Reports">
+            <button class="nav-item tab" data-tab="runner" role="tab" data-title="Execution Studio — Test Runner & Live Canvas">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                 </span>
-                <span class="nav-label">Test Runner</span>
+                <span class="nav-label">Execution Studio</span>
                 <span id="nav-dot-running" class="live-dot hidden" title="Suite running"></span>
-            </button>
-
-            <button class="nav-item tab" data-tab="canvas" role="tab" data-title="Live Floating Node Canvas">
-                <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><circle cx="6" cy="18" r="3"/><line x1="9" y1="6" x2="15" y2="6"/><line x1="18" y1="9" x2="18" y2="15"/><line x1="9" y1="18" x2="15" y2="18"/></svg>
-                </span>
-                <span class="nav-label">Live Node Canvas</span>
                 <span id="nav-badge-analysts" class="nav-badge nav-badge-cyan">1A</span>
             </button>
 
-            <button class="nav-item tab" data-tab="triage" role="tab" data-title="Self-Healing & Failure Debugger">
+            <button class="nav-item tab" data-tab="triage" role="tab" data-title="Failure Triage & Self-Healing">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </span>
-                <span class="nav-label">Self-Healing</span>
+                <span class="nav-label">Triage &amp; Healing</span>
                 <span id="nav-badge-healing" class="nav-badge nav-badge-amber hidden">0</span>
             </button>
 
@@ -127,6 +120,13 @@
                 <span class="nav-label">Full Self-Test</span>
                 <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">AUDIT</span>
             </button>
+            <button id="test-mode-trigger-btn" type="button" class="sidebar-action" title="Launch Isolated Shadow App Test Mode — drives Aegis like a real user across .xlsx upload, Self-Healing, Failure Evidence, RTM &amp; all 5 engines">
+                <span class="sidebar-action-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                </span>
+                <span class="nav-label">App Test Mode</span>
+                <span id="sidebar-testmode-badge" class="nav-badge nav-badge-cyan">E2E</span>
+            </button>
             <div class="sidebar-footer-grid">
                 <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Quick Commands &amp; Search (Cmd+K)">
                     <span class="sidebar-action-icon" aria-hidden="true">
@@ -153,7 +153,7 @@
             </div>
             <div class="sidebar-user-line">
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
-                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v1226.1</button>
+                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v1226.2</button>
             </div>
         </div>
         <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
@@ -163,7 +163,7 @@
     <div class="studio-main">
         <header class="topbar">
             <div class="topbar-left">
-                <h2 id="active-view-title" class="page-title">Story-to-Gherkin &amp; Gaps</h2>
+                <h2 id="active-view-title" class="page-title">Requirements &amp; Test Design Studio</h2>
                 <div class="kpi-strip">
                     <span class="kpi-chip">Features <strong id="metric-features">-</strong></span>
                     <span class="kpi-chip">Scenarios <strong id="metric-scenarios">-</strong></span>
@@ -552,13 +552,20 @@ Acceptance Criteria:
                 </div>
             </section>
 
-            <!-- TAB 3: TEST RUNNER & REPORTS -->
+            <!-- TAB 3: EXECUTION STUDIO (UNIFIED TEST RUNNER + LIVE NODE CANVAS) -->
             <section id="tab-runner" class="tab-panel">
                 <div class="card rep-header-card">
                     <div class="card-header" style="margin-bottom:0;">
-                        <div class="segmented subtab-strip" id="runner-subtab-bar">
-                            <button type="button" class="seg-btn runner-subtab-btn active" data-runner-view="java">Unified Test Runner (All 5 Engines)</button>
-                            <button type="button" class="seg-btn runner-subtab-btn" data-runner-view="polyglot">Engine Runtimes &amp; Setup</button>
+                        <div class="header-controls">
+                            <div class="segmented subtab-strip" id="runner-subtab-bar">
+                                <button type="button" class="seg-btn runner-subtab-btn active" data-runner-view="java">Unified Test Runner</button>
+                                <button type="button" class="seg-btn runner-subtab-btn" data-runner-view="polyglot">Engine Runtimes &amp; Setup</button>
+                            </div>
+                            <div class="segmented" id="exec-layout-bar" title="Switch between Runner, Hybrid Split (Runner + Live Canvas), or Full-Width Live Canvas">
+                                <button type="button" class="seg-btn exec-layout-btn" data-exec-layout="runner">Runner</button>
+                                <button type="button" class="seg-btn exec-layout-btn active" data-exec-layout="hybrid">Hybrid</button>
+                                <button type="button" class="seg-btn exec-layout-btn" data-exec-layout="canvas">Canvas</button>
+                            </div>
                         </div>
                         <div class="report-links">
                             <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
@@ -574,9 +581,9 @@ Acceptance Criteria:
                     </div>
                 </div>
 
-                <!-- RUNNER SUB-VIEW 1: JAVA BDD SUITE + SPRINT WORKFLOW STAGES -->
-                <div id="runner-view-java" class="runner-subview">
-                <div class="card">
+                <!-- RUNNER SUB-VIEW 1: UNIFIED EXECUTION (RUNNER + HYBRID + LIVE CANVAS) -->
+                <div id="runner-view-java" class="runner-subview" data-exec-layout="hybrid">
+                <div id="sprint-stages-card" class="card">
                     <div class="card-header">
                         <div>
                             <h2>Sprint Workflow Stages — Business Overview</h2>
@@ -586,6 +593,8 @@ Acceptance Criteria:
                     <div id="sprint-stage-board" class="stage-board"></div>
                 </div>
 
+                <div class="exec-split-workspace">
+                <div id="exec-runner-pane" class="exec-pane">
                 <div class="card">
                     <div class="card-header">
                         <div>
@@ -779,45 +788,7 @@ Acceptance Criteria:
                 </div>
                 </div>
 
-                <!-- RUNNER SUB-VIEW 2: POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER -->
-                <div id="runner-view-polyglot" class="runner-subview hidden">
-                <div id="polyglot-runner-card" class="card">
-                    <div class="card-header">
-                        <div>
-                            <h2>Polyglot Engine Runner — TypeScript Playwright, Cypress, Pytest &amp; Karate DSL</h2>
-                            <p class="subtitle">Run the same SauceDemo &amp; API suites natively across TypeScript, JavaScript, Python, or Karate DSL with automatic JUnit XML reporting</p>
-                        </div>
-                        <div class="header-controls">
-                            <span id="poly-status-pill" class="pill pill-muted">Idle</span>
-                            <button id="poly-install-all-btn" type="button" class="btn btn-success btn-sm" title="Install & verify Playwright TS, Cypress JS, Python Pytest & Karate in 1 click">Setup All Engines (1-Click)</button>
-                            <button id="poly-open-importer-btn" type="button" class="btn btn-secondary btn-sm">View in Universal Importer &rarr;</button>
-                        </div>
-                    </div>
-                    <div id="poly-prereq-strip" class="kpi-strip" style="margin-bottom:10px;"></div>
-                    <div id="poly-engines-grid" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
-                    <div class="form-row">
-                        <div class="field">
-                            <label for="poly-spec-select">Spec File to Execute</label>
-                            <select id="poly-spec-select">
-                                <option value="">All Specs in Selected Engine</option>
-                            </select>
-                        </div>
-                        <div class="field" style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
-                            <button id="poly-run-btn" type="button" class="btn btn-primary btn-sm">Run Selected Engine</button>
-                            <button id="poly-install-btn" type="button" class="btn btn-success btn-sm hidden">Install Runtime (1-Click)</button>
-                            <button id="poly-stop-btn" type="button" class="btn btn-danger btn-sm" disabled>Stop</button>
-                        </div>
-                    </div>
-                    <div id="poly-summary-box" class="summary-box" style="margin-bottom:10px;">
-                        Select an engine card above (Karate DSL is ready immediately; Playwright TS, Cypress JS &amp; Pytest offer 1-click runtime install).
-                    </div>
-                    <pre id="poly-console" class="console-output" style="max-height:220px;">Polyglot execution logs will stream here...</pre>
-                </div>
-                </div>
-            </section>
-
-            <!-- TAB 4: INTERACTIVE FLOATING NODE CANVAS -->
-            <section id="tab-canvas" class="tab-panel">
+                <div id="exec-canvas-pane" class="exec-pane">
                 <div id="canvas-card" class="card canvas-card">
                     <div class="card-header">
                         <div class="header-controls">
@@ -871,13 +842,55 @@ Acceptance Criteria:
                         <div id="canvas-corner-resizer" class="canvas-corner-resizer" title="Drag corner to resize width &amp; height together"></div>
                     </div>
                 </div>
+                </div>
+                </div>
+                </div>
+
+                <!-- RUNNER SUB-VIEW 2: POLYGLOT MULTI-FRAMEWORK ENGINE RUNNER -->
+                <div id="runner-view-polyglot" class="runner-subview hidden">
+                <div id="polyglot-runner-card" class="card">
+                    <div class="card-header">
+                        <div>
+                            <h2>Polyglot Engine Runner — TypeScript Playwright, Cypress, Pytest &amp; Karate DSL</h2>
+                            <p class="subtitle">Run the same SauceDemo &amp; API suites natively across TypeScript, JavaScript, Python, or Karate DSL with automatic JUnit XML reporting</p>
+                        </div>
+                        <div class="header-controls">
+                            <span id="poly-status-pill" class="pill pill-muted">Idle</span>
+                            <button id="poly-install-all-btn" type="button" class="btn btn-success btn-sm" title="Install & verify Playwright TS, Cypress JS, Python Pytest & Karate in 1 click">Setup All Engines (1-Click)</button>
+                            <button id="poly-open-importer-btn" type="button" class="btn btn-secondary btn-sm">View in Universal Importer &rarr;</button>
+                        </div>
+                    </div>
+                    <div id="poly-prereq-strip" class="kpi-strip" style="margin-bottom:10px;"></div>
+                    <div id="poly-engines-grid" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
+                    <div class="form-row">
+                        <div class="field">
+                            <label for="poly-spec-select">Spec File to Execute</label>
+                            <select id="poly-spec-select">
+                                <option value="">All Specs in Selected Engine</option>
+                            </select>
+                        </div>
+                        <div class="field" style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+                            <button id="poly-run-btn" type="button" class="btn btn-primary btn-sm">Run Selected Engine</button>
+                            <button id="poly-install-btn" type="button" class="btn btn-success btn-sm hidden">Install Runtime (1-Click)</button>
+                            <button id="poly-stop-btn" type="button" class="btn btn-danger btn-sm" disabled>Stop</button>
+                        </div>
+                    </div>
+                    <div id="poly-summary-box" class="summary-box" style="margin-bottom:10px;">
+                        Select an engine card above (Karate DSL is ready immediately; Playwright TS, Cypress JS &amp; Pytest offer 1-click runtime install).
+                    </div>
+                    <pre id="poly-console" class="console-output" style="max-height:220px;">Polyglot execution logs will stream here...</pre>
+                </div>
+                </div>
             </section>
 
-            <!-- TAB 5: SELF-HEALING, FIXER & AI FAILURE DEBUGGER -->
+            <!-- TAB 5: FAILURE TRIAGE & SELF-HEALING -->
             <section id="tab-triage" class="tab-panel">
                 <div class="card">
                     <div class="card-header">
-                        <h2>Self-Healing Telemetry &amp; One-Click Code Fixer</h2>
+                        <div>
+                            <h2>Self-Healing Telemetry &amp; One-Click Code Fixer</h2>
+                            <p class="subtitle">Repairs drifted UI selectors only &mdash; real app, API, auth &amp; JS defects are intentionally not auto-healed and are triaged below</p>
+                        </div>
                         <div class="header-controls">
                             <button id="triage-open-reporting-btn" type="button" class="btn btn-secondary btn-sm">
                                 Open Reporting &amp; Sign-Off &rarr;
@@ -890,8 +903,14 @@ Acceptance Criteria:
 
                 <div class="card">
                     <div class="card-header">
-                        <h2>AI Failure Debugger &amp; Jira / GitHub Bug Tickets</h2>
-                        <button id="refresh-debugger-btn" type="button" class="btn btn-secondary btn-sm">Refresh Failures</button>
+                        <div>
+                            <h2>Failure Triage, Console/Network Evidence &amp; Bug Tickets</h2>
+                            <p class="subtitle">Genuine product, backend, auth &amp; JS failures with captured network calls, console logs &amp; ready-to-file bug tickets</p>
+                        </div>
+                        <div class="header-controls">
+                            <span id="evidence-count-badge" class="pill pill-indigo">0 evidence bundles</span>
+                            <button id="refresh-debugger-btn" type="button" class="btn btn-secondary btn-sm">Refresh Failures</button>
+                        </div>
                     </div>
                     <div id="failure-debugger-container"></div>
                 </div>
@@ -978,8 +997,15 @@ Acceptance Criteria:
 
                     <div class="card">
                         <div class="card-header">
-                            <h2>Flaky-Test Radar</h2>
-                            <button id="insights-rerun-failed-btn" type="button" class="btn btn-secondary btn-sm">Re-run Failed</button>
+                            <div>
+                                <h2>Flaky-Test Triage, Stability Radar &amp; Quarantine</h2>
+                                <p class="subtitle">Flip-rate scoring, 8-run outcome sparklines, quarantine controls &amp; targeted re-runs</p>
+                            </div>
+                            <div class="header-controls">
+                                <span id="suite-stability-pill" class="pill pill-green">Stability: 100%</span>
+                                <button id="insights-rerun-flaky-btn" type="button" class="btn btn-secondary btn-sm">Re-run Flaky</button>
+                                <button id="insights-rerun-failed-btn" type="button" class="btn btn-secondary btn-sm">Re-run Failed</button>
+                            </div>
                         </div>
                         <div id="flaky-radar-container"></div>
                     </div>
@@ -1365,17 +1391,26 @@ STORY-302: As a shopper..."></textarea>
                                 <p class="subtitle">Maps Story / Requirement IDs &rarr; Feature &rarr; Scenario &rarr; Sprint Stage &rarr; Latest Pass/Fail Evidence for compliance sign-off</p>
                             </div>
                             <div class="header-controls">
-                                <div class="segmented" id="rtm-scope-filter">
+                                <div class="segmented" id="rtm-scope-filter" title="Filter requirements by execution status within the selected timeframe">
                                     <button type="button" class="seg-btn active" data-rtm-scope="ALL">All</button>
-                                    <button type="button" class="seg-btn" data-rtm-scope="EXECUTED">Current Run</button>
+                                    <button type="button" class="seg-btn" data-rtm-scope="EXECUTED">Executed</button>
                                     <button type="button" class="seg-btn" data-rtm-scope="PASSED">Passed</button>
                                     <button type="button" class="seg-btn" data-rtm-scope="FAILED">Failed</button>
+                                    <button type="button" class="seg-btn" data-rtm-scope="NOT_RUN">Not Run</button>
                                 </div>
                                 <input id="rtm-search-input" type="search" class="compact-input wide" placeholder="Filter by Req ID, feature, stage, status...">
                                 <button id="rtm-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh RTM</button>
-                                <a href="/api/rtm/export?format=csv" class="btn btn-success btn-sm" download="aegis-rtm-audit.csv">Export CSV</a>
-                                <a href="/api/rtm/export?format=html" class="btn btn-primary btn-sm" download="aegis-rtm-audit.html">Export Audit HTML</a>
+                                <a id="rtm-export-csv-link" href="/api/rtm/export?format=csv&amp;timeframe=today" class="btn btn-success btn-sm" download="aegis-rtm-audit.csv">Export CSV</a>
+                                <a id="rtm-export-html-link" href="/api/rtm/export?format=html&amp;timeframe=today" class="btn btn-primary btn-sm" download="aegis-rtm-audit.html">Export Audit HTML</a>
                             </div>
+                        </div>
+                        <div id="rtm-timeframe-bar" class="rtm-timeframe-bar">
+                            <button type="button" class="rtm-tf-card active" data-rtm-tf="today"><strong>Today</strong><span>--</span></button>
+                            <button type="button" class="rtm-tf-card" data-rtm-tf="month"><strong>Month (30d)</strong><span>--</span></button>
+                            <button type="button" class="rtm-tf-card" data-rtm-tf="3m"><strong>3 Months</strong><span>--</span></button>
+                            <button type="button" class="rtm-tf-card" data-rtm-tf="6m"><strong>6 Months</strong><span>--</span></button>
+                            <button type="button" class="rtm-tf-card" data-rtm-tf="12m"><strong>12 Months</strong><span>--</span></button>
+                            <button type="button" class="rtm-tf-card" data-rtm-tf="all"><strong>All Time</strong><span>--</span></button>
                         </div>
                         <div id="rtm-kpi-row" class="chaos-kpi-grid" style="margin-bottom:12px;"></div>
                         <div id="rtm-table-wrap"></div>
@@ -1974,7 +2009,7 @@ STORY-302: As a shopper..."></textarea>
                     <div class="card-header" style="margin-bottom:10px;">
                         <div>
                             <h3 style="margin:0;">Guided QA Training Missions (Beginner &rarr; Advanced)</h3>
-                            <p class="feature-meta" style="margin:2px 0 0;">Load any mission into Story-to-Gherkin to edit its ACs, or click Autopilot to pick an engine &amp; clones and run it live against your local practice app.</p>
+                            <p class="feature-meta" style="margin:2px 0 0;">Load any mission into Requirements Studio to edit its ACs, or click Autopilot to pick an engine &amp; clones and run it live against your local practice app.</p>
                         </div>
                     </div>
                     <div id="pg-missions-grid" class="pg-missions-grid"></div>
@@ -2044,7 +2079,7 @@ STORY-302: As a shopper..."></textarea>
                                 <button id="std-full-audit-btn" type="button" class="btn btn-primary btn-sm" title="Run Full Codebase Hardening Audit (Security, Concurrency, Checkstyle, Dry-Run &amp; Unit Tests)">Full Hardening Audit</button>
                                 <button id="std-live-browser-btn" type="button" class="btn btn-success btn-sm" title="Launch real Headless Firefox Self-Test &amp; publish Full Report + Filmstrip">Live Browser Check</button>
                                 <button id="std-open-playground-btn" type="button" class="btn btn-secondary btn-sm">Playground</button>
-                                <button id="std-enter-workbench-btn" type="button" class="btn btn-secondary btn-sm">Story-to-Gherkin &rarr;</button>
+                                <button id="std-enter-workbench-btn" type="button" class="btn btn-secondary btn-sm">Requirements Studio &rarr;</button>
                             </div>
                         </div>
 
@@ -2203,8 +2238,8 @@ STORY-302: As a shopper..."></textarea>
     <div class="wb-shell">
         <div class="wb-topbar">
             <div>
-                <h2 style="margin:0; font-size:20px;">Executive Release Readiness Control Room</h2>
-                <p id="wb-env-subtitle" class="subtitle" style="margin:2px 0 0;">Live multi-gate Go / No-Go telemetry</p>
+                <h2 class="wb-title">Executive Release Readiness Control Room</h2>
+                <p id="wb-env-subtitle" class="subtitle wb-subtitle">Live multi-gate Go / No-Go telemetry</p>
             </div>
             <div class="header-controls">
                 <label class="inline-check">
@@ -2365,6 +2400,71 @@ STORY-302: As a shopper..."></textarea>
     </div>
 </div>
 
+<!-- APP TEST MODE (FULL E2E SUITE) MODAL -->
+<div id="test-mode-modal-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal testmode-modal" role="dialog" aria-label="Aegis App Test Mode">
+        <div class="card-header" style="margin-bottom:10px;">
+            <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h2 style="margin:0; font-size:18px;">Aegis App Test Mode (Full E2E Suite)</h2>
+                    <span id="tm-verdict-pill" class="pill pill-muted">IDLE</span>
+                    <span class="pill pill-indigo">Isolated Shadow Instance</span>
+                </div>
+                <p class="subtitle" style="margin:4px 0 0;">Spins up a temporary shadow Aegis server &amp; workspace so your real features, history &amp; reports are never touched &mdash; then drives a real Firefox browser through Login, .xlsx Upload, Self-Healing Patch, Failure Evidence, RTM Timeframes, Filmstrip &amp; all 5 Engines.</p>
+            </div>
+            <button id="tm-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
+        </div>
+
+        <div class="tm-controls-bar">
+            <label class="inline-check">
+                <input id="tm-headed-toggle" type="checkbox">
+                <span>Watch Live in Browser (Visible Firefox Window)</span>
+            </label>
+            <label class="inline-check">
+                <input id="tm-engines-toggle" type="checkbox" checked>
+                <span>Test All 5 Engines (Java BDD, Playwright, Karate, Pytest, Cypress)</span>
+            </label>
+            <div class="header-controls" style="margin-left:auto;">
+                <button id="tm-start-btn" type="button" class="btn btn-primary btn-sm">Run App Test Mode</button>
+                <button id="tm-stop-btn" type="button" class="btn btn-danger btn-sm" disabled>Stop</button>
+            </div>
+        </div>
+
+        <div class="progress-panel" style="margin-bottom:12px;">
+            <div class="progress-header">
+                <strong id="tm-phase-label">Ready — click Run App Test Mode to test Aegis end-to-end</strong>
+                <div class="progress-stats">
+                    <span id="tm-pct-label" class="percent-text">0%</span>
+                    <span id="tm-elapsed-label" class="elapsed-text">00:00</span>
+                </div>
+            </div>
+            <div class="progress-track">
+                <div id="tm-progress-bar" class="progress-fill" style="width:0%;"></div>
+            </div>
+            <div class="progress-counters" style="margin-top:8px;">
+                <span id="tm-count-passed" class="pill pill-green">Passed: 0</span>
+                <span id="tm-count-warned" class="pill pill-amber">Warnings: 0</span>
+                <span id="tm-count-failed" class="pill pill-red">Failed: 0</span>
+                <span id="tm-shadow-port" class="pill pill-muted">Shadow Port: --</span>
+            </div>
+        </div>
+
+        <div id="tm-steps-list" class="tm-steps-list">
+            <div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 10 end-to-end user journeys.</div>
+        </div>
+
+        <div id="tm-shots-section" class="hidden" style="margin-top:12px;">
+            <div class="evidence-section-title">Captured E2E Verification Screenshots</div>
+            <div id="tm-shots-grid" class="tm-shots-grid"></div>
+        </div>
+
+        <details style="margin-top:12px;">
+            <summary style="cursor:pointer; font-size:12px; color:var(--muted); font-weight:600;">Live Test Mode Console Output</summary>
+            <pre id="tm-console-log" class="console-output" style="height:160px; margin-top:6px;">Ready...</pre>
+        </details>
+    </div>
+</div>
+
 <!-- ABOUT AEGIS QA STUDIO MODAL -->
 <div id="about-modal-backdrop" class="cmd-backdrop hidden">
     <div class="cmd-modal about-modal" role="dialog" aria-label="About Aegis QA Studio">
@@ -2374,7 +2474,7 @@ STORY-302: As a shopper..."></textarea>
                 <div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <h2 id="about-app-name" style="margin:0; font-size:19px;">Aegis QA Studio</h2>
-                        <span id="about-version-badge" class="pill pill-indigo">v1226.1</span>
+                        <span id="about-version-badge" class="pill pill-indigo">v1226.2</span>
                     </div>
                     <p id="about-tagline" class="subtitle" style="margin:3px 0 0;">Autonomous Quality Command Center</p>
                     <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">December 2026 &bull; Iteration 1</div>
@@ -2439,7 +2539,7 @@ STORY-302: As a shopper..."></textarea>
             </button>
         </form>
         <div class="aegis-login-footer">
-            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v1226.1</strong></span>
+            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v1226.2</strong></span>
             <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
         </div>
     </div>

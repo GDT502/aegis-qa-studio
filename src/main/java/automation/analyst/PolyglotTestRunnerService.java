@@ -103,7 +103,10 @@ public final class PolyglotTestRunnerService {
                 listSpecs("cypress/e2e", ".cy.js")
         ));
 
-        boolean hasPytest = Files.isExecutable(projectRoot.resolve(".venv/bin/pytest"))
+        Path venvPython = projectRoot.resolve(".venv/bin/python");
+        Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
+        boolean hasPytest = (Files.isExecutable(venvPython) && Files.exists(venvPytest))
+                || Files.isExecutable(venvPytest)
                 || isBinaryOnPath("pytest");
         list.add(new PolyglotEngineInfo(
                 "pytest-playwright",
@@ -329,19 +332,24 @@ public final class PolyglotTestRunnerService {
                     }
                 }
                 case "pytest-playwright" -> {
+                    Path venvPython = projectRoot.resolve(".venv/bin/python");
                     Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-                    String pytestBin = Files.isExecutable(venvPytest)
-                            ? venvPytest.toString() : (isBinaryOnPath("pytest") ? "pytest" : "");
-                    if (pytestBin.isEmpty()) {
+                    List<String> pytestPrefix;
+                    if (Files.isExecutable(venvPython) && Files.exists(venvPytest)) {
+                        pytestPrefix = List.of(venvPython.toString(), "-m", "pytest");
+                    } else if (Files.isExecutable(venvPytest)) {
+                        pytestPrefix = List.of(venvPytest.toString());
+                    } else if (isBinaryOnPath("pytest")) {
+                        pytestPrefix = List.of("pytest");
+                    } else {
                         log("[AEGIS] Pytest not installed yet. Click 'Install Runtime' to bootstrap .venv!");
                         lastExitCode = 127;
                         statusMessage = "Pytest not installed — click Install Runtime first.";
                         return;
                     }
                     junitPath = reportsDir.resolve("pytest-junit.xml");
-                    cmd = new ArrayList<>(List.of(
-                            pytestBin, "--browser", "firefox",
-                            "--junitxml=" + junitPath));
+                    cmd = new ArrayList<>(pytestPrefix);
+                    cmd.addAll(List.of("--browser", "firefox", "--junitxml=" + junitPath));
                     if (specFile != null && !specFile.isBlank()) {
                         cmd.add("pytest-tests/" + sanitizeBasename(specFile));
                     } else {
@@ -391,9 +399,9 @@ public final class PolyglotTestRunnerService {
                 case "cypress-js" -> List.of("/bin/sh", "-c",
                         "npm install && npx cypress install --force && npx cypress verify");
                 case "pytest-playwright" -> List.of("/bin/sh", "-c",
-                        "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
-                                + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
-                                + "&& .venv/bin/playwright install firefox");
+                        "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "
+                                + "&& .venv/bin/python -m pip install -r pytest-tests/requirements.txt "
+                                + "&& .venv/bin/python -m playwright install firefox");
                 default -> throw new IllegalArgumentException("Unknown engine: " + engine);
             };
             log("[AEGIS] Installing " + engine + " runtime...");
@@ -454,9 +462,9 @@ public final class PolyglotTestRunnerService {
         log("[AEGIS SETUP 3/4] Creating Python .venv + installing Pytest & Playwright...");
         statusMessage = "[3/4] Installing Python .venv, Pytest & Playwright...";
         int pyCode = runExternalProcess(List.of("/bin/sh", "-c",
-                "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
-                        + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
-                        + "&& .venv/bin/playwright install firefox"), "");
+                "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "
+                        + "&& .venv/bin/python -m pip install -r pytest-tests/requirements.txt "
+                        + "&& .venv/bin/python -m playwright install firefox"), "");
         if (stopRequested) {
             return;
         }

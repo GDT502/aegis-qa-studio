@@ -73,6 +73,8 @@ public final class TestRunManager {
     private final List<Consumer<RunStatus>> statusListeners = new CopyOnWriteArrayList<>();
 
     private volatile boolean stopRequested;
+    private volatile boolean targetedRerun;
+    private volatile TestRunSummary preRerunSummary;
     private volatile boolean running;
     private Integer lastExitCode;
     private String lastCommand = "";
@@ -144,10 +146,21 @@ public final class TestRunManager {
         statusListeners.remove(listener);
     }
 
+    private volatile long lastNotifyMillis;
+
     private void notifyListeners() {
+        notifyListeners(true);
+    }
+
+    private void notifyListeners(boolean force) {
         if (statusListeners.isEmpty()) {
             return;
         }
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastNotifyMillis) < 250L) {
+            return;
+        }
+        lastNotifyMillis = now;
         RunStatus snapshot = status();
         for (Consumer<RunStatus> listener : statusListeners) {
             try {
@@ -958,28 +971,41 @@ public final class TestRunManager {
                     throw new IllegalStateException(
                             "Cypress runtime not installed yet. Click 'Setup All Engines' first.");
                 }
+                String relSpec = batch.configOrSpecPath().startsWith(projectRoot)
+                        ? projectRoot.relativize(batch.configOrSpecPath()).toString().replace('\\', '/')
+                        : batch.configOrSpecPath().toString();
                 yield List.of(
                         bin.toString(), "run", "--browser", "firefox",
-                        "--spec", batch.configOrSpecPath().toString(),
+                        "--spec", relSpec,
                         "--reporter", "junit",
                         "--reporter-options", "mochaFile=" + batch.junitXmlPath(),
                         "--config", "screenshotsFolder=" + batch.cypressShotsDir()
                 );
             }
             case "pytest-playwright" -> {
-                Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-                if (!Files.isExecutable(venvPytest)) {
-                    throw new IllegalStateException(
-                            "Python Pytest runtime not installed yet. Click 'Setup All Engines' first.");
-                }
-                yield List.of(
-                        venvPytest.toString(), "-v", "--browser", "firefox",
+                List<String> cmd = new ArrayList<>(resolvePytestBaseCommand());
+                cmd.addAll(List.of(
+                        "-v", "--browser", "firefox",
                         "--junitxml=" + batch.junitXmlPath(),
                         batch.configOrSpecPath().toString()
-                );
+                ));
+                yield cmd;
             }
             default -> throw new IllegalArgumentException("Unsupported batch engine: " + batch.engine());
         };
+    }
+
+    private List<String> resolvePytestBaseCommand() {
+        Path venvPython = projectRoot.resolve(".venv/bin/python");
+        Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
+        if (Files.isExecutable(venvPython) && Files.exists(venvPytest)) {
+            return List.of(venvPython.toString(), "-m", "pytest");
+        }
+        if (Files.isExecutable(venvPytest)) {
+            return List.of(venvPytest.toString());
+        }
+        throw new IllegalStateException(
+                "Python Pytest runtime not installed yet. Click 'Setup All Engines' first.");
     }
 
     private synchronized void evaluatePolyglotAutoscaling(boolean simulateSurge) {
@@ -1148,14 +1174,9 @@ public final class TestRunManager {
                 yield cmd;
             }
             case "pytest-playwright" -> {
-                Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-                if (!Files.isExecutable(venvPytest)) {
-                    throw new IllegalStateException(
-                            "Python Pytest runtime not installed yet. Click 'Setup All Engines' first.");
-                }
                 Path junitOut = reportsDir.resolve("pytest-junit.xml");
-                List<String> cmd = new ArrayList<>(List.of(
-                        venvPytest.toString(), "-v", "--browser", "firefox", "--junitxml=" + junitOut));
+                List<String> cmd = new ArrayList<>(resolvePytestBaseCommand());
+                cmd.addAll(List.of("-v", "--browser", "firefox", "--junitxml=" + junitOut));
                 if (useCompiled) {
                     cmd.add("target/aegis-generated/pytest-playwright/test_aegis_compiled.py");
                 } else {
@@ -1282,17 +1303,72 @@ public final class TestRunManager {
         if (failedBatches.isEmpty()) {
             throw new IllegalStateException("Could not match failed scenario names back to feature lines.");
         }
-        return startWithBatches(request, failedBatches, "Re-run Failed Only (" + failedBatches.size() + " batch(es))");
+        return startWithBatches(
+                request, failedBatches, "Re-run Failed Only (" + failedBatches.size() + " batch(es))", true);
+    }
+
+    public synchronized RunStatus startRerunScenarios(
+            RunRequest request,
+            List<String> scenarioNames,
+            String customLabel) {
+        List<String> targets = new ArrayList<>();
+        if (scenarioNames != null) {
+            for (String s : scenarioNames) {
+                if (s != null && !s.isBlank()) {
+                    targets.add(s.trim());
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            for (RunHistoryStore.FlakyScenario f : historyStore.computeInsights().flakyScenarios()) {
+                if (f != null && f.scenarioName() != null && !f.scenarioName().isBlank()) {
+                    targets.add(f.scenarioName());
+                }
+            }
+        }
+        if (targets.isEmpty()) {
+            throw new IllegalStateException("No matching flaky or selected scenarios found to re-run.");
+        }
+        List<WorkBatch> allBatches = scanner.buildExecutionQueue("", true);
+        List<WorkBatch> matched = new ArrayList<>();
+        for (WorkBatch batch : allBatches) {
+            String batchNorm = UnifiedHtmlReportGenerator.normalizeName(batch.label());
+            boolean hit = targets.stream().anyMatch(t -> {
+                String tNorm = UnifiedHtmlReportGenerator.normalizeName(t);
+                return !tNorm.isBlank() && UnifiedHtmlReportGenerator.namesMatch(batchNorm, tNorm);
+            });
+            if (hit) {
+                matched.add(batch);
+            }
+        }
+        if (matched.isEmpty()) {
+            throw new IllegalStateException(
+                    "Could not match selected scenario(s) back to executable feature lines.");
+        }
+        String label = (customLabel == null || customLabel.isBlank())
+                ? "Targeted Flaky Re-run (" + matched.size() + " batch(es))"
+                : customLabel;
+        return startWithBatches(request, matched, label, true);
     }
 
     private synchronized RunStatus startWithBatches(
             RunRequest request,
             List<WorkBatch> batches,
             String customLabel) {
+        return startWithBatches(request, batches, customLabel, false);
+    }
+
+    private synchronized RunStatus startWithBatches(
+            RunRequest request,
+            List<WorkBatch> batches,
+            String customLabel,
+            boolean isTargetedRerun) {
         if (running) {
             throw new IllegalStateException("A test run is already in progress.");
         }
         validateRequest(request);
+        this.targetedRerun = isTargetedRerun;
+        this.preRerunSummary = isTargetedRerun ? readPublishedRunSummary() : null;
 
         expectedScenarios = batches.stream().mapToInt(WorkBatch::scenarioCount).sum();
         queueTotal = batches.size();
@@ -1517,24 +1593,48 @@ public final class TestRunManager {
 
     private void orchestrateRun(RunRequest request, int initialAnalysts) {
         try {
-            cleanPreviousRunArtifacts();
+            cleanPreviousRunArtifacts(targetedRerun);
 
             // Phase 1: Checkstyle, Compile & Export Test Classpath (without deleting target/classes)
-            List<String> prepCmd = List.of(
-                    "mvn",
-                    "--batch-mode",
-                    "test-compile",
-                    "dependency:build-classpath",
-                    "-Dmdep.outputFile=target/test-classpath.txt",
-                    "-DincludeScope=test"
-            );
+            appendLog("[PREP] Compiling test sources & preparing runtime classpath...");
+            notifyListeners(true);
+            String mvnExec = resolveMavenExecutable();
+            Path cpFile = projectRoot.resolve("target/test-classpath.txt");
+            Path pomFile = projectRoot.resolve("pom.xml");
+            boolean cpFresh = Files.isRegularFile(cpFile)
+                    && Files.size(cpFile) > 0
+                    && (!Files.isRegularFile(pomFile)
+                            || Files.getLastModifiedTime(cpFile).compareTo(Files.getLastModifiedTime(pomFile)) >= 0);
+
+            List<String> prepCmd = cpFresh
+                    ? List.of(mvnExec, "--batch-mode", "-o", "test-compile")
+                    : List.of(
+                            mvnExec,
+                            "--batch-mode",
+                            "test-compile",
+                            "dependency:build-classpath",
+                            "-Dmdep.outputFile=target/test-classpath.txt",
+                            "-DincludeScope=test"
+                    );
             int prepCode = runSimpleProcess(prepCmd, "[PREP]");
+            if (!stopRequested && prepCode != 0 && cpFresh) {
+                appendLog("[PREP] Offline quick-compile failed — retrying full Maven compile & classpath export...");
+                notifyListeners(true);
+                prepCmd = List.of(
+                        mvnExec,
+                        "--batch-mode",
+                        "test-compile",
+                        "dependency:build-classpath",
+                        "-Dmdep.outputFile=target/test-classpath.txt",
+                        "-DincludeScope=test"
+                );
+                prepCode = runSimpleProcess(prepCmd, "[PREP]");
+            }
             if (stopRequested || prepCode != 0) {
                 completeRun(stopRequested ? -1 : prepCode);
                 return;
             }
 
-            Path cpFile = projectRoot.resolve("target/test-classpath.txt");
             if (!Files.isRegularFile(cpFile)) {
                 appendLog("[ELASTIC-RUNTIME] Could not read target/test-classpath.txt");
                 completeRun(-1);
@@ -1559,6 +1659,7 @@ public final class TestRunManager {
                         + (initialAnalysts > 1 ? "s" : "") + ")";
                 progressPercent = 28;
             }
+            notifyListeners(true);
 
             for (int i = 1; i <= initialAnalysts; i++) {
                 spawnAnalystWorker(i, false, "Initial full-stack analyst started");
@@ -1598,32 +1699,43 @@ public final class TestRunManager {
                     }
                 }
             }
-            TestRunSummary unified;
+            TestRunSummary executedThisRun;
+            FailureEvidenceStore evStore = new FailureEvidenceStore(projectRoot);
             if (!javaBatchReports.isEmpty()) {
                 ImportedReportSummary mergedJava = mergePolyglotSummaries("Java • BDD", javaBatchReports);
-                unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                executedThisRun = UnifiedHtmlReportGenerator.publishPolyglotReport(
                         projectRoot, "java-bdd", "Java • BDD", activeBaseUrl, mergedJava);
             } else {
                 TestRunSummary javaRaw = scanner.scanTestOutcomes();
                 List<FilmstripService.ScenarioFilmstrip> javaStrips =
                         new FilmstripService(projectRoot).scanFilmstrips();
-                unified = UnifiedHtmlReportGenerator.publishJavaBddReport(
+                executedThisRun = UnifiedHtmlReportGenerator.publishJavaBddReport(
                         projectRoot, activeBaseUrl, javaRaw, javaStrips);
             }
-            if (unified.total() > 0) {
-                expectedScenarios = unified.total();
-                completedScenarios = unified.total();
-                passedScenarios = unified.passed();
-                failedScenarios = unified.failed() + unified.broken();
-                pendingScenarios = unified.pending();
+            if (executedThisRun != null && executedThisRun.total() > 0) {
+                expectedScenarios = executedThisRun.total();
+                completedScenarios = executedThisRun.total();
+                passedScenarios = executedThisRun.passed();
+                failedScenarios = executedThisRun.failed() + executedThisRun.broken();
+                pendingScenarios = executedThisRun.pending();
             }
-            scalingTimeline.add("[" + formatElapsedStamp() + "] Published Unified Aegis Reports: "
-                    + unified.passed() + "/" + unified.total() + " passed ("
-                    + workerStates.size() + " Analyst(s), " + clonesSpawned + " clone(s))");
+            TestRunSummary activeTriageSummary = updateActiveTriageQueue(executedThisRun, targetedRerun, evStore);
+            if (targetedRerun && executedThisRun != null) {
+                int remainingFails = activeTriageSummary == null
+                        ? (executedThisRun.failed() + executedThisRun.broken())
+                        : (activeTriageSummary.failed() + activeTriageSummary.broken());
+                scalingTimeline.add("[" + formatElapsedStamp() + "] Targeted re-run complete: "
+                        + executedThisRun.passed() + "/" + executedThisRun.total()
+                        + " passed (" + remainingFails + " active failure(s) left in Triage)");
+            } else if (executedThisRun != null) {
+                scalingTimeline.add("[" + formatElapsedStamp() + "] Published Unified Aegis Reports: "
+                        + executedThisRun.passed() + "/" + executedThisRun.total() + " passed ("
+                        + workerStates.size() + " Analyst(s), " + clonesSpawned + " clone(s))");
+            }
             appendLog("[AEGIS] Unified Interactive Report & Executive Summary published -> /reports/index.html");
 
             int finalCode = (failedScenarios == 0 && workerProcessFailures.get() == 0) ? 0 : 1;
-            recordRunHistory(request);
+            recordRunHistory(request, executedThisRun);
             completeRun(finalCode);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
@@ -1728,6 +1840,7 @@ public final class TestRunManager {
                 }
                 appendLog("[" + worker.analystId + "] Claimed batch " + batch.id()
                         + " (" + batch.scenarioCount() + " scenario(s)): " + batch.label());
+                notifyListeners(false);
 
                 int exit = executeBatchJvm(worker, batch, activeRequest, activeClasspath);
                 if (exit != 0 && !stopRequested) {
@@ -1763,21 +1876,40 @@ public final class TestRunManager {
         try {
             proc = pb.start();
             activeProcesses.add(proc);
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    processWorkerLine(worker, line);
+            final Process startedProc = proc;
+            Thread readerThread = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(startedProc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        processWorkerLine(worker, line);
+                    }
+                } catch (IOException ignored) {
+                    // Process output stream closed
                 }
+            }, "batch-log-" + worker.analystId + "-" + batch.id());
+            readerThread.setDaemon(true);
+            readerThread.start();
+
+            long timeoutSec = Math.max(90L, batch.scenarioCount() * 45L);
+            boolean finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (!finished) {
+                appendLog("[" + worker.analystId + "] Batch " + batch.id()
+                        + " timed out after " + timeoutSec + "s — terminating stuck browser process.");
+                destroyProcessTree(proc);
+                readerThread.join(2000L);
+                notifyListeners(true);
+                return -1;
             }
-            return proc.waitFor();
+            readerThread.join(3000L);
+            return proc.exitValue();
         } catch (IOException e) {
             appendLog("[" + worker.analystId + "] Failed to run batch " + batch.id() + ": " + e.getMessage());
             return -1;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             if (proc != null) {
-                proc.destroy();
+                destroyProcessTree(proc);
             }
             return -1;
         } finally {
@@ -1796,9 +1928,11 @@ public final class TestRunManager {
             currentScenario = cleanName;
             worker.currentTask = cleanName;
             appendLog("[" + worker.analystId + "] " + line.trim());
+            notifyListeners(false);
         } else if (line.contains("[SELF-HEALING]") || line.contains("[FEATURE-GUARD]")
                 || line.contains("AssertionError") || line.contains("Exception:")) {
             appendLog("[" + worker.analystId + "] " + line);
+            notifyListeners(false);
         } else if (line.contains("|  _/  / _ \\  \\__ \\ \\__ \\")) {
             passedScenarios++;
             completedScenarios++;
@@ -1869,11 +2003,20 @@ public final class TestRunManager {
             while ((line = reader.readLine()) != null) {
                 appendLog(logPrefix + " " + line);
                 updatePrepOrReportProgress(line);
+                notifyListeners(false);
             }
             return proc.waitFor();
         } finally {
             activeProcesses.remove(proc);
         }
+    }
+
+    private String resolveMavenExecutable() {
+        Path mvnw = projectRoot.resolve("mvnw");
+        if (Files.isExecutable(mvnw)) {
+            return mvnw.toAbsolutePath().toString();
+        }
+        return "mvn";
     }
 
     private synchronized void updatePrepOrReportProgress(String line) {
@@ -1910,18 +2053,24 @@ public final class TestRunManager {
     }
 
     private void cleanPreviousRunArtifacts() {
-        Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
-        if (Files.isDirectory(aegisDir)) {
-            try (Stream<Path> walk = Files.walk(aegisDir)) {
-                walk.sorted(Comparator.reverseOrder()).forEach(path -> {
-                    try {
-                        Files.deleteIfExists(path);
-                    } catch (IOException ignored) {
-                        // Best-effort cleanup
-                    }
-                });
-            } catch (IOException ignored) {
-                // Best-effort cleanup
+        cleanPreviousRunArtifacts(false);
+    }
+
+    private void cleanPreviousRunArtifacts(boolean preservePreviousReportAndEvidence) {
+        if (!preservePreviousReportAndEvidence) {
+            Path aegisDir = projectRoot.resolve("target/site/aegis-reports");
+            if (Files.isDirectory(aegisDir)) {
+                try (Stream<Path> walk = Files.walk(aegisDir)) {
+                    walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                        try {
+                            Files.deleteIfExists(path);
+                        } catch (IOException ignored) {
+                            // Best-effort cleanup
+                        }
+                    });
+                } catch (IOException ignored) {
+                    // Best-effort cleanup
+                }
             }
         }
         Path universalDir = projectRoot.resolve("target/universal-reports");
@@ -2278,10 +2427,16 @@ public final class TestRunManager {
     }
 
     private void recordRunHistory(RunRequest request) {
+        recordRunHistory(request, null);
+    }
+
+    private void recordRunHistory(RunRequest request, TestRunSummary scopedSummary) {
         long duration = startedInstant == null
                 ? 0L
                 : Math.max(1L, Duration.between(startedInstant, Instant.now()).toSeconds());
-        TestRunSummary runSummary = scanner.scanTestOutcomes();
+        TestRunSummary runSummary = (scopedSummary != null && scopedSummary.total() > 0)
+                ? scopedSummary
+                : scanner.scanTestOutcomes();
         List<String> failedNames = new ArrayList<>();
         Map<String, String> scenarioMap = new LinkedHashMap<>();
         for (OutcomeSummary o : runSummary.outcomes()) {
@@ -2313,6 +2468,200 @@ public final class TestRunManager {
                 scenarioMap
         );
         historyStore.recordRun(entry);
+    }
+
+    public synchronized boolean dismissActiveFailure(String scenarioName) throws IOException {
+        if (scenarioName == null || scenarioName.isBlank()) {
+            return false;
+        }
+        TestRunSummary current = readActiveTriageSummary();
+        if (current == null || current.outcomes() == null || current.outcomes().isEmpty()) {
+            current = readPublishedRunSummary();
+        }
+        if (current == null || current.outcomes() == null || current.outcomes().isEmpty()) {
+            return false;
+        }
+        String targetNorm = UnifiedHtmlReportGenerator.normalizeName(scenarioName);
+        List<OutcomeSummary> updated = new ArrayList<>();
+        boolean matched = false;
+        for (OutcomeSummary o : current.outcomes()) {
+            String oNorm = UnifiedHtmlReportGenerator.normalizeName(o.name());
+            if (UnifiedHtmlReportGenerator.namesMatch(targetNorm, oNorm) && isFailOutcome(o.result())) {
+                matched = true;
+                updated.add(new OutcomeSummary(
+                        o.name(), o.featureName(), "SUCCESS", o.durationMs(),
+                        "", o.tags(), o.exampleCount()));
+            } else {
+                updated.add(o);
+            }
+        }
+        if (!matched) {
+            return false;
+        }
+        new FailureEvidenceStore(projectRoot).deleteForScenario(scenarioName);
+        TestRunSummary rebuilt = recomputeSummary(current, updated);
+        writeActiveTriageSummary(rebuilt);
+        return true;
+    }
+
+    private TestRunSummary updateActiveTriageQueue(
+            TestRunSummary executedThisRun,
+            boolean isTargeted,
+            FailureEvidenceStore evStore) {
+        if (executedThisRun == null) {
+            return null;
+        }
+        TestRunSummary prev = isTargeted ? readActiveTriageSummary() : null;
+        if (prev == null && isTargeted) {
+            prev = preRerunSummary;
+        }
+        TestRunSummary next = isTargeted && prev != null
+                ? mergeTargetedOutcomes(prev, executedThisRun, evStore)
+                : executedThisRun;
+        writeActiveTriageSummary(next);
+        return next;
+    }
+
+    private Path activeTriageFile() {
+        return projectRoot.resolve(".analyst-data/active-triage.json");
+    }
+
+    private TestRunSummary readActiveTriageSummary() {
+        Path file = activeTriageFile();
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            return GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), TestRunSummary.class);
+        } catch (IOException | JsonParseException ignored) {
+            return null;
+        }
+    }
+
+    private void writeActiveTriageSummary(TestRunSummary summary) {
+        if (summary == null) {
+            return;
+        }
+        Path file = activeTriageFile();
+        try {
+            Files.createDirectories(file.getParent());
+            Path tmp = file.resolveSibling("active-triage.json.tmp");
+            Files.writeString(tmp, GSON.toJson(summary) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) {
+            // Non-fatal triage queue persistence
+        }
+    }
+
+    static TestRunSummary mergeTargetedOutcomes(
+            TestRunSummary previous,
+            TestRunSummary fresh,
+            FailureEvidenceStore evidenceStore) {
+        if (previous == null || previous.outcomes() == null || previous.outcomes().isEmpty()) {
+            return fresh;
+        }
+        if (fresh == null || fresh.outcomes() == null || fresh.outcomes().isEmpty()) {
+            return previous;
+        }
+        List<OutcomeSummary> merged = new ArrayList<>();
+        for (OutcomeSummary prevOut : previous.outcomes()) {
+            if (!isInternalSelfTestOutcome(prevOut)) {
+                merged.add(prevOut);
+            }
+        }
+        for (OutcomeSummary freshOut : fresh.outcomes()) {
+            String fNorm = UnifiedHtmlReportGenerator.normalizeName(freshOut.name());
+            boolean freshPassed = "SUCCESS".equalsIgnoreCase(freshOut.result());
+            if (freshPassed && evidenceStore != null) {
+                evidenceStore.deleteForScenario(freshOut.name());
+            }
+            int replaceIdx = -1;
+            for (int i = 0; i < merged.size(); i++) {
+                String pNorm = UnifiedHtmlReportGenerator.normalizeName(merged.get(i).name());
+                if (UnifiedHtmlReportGenerator.namesMatch(pNorm, fNorm)) {
+                    replaceIdx = i;
+                    break;
+                }
+            }
+            if (replaceIdx >= 0) {
+                merged.set(replaceIdx, freshOut);
+            } else {
+                merged.add(freshOut);
+            }
+        }
+        return recomputeSummary(previous, merged);
+    }
+
+    private static TestRunSummary buildSummaryFromImported(
+            ImportedReportSummary imported,
+            String engineLabel,
+            String targetUrl) {
+        List<OutcomeSummary> outcomes = new ArrayList<>();
+        if (imported != null && imported.cases() != null) {
+            for (UniversalReportImporter.ImportedTestCase tc : imported.cases()) {
+                String res = "PASSED".equalsIgnoreCase(tc.status())
+                        ? "SUCCESS" : ("FAILED".equalsIgnoreCase(tc.status()) ? "FAILURE" : "PENDING");
+                long durMs = Math.max(1L, Math.round(tc.durationSeconds() * 1000.0));
+                outcomes.add(new OutcomeSummary(
+                        tc.name(), tc.suite(), res, durMs,
+                        tc.failureMessage() == null ? "" : tc.failureMessage(),
+                        List.of(), 1));
+            }
+        }
+        return recomputeSummary(
+                new TestRunSummary(0, 0, 0, 0, 0, true, true, List.of(),
+                        engineLabel, targetUrl, Instant.now().toString()),
+                outcomes);
+    }
+
+    private static TestRunSummary recomputeSummary(TestRunSummary template, List<OutcomeSummary> outcomes) {
+        int passed = 0;
+        int failed = 0;
+        int pending = 0;
+        for (OutcomeSummary o : outcomes) {
+            if ("SUCCESS".equalsIgnoreCase(o.result())) {
+                passed++;
+            } else if (isFailOutcome(o.result())) {
+                failed++;
+            } else {
+                pending++;
+            }
+        }
+        int total = passed + failed + pending;
+        return new TestRunSummary(
+                total, passed, failed, 0, pending, true, true, outcomes,
+                template.engine(), template.targetUrl(), Instant.now().toString());
+    }
+
+    private static boolean isFailOutcome(String result) {
+        if (result == null) {
+            return false;
+        }
+        String u = result.trim().toUpperCase(Locale.ROOT);
+        return "FAILURE".equals(u) || "FAILED".equals(u) || "ERROR".equals(u) || "COMPROMISED".equals(u);
+    }
+
+    private static boolean isInternalSelfTestOutcome(OutcomeSummary outcome) {
+        if (outcome == null) {
+            return false;
+        }
+        String name = outcome.name() == null ? "" : outcome.name().toLowerCase(Locale.ROOT);
+        String feat = outcome.featureName() == null ? "" : outcome.featureName().toLowerCase(Locale.ROOT);
+        return feat.contains("studio_live_browser")
+                || name.contains("aegis studio live browser self-test");
+    }
+
+    private TestRunSummary readPublishedRunSummary() {
+        Path summaryFile = projectRoot.resolve("target/site/aegis-reports")
+                .resolve(UnifiedHtmlReportGenerator.POLYGLOT_SUMMARY_JSON);
+        if (!Files.isRegularFile(summaryFile)) {
+            return null;
+        }
+        try {
+            return GSON.fromJson(Files.readString(summaryFile, StandardCharsets.UTF_8), TestRunSummary.class);
+        } catch (IOException | JsonParseException ignored) {
+            return null;
+        }
     }
 
     private synchronized void completeRun(int exitCode) {

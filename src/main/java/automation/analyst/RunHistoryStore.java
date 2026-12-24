@@ -10,24 +10,32 @@ import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 public final class RunHistoryStore {
 
     private static final int MAX_HISTORY_ENTRIES = 50;
+    private static final int RECENT_TREND_WINDOW = 8;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
     private static final Type LIST_TYPE = new TypeToken<List<RunHistoryEntry>>() {
     }.getType();
+    private static final Type QUARANTINE_MAP_TYPE = new TypeToken<Map<String, QuarantineRecord>>() {
+    }.getType();
 
     private final Path historyFile;
+    private final Path quarantineFile;
 
     public RunHistoryStore(Path projectRoot) {
-        this.historyFile = projectRoot.toAbsolutePath().normalize()
-                .resolve(".analyst-data/run-history.json");
+        Path normalized = projectRoot.toAbsolutePath().normalize();
+        this.historyFile = normalized.resolve(".analyst-data/run-history.json");
+        this.quarantineFile = normalized.resolve(".analyst-data/quarantine.json");
     }
 
     public record RunHistoryEntry(
@@ -47,11 +55,45 @@ public final class RunHistoryStore {
             Map<String, String> scenarioResults) {
     }
 
+    public record QuarantineRecord(
+            String scenarioName,
+            String reason,
+            String quarantinedAt) {
+    }
+
     public record FlakyScenario(
             String scenarioName,
             int passes,
             int failures,
-            String lastStatus) {
+            String lastStatus,
+            double passRatePercent,
+            int flipCount,
+            int flakinessScore,
+            List<String> recentTrend,
+            boolean quarantined,
+            String quarantineReason) {
+
+        public FlakyScenario(String scenarioName, int passes, int failures, String lastStatus) {
+            this(scenarioName, passes, failures, lastStatus,
+                    (passes + failures) > 0 ? Math.round((passes * 1000.0) / (passes + failures)) / 10.0 : 0.0,
+                    0, 0, List.of(), false, "");
+        }
+    }
+
+    public record ScenarioStability(
+            String scenarioName,
+            int passes,
+            int failures,
+            int totalRuns,
+            double passRatePercent,
+            int flipCount,
+            int flakinessScore,
+            String classification,
+            String lastStatus,
+            List<String> recentTrend,
+            boolean quarantined,
+            String quarantineReason,
+            String quarantinedAt) {
     }
 
     public record SpeedBenchmark(
@@ -67,7 +109,21 @@ public final class RunHistoryStore {
             List<RunHistoryEntry> runs,
             List<FlakyScenario> flakyScenarios,
             List<String> latestFailedScenarios,
-            SpeedBenchmark speedBenchmark) {
+            SpeedBenchmark speedBenchmark,
+            List<ScenarioStability> scenarioStability,
+            double suiteStabilityScore,
+            int flakyCount,
+            int chronicFailureCount,
+            int quarantinedCount) {
+
+        public HistoryInsights(
+                List<RunHistoryEntry> runs,
+                List<FlakyScenario> flakyScenarios,
+                List<String> latestFailedScenarios,
+                SpeedBenchmark speedBenchmark) {
+            this(runs, flakyScenarios, latestFailedScenarios, speedBenchmark,
+                    List.of(), 100.0, flakyScenarios == null ? 0 : flakyScenarios.size(), 0, 0);
+        }
     }
 
     public synchronized void recordRun(RunHistoryEntry entry) {
@@ -79,14 +135,7 @@ public final class RunHistoryStore {
         while (entries.size() > MAX_HISTORY_ENTRIES) {
             entries.remove(0);
         }
-        try {
-            Files.createDirectories(historyFile.getParent());
-            Path tmp = historyFile.resolveSibling(historyFile.getFileName() + ".tmp");
-            Files.writeString(tmp, GSON.toJson(entries) + System.lineSeparator(), StandardCharsets.UTF_8);
-            Files.move(tmp, historyFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException ignored) {
-            // Non-fatal history persistence error
-        }
+        writeJsonAtomically(historyFile, entries);
     }
 
     public synchronized List<RunHistoryEntry> loadRuns() {
@@ -103,16 +152,109 @@ public final class RunHistoryStore {
         }
     }
 
+    public synchronized Map<String, QuarantineRecord> loadQuarantined() {
+        if (!Files.isRegularFile(quarantineFile)) {
+            return Map.of();
+        }
+        try {
+            String raw = Files.readString(quarantineFile, StandardCharsets.UTF_8);
+            Map<String, QuarantineRecord> parsed = GSON.fromJson(raw, QUARANTINE_MAP_TYPE);
+            if (parsed == null) {
+                return Map.of();
+            }
+            Map<String, QuarantineRecord> clean = new LinkedHashMap<>();
+            for (Map.Entry<String, QuarantineRecord> e : parsed.entrySet()) {
+                if (e.getKey() != null && !e.getKey().isBlank() && e.getValue() != null) {
+                    clean.put(e.getKey(), e.getValue());
+                }
+            }
+            return clean;
+        } catch (IOException | JsonParseException ignored) {
+            return Map.of();
+        }
+    }
+
+    public synchronized HistoryInsights setQuarantined(
+            String scenarioName,
+            boolean quarantined,
+            String reason) {
+        if (scenarioName == null || scenarioName.isBlank()) {
+            throw new IllegalArgumentException("Scenario name is required for quarantine action.");
+        }
+        String cleanedName = scenarioName.trim();
+        String key = normalizeKey(cleanedName);
+        Map<String, QuarantineRecord> current = new LinkedHashMap<>(loadQuarantined());
+        if (quarantined) {
+            String cleanReason = (reason == null || reason.isBlank())
+                    ? "Quarantined for flakiness investigation"
+                    : reason.trim();
+            if (cleanReason.length() > 240) {
+                cleanReason = cleanReason.substring(0, 240);
+            }
+            current.put(key, new QuarantineRecord(cleanedName, cleanReason, Instant.now().toString()));
+        } else {
+            current.remove(key);
+            current.entrySet().removeIf(e -> cleanedName.equalsIgnoreCase(e.getValue().scenarioName()));
+        }
+        writeJsonAtomically(quarantineFile, current);
+        return computeInsights();
+    }
+
     public synchronized HistoryInsights computeInsights() {
         List<RunHistoryEntry> runs = loadRuns();
-        List<FlakyScenario> flaky = detectFlakyScenarios(runs);
+        Map<String, QuarantineRecord> quarantinedMap = loadQuarantined();
+        List<ScenarioStability> stability = computeScenarioStability(runs, quarantinedMap);
+
+        List<FlakyScenario> flaky = new ArrayList<>();
+        int flakyCount = 0;
+        int chronicFailCount = 0;
+        int stableCount = 0;
+
+        for (ScenarioStability s : stability) {
+            if ("FLAKY".equals(s.classification()) || "RECOVERED".equals(s.classification())) {
+                flaky.add(new FlakyScenario(
+                        s.scenarioName(),
+                        s.passes(),
+                        s.failures(),
+                        s.lastStatus(),
+                        s.passRatePercent(),
+                        s.flipCount(),
+                        s.flakinessScore(),
+                        s.recentTrend(),
+                        s.quarantined(),
+                        s.quarantineReason()
+                ));
+            }
+            if ("FLAKY".equals(s.classification())) {
+                flakyCount++;
+            } else if ("CHRONIC_FAIL".equals(s.classification())) {
+                chronicFailCount++;
+            } else if ("STABLE".equals(s.classification()) || "RECOVERED".equals(s.classification())) {
+                stableCount++;
+            }
+        }
+
+        double suiteScore = stability.isEmpty()
+                ? 100.0
+                : round1((stableCount * 100.0) / stability.size());
+
         List<String> latestFailed = runs.isEmpty()
                 ? List.of()
                 : (runs.get(runs.size() - 1).failedScenarios() == null
                         ? List.of()
                         : runs.get(runs.size() - 1).failedScenarios());
         SpeedBenchmark benchmark = computeSpeedBenchmark(runs);
-        return new HistoryInsights(runs, flaky, latestFailed, benchmark);
+        return new HistoryInsights(
+                runs,
+                flaky,
+                latestFailed,
+                benchmark,
+                stability,
+                suiteScore,
+                flakyCount,
+                chronicFailCount,
+                quarantinedMap.size()
+        );
     }
 
     public static RunHistoryEntry createEntry(
@@ -147,39 +289,156 @@ public final class RunHistoryStore {
         );
     }
 
-    private static List<FlakyScenario> detectFlakyScenarios(List<RunHistoryEntry> runs) {
-        Map<String, int[]> counts = new LinkedHashMap<>();
-        Map<String, String> lastStatus = new LinkedHashMap<>();
+    private static List<ScenarioStability> computeScenarioStability(
+            List<RunHistoryEntry> runs,
+            Map<String, QuarantineRecord> quarantinedMap) {
+        Map<String, String> displayNames = new LinkedHashMap<>();
+        Map<String, List<String>> timelineByKey = new LinkedHashMap<>();
+
         for (RunHistoryEntry run : runs) {
             if (run.scenarioResults() == null) {
                 continue;
             }
             for (Map.Entry<String, String> e : run.scenarioResults().entrySet()) {
-                String scenario = e.getKey();
-                String status = e.getValue();
-                int[] pf = counts.computeIfAbsent(scenario, k -> new int[2]);
-                if ("SUCCESS".equalsIgnoreCase(status)) {
-                    pf[0]++;
-                } else if ("FAILURE".equalsIgnoreCase(status) || "ERROR".equalsIgnoreCase(status)) {
-                    pf[1]++;
+                String rawName = e.getKey();
+                String status = normalizeStatus(e.getValue());
+                if (rawName == null || rawName.isBlank() || status == null) {
+                    continue;
                 }
-                lastStatus.put(scenario, status);
+                String key = normalizeKey(rawName);
+                displayNames.put(key, rawName);
+                timelineByKey.computeIfAbsent(key, k -> new ArrayList<>()).add(status);
             }
         }
-        List<FlakyScenario> flaky = new ArrayList<>();
-        for (Map.Entry<String, int[]> e : counts.entrySet()) {
-            int passes = e.getValue()[0];
-            int fails = e.getValue()[1];
-            if (passes > 0 && fails > 0) {
-                flaky.add(new FlakyScenario(
-                        e.getKey(),
-                        passes,
-                        fails,
-                        lastStatus.getOrDefault(e.getKey(), "UNKNOWN")
-                ));
-            }
+
+        // Ensure manually quarantined scenarios with no runs yet still appear
+        for (Map.Entry<String, QuarantineRecord> q : quarantinedMap.entrySet()) {
+            displayNames.putIfAbsent(q.getKey(), q.getValue().scenarioName());
+            timelineByKey.putIfAbsent(q.getKey(), new ArrayList<>());
         }
-        return flaky;
+
+        List<ScenarioStability> results = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : timelineByKey.entrySet()) {
+            String key = entry.getKey();
+            String name = displayNames.getOrDefault(key, key);
+            List<String> timeline = entry.getValue();
+
+            int passes = 0;
+            int failures = 0;
+            int flips = 0;
+            int trailingPasses = 0;
+            String prev = null;
+            for (String st : timeline) {
+                if ("SUCCESS".equals(st)) {
+                    passes++;
+                    trailingPasses++;
+                } else {
+                    failures++;
+                    trailingPasses = 0;
+                }
+                if (prev != null && !prev.equals(st)) {
+                    flips++;
+                }
+                prev = st;
+            }
+
+            int total = passes + failures;
+            double passRate = total > 0 ? round1((passes * 100.0) / total) : 0.0;
+            int flakinessScore = 0;
+            if (passes > 0 && failures > 0 && total > 1) {
+                double flipRatio = (double) flips / (total - 1);
+                double balance = (double) Math.min(passes, failures) / total;
+                flakinessScore = (int) Math.min(100, Math.round(flipRatio * 75.0 + balance * 50.0));
+            }
+
+            String classification;
+            if (passes > 0 && failures > 0) {
+                classification = trailingPasses >= 3 ? "RECOVERED" : "FLAKY";
+            } else if (passes == 0 && failures >= 2) {
+                classification = "CHRONIC_FAIL";
+            } else if (passes == 0 && failures == 1) {
+                classification = "NEW_FAILURE";
+            } else {
+                classification = "STABLE";
+            }
+
+            String lastStatus = timeline.isEmpty() ? "UNKNOWN" : timeline.get(timeline.size() - 1);
+            int startIdx = Math.max(0, timeline.size() - RECENT_TREND_WINDOW);
+            List<String> recentTrend = List.copyOf(timeline.subList(startIdx, timeline.size()));
+
+            QuarantineRecord qr = quarantinedMap.get(key);
+            results.add(new ScenarioStability(
+                    name,
+                    passes,
+                    failures,
+                    total,
+                    passRate,
+                    flips,
+                    flakinessScore,
+                    classification,
+                    lastStatus,
+                    recentTrend,
+                    qr != null,
+                    qr == null ? "" : qr.reason(),
+                    qr == null ? "" : qr.quarantinedAt()
+            ));
+        }
+
+        results.sort(Comparator
+                .comparingInt((ScenarioStability s) -> classificationRank(s.classification(), s.quarantined()))
+                .thenComparing(Comparator.comparingInt(ScenarioStability::flakinessScore).reversed())
+                .thenComparing(Comparator.comparingInt(ScenarioStability::failures).reversed())
+                .thenComparing(ScenarioStability::scenarioName, String.CASE_INSENSITIVE_ORDER));
+        return results;
+    }
+
+    private static int classificationRank(String cls, boolean quarantined) {
+        if ("FLAKY".equals(cls)) {
+            return 0;
+        }
+        if ("CHRONIC_FAIL".equals(cls)) {
+            return 1;
+        }
+        if ("NEW_FAILURE".equals(cls)) {
+            return 2;
+        }
+        if (quarantined) {
+            return 3;
+        }
+        if ("RECOVERED".equals(cls)) {
+            return 4;
+        }
+        return 5;
+    }
+
+    private static String normalizeStatus(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if ("SUCCESS".equals(upper) || "PASSED".equals(upper)) {
+            return "SUCCESS";
+        }
+        if ("FAILURE".equals(upper) || "FAILED".equals(upper)
+                || "ERROR".equals(upper) || "COMPROMISED".equals(upper)) {
+            return "FAILURE";
+        }
+        return null;
+    }
+
+    private static String normalizeKey(String name) {
+        return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static void writeJsonAtomically(Path file, Object data) {
+        try {
+            Files.createDirectories(file.getParent());
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(data) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) {
+            // Non-fatal persistence error
+        }
     }
 
     private static SpeedBenchmark computeSpeedBenchmark(List<RunHistoryEntry> runs) {
@@ -225,6 +484,10 @@ public final class RunHistoryStore {
         }
 
         return new SpeedBenchmark(singleRuns, avgSingle, multiRuns, avgMulti, speedupPct, summary);
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
     }
 
     private static double round2(double value) {

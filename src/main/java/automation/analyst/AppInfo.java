@@ -16,9 +16,9 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** MMYY.<iteration> format: 1226.1 = December 2026, Iteration 1. */
-    public static final String VERSION = "1226.1";
-    public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 1";
+    /** MMYY.<iteration> format: 1226.2 = December 2026, Iteration 2. */
+    public static final String VERSION = "1226.2";
+    public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 2";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
     private AppInfo() {
@@ -126,6 +126,7 @@ public final class AppInfo {
                         "4-Tier Self-Healing Locators & Auto-Patcher",
                         "Synthetic Test Data Lineage Graph",
                         "Self-Test Lite (Startup) & Full Codebase Hardening Audit",
+                        "Failure Evidence (Console + Network Capture) & Flaky Triage",
                         "Unified Interactive HTML Reports, Filmstrips & RTM Hub"
                 )
         );

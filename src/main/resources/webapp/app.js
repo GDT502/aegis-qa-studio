@@ -90,6 +90,18 @@ let filmstripTimer = null;
 let runPollTimer = null;
 let runEventSource = null;
 let wasRunning = false;
+let lastRefreshedRunFinishedAt = "";
+
+async function maybeRefreshAfterRunComplete(status) {
+    if (!status || status.running) {
+        return;
+    }
+    const finishKey = status.finishedAt || `${status.startedAt || ""}:${status.exitCode ?? ""}`;
+    if (finishKey && finishKey !== lastRefreshedRunFinishedAt) {
+        lastRefreshedRunFinishedAt = finishKey;
+        await refreshAllReportingViews();
+    }
+}
 
 const SAMPLE_BACKLOG = `STORY-301: As a shopper I want to filter products by price under $20
 Acceptance Criteria:
@@ -230,7 +242,7 @@ function updateHeaderAndMetrics(data) {
             repBadge.textContent = (run.failed + run.broken) > 0
                 ? `${run.failed + run.broken} fail` : `${pct}%`;
             repBadge.className = "nav-badge "
-                + ((run.failed + run.broken) > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+                + ((run.failed + run.broken) > 0 ? "nav-badge-red" : "nav-badge-cyan");
         }
     } else {
         $("metric-run").textContent = "Idle";
@@ -239,12 +251,13 @@ function updateHeaderAndMetrics(data) {
             repBadge.className = "nav-badge";
         }
     }
-    const healCount = (data.healingEvents || []).length;
-    $("metric-healing").textContent = healCount;
+    const allHeals = data.healingEvents || [];
+    const pendingHeals = allHeals.filter(e => !e.patched).length;
+    $("metric-healing").textContent = pendingHeals;
     const healBadge = $("nav-badge-healing");
     if (healBadge) {
-        healBadge.textContent = healCount;
-        healBadge.classList.toggle("hidden", healCount === 0);
+        healBadge.textContent = pendingHeals;
+        healBadge.classList.toggle("hidden", pendingHeals === 0);
     }
 
     $("link-interactive-report").classList.toggle("hidden", !run.interactiveReportAvailable);
@@ -391,26 +404,30 @@ function renderTagSelectors(tags) {
 
 function renderHealingTable(events) {
     const container = $("healing-table-container");
+    const previewPanel = $("patch-preview-panel");
     if (!events.length) {
-        container.innerHTML = `<div class="empty-state">No self-healing events recorded yet. Run the <code>@self-healing</code> tag in the Test Runner tab to see live locator recovery here.</div>`;
+        if (previewPanel) {
+            previewPanel.classList.add("hidden");
+            previewPanel.innerHTML = "";
+        }
+        container.innerHTML = `<div class="empty-state">No UI locator drift detected in the latest run. Real backend, auth, JS, or assertion failures appear in <strong>Failure Triage</strong> below and are intentionally not auto-healed.</div>`;
         return;
     }
 
     const rows = events.map((e, idx) => {
         const badgeClass = e.strategy === "GEMINI_AI" ? "pill-indigo"
             : e.strategy === "FALLBACK_LOCATOR" ? "pill-green" : "pill-amber";
+        const actionCell = e.patched
+            ? `<span class="pill pill-green" title="${escapeHtml((e.patchedFile || "Patched") + (e.patchedLine ? ":" + e.patchedLine : ""))}">&#10003; Fixed</span>`
+            : `<button type="button" class="chip preview-fix-btn" data-heal-idx="${idx}">Preview &amp; Fix Code</button>`;
         return `
-            <tr>
+            <tr class="${e.patched ? "healing-row-fixed" : ""}">
                 <td><strong>${escapeHtml(e.targetName)}</strong></td>
                 <td><code>${escapeHtml(e.failedLocator)}</code></td>
                 <td><code>${escapeHtml(e.healedLocator)}</code></td>
                 <td><span class="pill ${badgeClass}">${escapeHtml(e.strategy)}</span></td>
                 <td>${Math.round(e.confidence * 100)}%</td>
-                <td>
-                    <button type="button" class="chip preview-fix-btn" data-heal-idx="${idx}">
-                        Preview &amp; Fix Code
-                    </button>
-                </td>
+                <td>${actionCell}</td>
             </tr>
         `;
     }).join("");
@@ -462,7 +479,8 @@ async function handlePreviewLocatorFix(evt) {
                 <strong>Patch Preview: ${escapeHtml(preview.relativePath)}:${preview.lineNumber}</strong>
                 <div class="header-controls">
                     <button type="button" id="copy-commit-msg-btn" class="chip">Copy Commit Message</button>
-                    <button type="button" id="apply-locator-fix-btn" class="btn btn-success">Apply Fix to Code</button>
+                    <button type="button" id="apply-locator-fix-btn" class="btn btn-success btn-sm">Apply Fix</button>
+                    <button type="button" id="apply-and-rerun-fix-btn" class="btn btn-primary btn-sm">Apply Fix &amp; Re-run</button>
                 </div>
             </div>
             <p class="subtitle">${escapeHtml(preview.note)}</p>
@@ -488,8 +506,31 @@ async function handlePreviewLocatorFix(evt) {
                 });
                 showToast(res.message);
                 panel.classList.add("hidden");
+                await loadWorkspace();
             } catch (err) {
                 showToast("Could not apply patch: " + err.message, true);
+            }
+        });
+        $("apply-and-rerun-fix-btn").addEventListener("click", async () => {
+            try {
+                const res = await fetchJson("/api/healing/apply-fix", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        targetName: evt.targetName,
+                        failedLocator: evt.failedLocator,
+                        healedLocator: evt.healedLocator
+                    })
+                });
+                showToast(res.message + " Re-running @self_healing verification...");
+                panel.classList.add("hidden");
+                await loadWorkspace();
+                if ($("run-tags")) {
+                    $("run-tags").value = "@self_healing";
+                }
+                switchTab("tab-runner");
+                await handleStartRun();
+            } catch (err) {
+                showToast("Could not apply patch & re-run: " + err.message, true);
             }
         });
     } catch (err) {
@@ -696,7 +737,7 @@ async function handleAutopilotRun(overrideOpts = null) {
         if (res.runStatus) {
             wasRunning = !!res.runStatus.running;
             renderRunStatus(res.runStatus);
-            if (res.runStatus.running && !runEventSource) {
+            if (res.runStatus.running) {
                 startPollingRun();
             }
         }
@@ -878,7 +919,7 @@ async function handleStartRun(event) {
         if (window.AegisTestDataGraph) {
             window.AegisTestDataGraph.refresh();
         }
-        if (!runEventSource) {
+        if (status.running) {
             startPollingRun();
         }
     } catch (err) {
@@ -937,22 +978,41 @@ async function handleStopRun() {
     }
 }
 
+let runPollFailures = 0;
+
 function startPollingRun() {
     if (runPollTimer) {
-        clearInterval(runPollTimer);
+        return;
     }
+    runPollFailures = 0;
     runPollTimer = setInterval(async () => {
         try {
             const status = await fetchJson("/api/runs/status");
-            renderRunStatus(status);
+            runPollFailures = 0;
+            const finishedNow = wasRunning && !status.running;
+            wasRunning = !!status.running;
+            try {
+                renderRunStatus(status);
+            } catch (renderErr) {
+                // Keep polling even if a sub-widget throws while rendering
+            }
             if (!status.running) {
                 clearInterval(runPollTimer);
                 runPollTimer = null;
-                await refreshAllReportingViews();
+                if (finishedNow) {
+                    lastRefreshedRunFinishedAt = status.finishedAt
+                        || `${status.startedAt || ""}:${status.exitCode ?? ""}`;
+                    await refreshAllReportingViews();
+                } else {
+                    await maybeRefreshAfterRunComplete(status);
+                }
             }
         } catch (err) {
-            clearInterval(runPollTimer);
-            runPollTimer = null;
+            runPollFailures++;
+            if (runPollFailures >= 20) {
+                clearInterval(runPollTimer);
+                runPollTimer = null;
+            }
         }
     }, 900);
 }
@@ -1127,6 +1187,7 @@ async function handleRerunFailed() {
             })
         });
         document.querySelector('.tab[data-tab="runner"]').click();
+        wasRunning = !!status.running;
         renderRunStatus(status);
         startPollingRun();
         showToast("Re-running failed scenarios only!");
@@ -1135,11 +1196,13 @@ async function handleRerunFailed() {
     }
 }
 
+let activeFlakyFilter = "issues";
+
 async function loadInsights() {
     try {
         const data = await fetchJson("/api/insights");
         latestInsightsData = data;
-        renderFailureDebugger(data.failures || []);
+        renderFailureDebugger(data.failures || [], data.evidence || []);
         renderHistoryInsights(data.history || {});
         renderQualityGates(data.quality || {});
         if (window.AegisNodeCanvas) {
@@ -1151,35 +1214,205 @@ async function loadInsights() {
     }
 }
 
-function renderFailureDebugger(failures) {
+async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
+    let reason = "";
+    if (!currentlyQuarantined) {
+        reason = window.prompt(
+            `Quarantine "${scenarioName}"?\nOptional reason (e.g. investigating checkout timing flake):`,
+            "Investigating intermittent failure"
+        );
+        if (reason === null) {
+            return;
+        }
+    }
+    try {
+        const res = await fetchJson("/api/triage/quarantine", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                scenarioName,
+                quarantined: !currentlyQuarantined,
+                reason
+            })
+        });
+        renderFailureDebugger(res.failures || [], (latestInsightsData && latestInsightsData.evidence) || []);
+        renderHistoryInsights(res.history || {});
+        showToast(!currentlyQuarantined
+            ? `Quarantined "${scenarioName}".`
+            : `Released "${scenarioName}" from quarantine.`);
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+async function handleRerunScenarios(scenarioNames, toastLabel) {
+    try {
+        const status = await fetchJson("/api/runs/rerun-scenarios", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                scenarioNames: Array.isArray(scenarioNames) ? scenarioNames : [],
+                browser: $("run-browser") ? $("run-browser").value : "firefox",
+                viewport: $("run-viewport") ? $("run-viewport").value : "desktop"
+            })
+        });
+        switchTab("runner");
+        wasRunning = !!status.running;
+        renderRunStatus(status);
+        startPollingRun();
+        showToast(toastLabel || "Re-running targeted scenarios!");
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function stabilityPillHtml(status, quarantined) {
+    const parts = [];
+    if (status === "FLAKY") {
+        parts.push(`<span class="pill pill-amber">FLAKY</span>`);
+    } else if (status === "CHRONIC_FAIL") {
+        parts.push(`<span class="pill pill-red">CHRONIC FAIL</span>`);
+    } else if (status === "RECOVERED") {
+        parts.push(`<span class="pill pill-green">RECOVERED</span>`);
+    } else if (status === "NEW_FAILURE") {
+        parts.push(`<span class="pill pill-indigo">NEW FAILURE</span>`);
+    }
+    if (quarantined) {
+        parts.push(`<span class="pill pill-indigo">QUARANTINED</span>`);
+    }
+    return parts.join(" ");
+}
+
+function isAutoHealableFailure(f) {
+    const cat = String((f && f.rootCauseCategory) || "").toLowerCase();
+    return cat.includes("locator") || cat.includes("ui drift");
+}
+
+async function dismissFailureItem(scenarioName) {
+    try {
+        const res = await fetchJson("/api/triage/dismiss", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scenarioName })
+        });
+        renderFailureDebugger(res.failures || [], res.evidence || []);
+        if (res.remainingFailures === 0) {
+            showToast("All active failures cleared!");
+        } else {
+            showToast(`Marked "${scenarioName}" resolved — ${res.remainingFailures} failure(s) remaining.`);
+        }
+        await loadWorkspace();
+    } catch (err) {
+        showToast(err.message, true);
+    }
+}
+
+function renderFailureDebugger(failures, evidenceList) {
     const el = $("failure-debugger-container");
+    if ($("evidence-count-badge")) {
+        const failCount = Array.isArray(failures) ? failures.length : 0;
+        const evCount = Array.isArray(evidenceList) ? evidenceList.length : 0;
+        if (failCount === 0) {
+            $("evidence-count-badge").textContent = "All clear (0 active failures)";
+            $("evidence-count-badge").className = "pill pill-green";
+        } else {
+            $("evidence-count-badge").textContent = `${failCount} active failure${failCount === 1 ? "" : "s"} \u2022 ${evCount} evidence`;
+            $("evidence-count-badge").className = "pill pill-red";
+        }
+    }
     if (!el) {
         return;
     }
     if (!failures.length) {
-        el.innerHTML = `<div class="empty-state">Zero failed scenarios in the latest run! When a test fails, its screenshot, root-cause diagnosis, and ready-to-copy Jira/GitHub bug ticket appear here.</div>`;
+        el.innerHTML = `<div class="empty-state" style="border-color:rgba(16,185,129,0.4);"><strong>All clear — 0 active failures!</strong> Every failure has been fixed and verified (or dismissed). When a new failure occurs, its console errors, failed network calls, screenshot, and bug ticket appear here.</div>`;
         return;
     }
     el.innerHTML = "";
+    const appDefects = failures.filter(f => !isAutoHealableFailure(f)).length;
+    const locatorDrifts = failures.length - appDefects;
+    if (appDefects > 0) {
+        const banner = document.createElement("div");
+        banner.className = "triage-scope-banner";
+        banner.innerHTML = `
+            <div><strong>Why didn&rsquo;t Self-Healing repair ${appDefects === 1 ? "this failure" : `these ${appDefects} failures`}?</strong></div>
+            <div>Self-Healing only repairs drifted UI selectors${locatorDrifts > 0 ? ` (${locatorDrifts} locator drift detected below)` : ""}.
+            <strong>${appDefects}</strong> failure${appDefects === 1 ? " is a" : "s are"} real application, API, auth, or JavaScript defect${appDefects === 1 ? "" : "s"} &mdash;
+            Aegis intentionally keeps ${appDefects === 1 ? "it" : "them"} red and attaches console &amp; network evidence so engineers can fix the app instead of masking a real bug.</div>
+        `;
+        el.appendChild(banner);
+    }
     failures.forEach((f, idx) => {
         const card = document.createElement("div");
-        card.className = "failure-card";
+        card.className = "failure-card" + (f.quarantined ? " quarantined" : "");
+        const healable = isAutoHealableFailure(f);
+        const healBadge = healable
+            ? `<span class="pill pill-green">Auto-Healable (UI Locator)</span>`
+            : `<span class="pill pill-muted">Not Auto-Healable &bull; App / Network Defect</span>`;
         const safeShot = safeAssetUrl(f.screenshotUrl);
         const thumb = safeShot
             ? `<a href="${escapeHtml(safeShot)}" target="_blank" rel="noopener noreferrer"><img class="failure-thumb" src="${escapeHtml(safeShot)}" alt="Failure screenshot"></a>`
             : "";
+        const netList = Array.isArray(f.networkFailures) ? f.networkFailures : [];
+        const conList = Array.isArray(f.consoleErrors) ? f.consoleErrors : [];
+        const hasEvidence = netList.length > 0 || conList.length > 0 || Boolean(f.pageUrl) || Boolean(f.domSnippet);
+
+        let evidenceHtml = "";
+        if (hasEvidence) {
+            const netTable = netList.length
+                ? `<div class="evidence-section-title">Failed Network Requests (${netList.length})</div>
+                   <table class="evidence-table"><thead><tr><th>Status</th><th>Method</th><th>URL</th><th>Time</th></tr></thead><tbody>`
+                    + netList.slice(0, 10).map(n => {
+                        const badgeCls = (n.status >= 500 || n.status === 0) ? "pill-red" : "pill-amber";
+                        const stTxt = n.status > 0 ? String(n.status) : "ERR";
+                        return `<tr><td><span class="pill ${badgeCls}">${escapeHtml(stTxt)}</span></td><td><code>${escapeHtml(n.method || "GET")}</code></td><td style="word-break:break-all;"><code>${escapeHtml(n.url || "")}</code></td><td>${Number(n.durationMs || 0)}ms</td></tr>`;
+                    }).join("") + `</tbody></table>`
+                : "";
+            const conHtml = conList.length
+                ? `<div class="evidence-section-title">Browser Console &amp; JS Errors (${conList.length})</div>
+                   <ul class="evidence-console-list">`
+                    + conList.slice(0, 10).map(c => `<li>[${escapeHtml(c.level || "ERROR")}] ${escapeHtml(c.message || "")}</li>`).join("")
+                    + `</ul>`
+                : "";
+            const domHtml = f.domSnippet
+                ? `<div class="evidence-section-title">Captured Page / Error Banner</div>
+                   <pre class="code-editor" style="margin:4px 0; max-height:76px; overflow:auto;">${escapeHtml(f.domSnippet)}</pre>`
+                : "";
+            const autoOpen = (netList.length > 0 || conList.length > 0) ? " open" : "";
+            evidenceHtml = `
+                <details class="evidence-details"${autoOpen}>
+                    <summary>
+                        <span>&#128269; Failure Evidence Telemetry</span>
+                        ${netList.length ? `<span class="pill pill-red">${netList.length} Network Failure${netList.length === 1 ? "" : "s"}</span>` : ""}
+                        ${conList.length ? `<span class="pill pill-amber">${conList.length} Console Error${conList.length === 1 ? "" : "s"}</span>` : ""}
+                        ${f.evidenceSummary ? `<span class="subtitle">${escapeHtml(f.evidenceSummary)}</span>` : ""}
+                    </summary>
+                    ${f.pageUrl ? `<div class="evidence-url-bar"><strong>Page URL:</strong> <code>${escapeHtml(f.pageUrl)}</code></div>` : ""}
+                    ${netTable}
+                    ${conHtml}
+                    ${domHtml}
+                </details>`;
+        }
+
         card.innerHTML = `
             <div class="failure-card-grid">
                 <div>
                     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:6px;">
                         <strong>${escapeHtml(f.scenarioName)}</strong>
                         <span class="pill pill-red">${escapeHtml(f.rootCauseCategory)}</span>
+                        ${healBadge}
                         <span class="pill pill-amber">Severity: ${escapeHtml(f.severity)}</span>
+                        ${stabilityPillHtml(f.stabilityStatus, f.quarantined)}
                     </div>
                     <p class="subtitle">${escapeHtml(f.explanation)}</p>
                     <p style="font-size:12px; margin:6px 0;"><strong>Fix:</strong> ${escapeHtml(f.recommendedFix)}</p>
                     <pre class="code-editor" style="margin:6px 0; max-height:90px; overflow:auto;">${escapeHtml(f.errorMessage)}</pre>
-                    <button type="button" class="chip copy-ticket-btn" data-idx="${idx}">Copy Jira / GitHub Bug Ticket</button>
+                    ${evidenceHtml}
+                    <div class="failure-actions">
+                        <button type="button" class="chip copy-ticket-btn" data-idx="${idx}">Copy Jira / GitHub Bug Ticket</button>
+                        <button type="button" class="chip rerun-one-failure-btn" data-name="${escapeHtml(f.scenarioName)}">Re-run Scenario</button>
+                        <button type="button" class="chip quarantine-failure-btn" data-name="${escapeHtml(f.scenarioName)}" data-q="${f.quarantined ? "1" : "0"}">${f.quarantined ? "Release Quarantine" : "Quarantine Flake"}</button>
+                        <button type="button" class="chip dismiss-failure-btn" data-name="${escapeHtml(f.scenarioName)}">Mark Resolved</button>
+                    </div>
                 </div>
                 ${thumb}
             </div>
@@ -1190,7 +1423,22 @@ function renderFailureDebugger(failures) {
         btn.addEventListener("click", async () => {
             const ticket = failures[Number(btn.dataset.idx)].jiraMarkdownTicket;
             await navigator.clipboard.writeText(ticket);
-            showToast("Copied formatted Bug Ticket to clipboard!");
+            showToast("Copied Bug Ticket (with Console & Network evidence) to clipboard!");
+        });
+    });
+    el.querySelectorAll(".rerun-one-failure-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            handleRerunScenarios([btn.dataset.name], `Re-running "${btn.dataset.name}"...`);
+        });
+    });
+    el.querySelectorAll(".quarantine-failure-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            toggleScenarioQuarantine(btn.dataset.name, btn.dataset.q === "1");
+        });
+    });
+    el.querySelectorAll(".dismiss-failure-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            dismissFailureItem(btn.dataset.name);
         });
     });
 }
@@ -1203,6 +1451,13 @@ function renderHistoryInsights(history) {
     const benchmark = history.speedBenchmark;
     if ($("speed-benchmark-summary")) {
         $("speed-benchmark-summary").textContent = benchmark ? benchmark.summary : "No runs recorded yet.";
+    }
+
+    const score = typeof history.suiteStabilityScore === "number" ? history.suiteStabilityScore : 100;
+    const stabPill = $("suite-stability-pill");
+    if (stabPill) {
+        stabPill.textContent = `Stability: ${score}%`;
+        stabPill.className = "pill " + (score >= 90 ? "pill-green" : score >= 70 ? "pill-amber" : "pill-red");
     }
 
     const chart = $("history-chart");
@@ -1239,23 +1494,102 @@ function renderHistoryInsights(history) {
 
     const flakyEl = $("flaky-radar-container");
     if (flakyEl) {
-        const flaky = history.flakyScenarios || [];
-        const latestFailed = history.latestFailedScenarios || [];
-        if (!flaky.length && !latestFailed.length) {
-            flakyEl.innerHTML = `<div class="empty-state">No flaky or failing scenarios detected across run history — rock-solid stability!</div>`;
-        } else {
-            let html = "";
-            if (flaky.length) {
-                html += `<h4>Intermittent / Flaky Scenarios</h4><ul>`
-                    + flaky.map(f => `<li><strong>${escapeHtml(f.scenarioName)}</strong> — ${f.passes} pass / ${f.failures} fail (last: ${escapeHtml(f.lastStatus)})</li>`).join("")
-                    + `</ul>`;
-            }
-            if (latestFailed.length) {
-                html += `<h4 style="margin-top:10px;">Failed in Latest Run</h4><ul>`
-                    + latestFailed.map(name => `<li>${escapeHtml(name)}</li>`).join("") + `</ul>`;
-            }
-            flakyEl.innerHTML = html;
+        const stability = Array.isArray(history.scenarioStability) ? history.scenarioStability : [];
+        const flakyCount = Number(history.flakyCount || 0);
+        const chronicCount = Number(history.chronicFailureCount || 0);
+        const quarCount = Number(history.quarantinedCount || 0);
+
+        if (!stability.length) {
+            flakyEl.innerHTML = `<div class="empty-state">No run history recorded yet — run a suite to unlock flip-rate stability scoring, 8-run sparklines, and quarantine triage.</div>`;
+            return;
         }
+
+        const filtered = stability.filter(s => {
+            if (activeFlakyFilter === "flaky") {
+                return s.classification === "FLAKY" || s.classification === "RECOVERED";
+            }
+            if (activeFlakyFilter === "chronic") {
+                return s.classification === "CHRONIC_FAIL" || s.classification === "NEW_FAILURE";
+            }
+            if (activeFlakyFilter === "quarantined") {
+                return Boolean(s.quarantined);
+            }
+            if (activeFlakyFilter === "all") {
+                return true;
+            }
+            return s.classification !== "STABLE" || Boolean(s.quarantined);
+        });
+
+        const summaryHtml = `
+            <div class="flaky-summary-strip">
+                <span class="flaky-stat-chip"><strong>${stability.length}</strong> tracked</span>
+                <span class="flaky-stat-chip"><span class="pill pill-amber">${flakyCount}</span> flaky</span>
+                <span class="flaky-stat-chip"><span class="pill pill-red">${chronicCount}</span> chronic fail</span>
+                <span class="flaky-stat-chip"><span class="pill pill-indigo">${quarCount}</span> quarantined</span>
+            </div>
+            <div class="flaky-filter-bar">
+                <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "issues" ? "active" : ""}" data-filter="issues">Active Issues</button>
+                <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "flaky" ? "active" : ""}" data-filter="flaky">Flaky (${flakyCount})</button>
+                <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "chronic" ? "active" : ""}" data-filter="chronic">Failing (${chronicCount})</button>
+                <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "quarantined" ? "active" : ""}" data-filter="quarantined">Quarantined (${quarCount})</button>
+                <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "all" ? "active" : ""}" data-filter="all">All (${stability.length})</button>
+            </div>
+        `;
+
+        let listHtml = "";
+        if (!filtered.length) {
+            listHtml = `<div class="empty-state">No scenarios in this filter — rock-solid stability! Switch to <strong>All (${stability.length})</strong> to inspect every tracked scenario's sparkline.</div>`;
+        } else {
+            listHtml = filtered.slice(0, 20).map(s => {
+                const rowCls = s.quarantined ? "is-quarantined"
+                    : (s.classification === "FLAKY" ? "is-flaky"
+                        : (s.classification === "CHRONIC_FAIL" || s.classification === "NEW_FAILURE" ? "is-chronic" : ""));
+                const dots = (s.recentTrend || []).map(st => {
+                    const ok = st === "SUCCESS";
+                    return `<span class="trend-dot ${ok ? "pass" : "fail"}" title="${ok ? "Pass" : "Fail"}"></span>`;
+                }).join("");
+                const qNote = s.quarantined && s.quarantineReason
+                    ? `<div class="feature-meta" style="margin-top:3px;">Quarantine note: ${escapeHtml(s.quarantineReason)}</div>` : "";
+                return `
+                    <div class="flaky-row ${rowCls}">
+                        <div class="flaky-row-main">
+                            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <strong>${escapeHtml(s.scenarioName)}</strong>
+                                ${stabilityPillHtml(s.classification, s.quarantined)}
+                            </div>
+                            <div class="flaky-row-meta">
+                                <span class="trend-dots" title="Recent runs (oldest → newest)">${dots || "—"}</span>
+                                <span>${s.passRatePercent}% pass (${s.passes}P / ${s.failures}F)</span>
+                                ${s.flipCount > 0 ? `<span>${s.flipCount} flip${s.flipCount === 1 ? "" : "s"} &bull; flake score ${s.flakinessScore}/100</span>` : ""}
+                            </div>
+                            ${qNote}
+                        </div>
+                        <div class="flaky-row-actions">
+                            <button type="button" class="chip flaky-rerun-one-btn" data-name="${escapeHtml(s.scenarioName)}">Re-run</button>
+                            <button type="button" class="chip flaky-quarantine-btn" data-name="${escapeHtml(s.scenarioName)}" data-q="${s.quarantined ? "1" : "0"}">${s.quarantined ? "Release" : "Quarantine"}</button>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        flakyEl.innerHTML = summaryHtml + listHtml;
+        flakyEl.querySelectorAll(".flaky-filter-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                activeFlakyFilter = btn.dataset.filter;
+                renderHistoryInsights(history);
+            });
+        });
+        flakyEl.querySelectorAll(".flaky-quarantine-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                toggleScenarioQuarantine(btn.dataset.name, btn.dataset.q === "1");
+            });
+        });
+        flakyEl.querySelectorAll(".flaky-rerun-one-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                handleRerunScenarios([btn.dataset.name], `Re-running "${btn.dataset.name}"...`);
+            });
+        });
     }
 }
 
@@ -1598,25 +1932,26 @@ function initCommandPalette() {
             switchTab("workbench");
             openStoryImportDrawer("excel");
         } },
+        { label: "Open App Test Mode (Full 5-Engine E2E Suite)", sub: "E2E", run: () => openTestModeModal() },
         { label: "About Aegis QA Studio (Version, Runtime & Diagnostics)", sub: "About", run: () => openAboutModal() },
         { label: "Connect & Fetch Jira Tickets", sub: "Jira", run: () => {
             switchTab("workbench");
             openStoryImportDrawer("jira");
         } },
-        { label: "Go to Story-to-Gherkin & Gaps", sub: "Tab 1", run: () => switchTab("workbench") },
+        { label: "Go to Requirements & Test Design Studio", sub: "Tab 1", run: () => switchTab("workbench") },
         { label: "Go to Coverage Explorer", sub: "Tab 2", run: () => switchTab("coverage") },
-        { label: "Go to Test Runner & Reports", sub: "Tab 3", run: () => switchTab("runner") },
+        { label: "Go to Execution Studio (Runner & Hybrid View)", sub: "Execute", run: () => { switchTab("runner"); setExecutionLayout("hybrid"); } },
         { label: "Go to Polyglot Engine Runner (Playwright TS / Cypress / Pytest / Karate)", sub: "Runner", run: () => {
             switchTab("runner");
             switchRunnerView("polyglot");
         } },
-        { label: "Go to Live Node Canvas", sub: "Tab 4", run: () => switchTab("canvas") },
+        { label: "Go to Execution Studio (Full Live Node Canvas)", sub: "Canvas", run: () => switchTab("canvas") },
         { label: "Go to Test Data Graph (Upstream & Downstream Lineage)", sub: "Data", run: () => switchTab("testdata") },
         { label: "Generate Fresh Synthetic Test Data Graph", sub: "Data", run: () => {
             switchTab("testdata");
             if (window.AegisTestDataGraph) { window.AegisTestDataGraph.generate(); }
         } },
-        { label: "Go to Self-Healing & Failure Debugger", sub: "Tab 5", run: () => switchTab("triage") },
+        { label: "Go to Failure Triage & Self-Healing", sub: "Tab 5", run: () => switchTab("triage") },
         { label: "Go to Insights, Quality Gates & Backlog", sub: "Tab 6", run: () => switchTab("insights") },
         { label: "Go to Performance & Load Monitor", sub: "Observe", run: () => switchTab("performance") },
         { label: "Go to Reporting Hub (Dashboard, RTM & Reports)", sub: "Observe", run: () => switchTab("reporting") },
@@ -1755,8 +2090,56 @@ function initCommandPalette() {
     triggers.forEach(t => { if (t) { t.addEventListener("click", openPalette); } });
 }
 
+let activeExecLayout = "hybrid";
+
+function setExecutionLayout(mode, persist = true) {
+    const valid = ["runner", "hybrid", "canvas"].includes(mode) ? mode : "hybrid";
+    activeExecLayout = valid;
+    const container = $("runner-view-java");
+    if (container) {
+        container.dataset.execLayout = valid;
+    }
+    document.querySelectorAll(".exec-layout-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.execLayout === valid);
+    });
+    if (persist) {
+        try {
+            localStorage.setItem("aegis_exec_layout", valid);
+        } catch (ignored) {
+            // Ignore storage restrictions
+        }
+    }
+    if ((valid === "hybrid" || valid === "canvas") && window.AegisNodeCanvas) {
+        setTimeout(() => window.AegisNodeCanvas.redraw(), 60);
+    }
+}
+
+function initExecutionLayout() {
+    let saved = null;
+    try {
+        saved = localStorage.getItem("aegis_exec_layout");
+    } catch (ignored) {
+        saved = null;
+    }
+    const fallback = window.innerWidth >= 1240 ? "hybrid" : "runner";
+    setExecutionLayout(saved || fallback, false);
+    document.querySelectorAll(".exec-layout-btn").forEach(btn => {
+        btn.addEventListener("click", () => setExecutionLayout(btn.dataset.execLayout, true));
+    });
+}
+
 function switchTab(tabKey) {
-    const btn = document.querySelector(`.tab[data-tab="${tabKey}"]`);
+    const cleanKey = String(tabKey || "").replace(/^tab-/, "");
+    if (cleanKey === "canvas") {
+        const runnerBtn = document.querySelector(`.tab[data-tab="runner"]`);
+        if (runnerBtn) {
+            runnerBtn.click();
+        }
+        switchRunnerView("java");
+        setExecutionLayout("canvas", true);
+        return;
+    }
+    const btn = document.querySelector(`.tab[data-tab="${cleanKey}"]`);
     if (btn) {
         btn.click();
     }
@@ -1769,11 +2152,17 @@ function triggerTagRun(tag) {
 }
 window.triggerTagRun = triggerTagRun;
 
+let sseReconnectTimer = null;
+
 function connectRunSseStream() {
     if (typeof EventSource === "undefined") {
         return;
     }
     try {
+        if (sseReconnectTimer) {
+            clearTimeout(sseReconnectTimer);
+            sseReconnectTimer = null;
+        }
         if (runEventSource) {
             runEventSource.close();
         }
@@ -1783,9 +2172,16 @@ function connectRunSseStream() {
                 const status = JSON.parse(evt.data);
                 const finishedNow = wasRunning && !status.running;
                 wasRunning = !!status.running;
+                if (status.running) {
+                    startPollingRun();
+                }
                 renderRunStatus(status);
                 if (finishedNow) {
+                    lastRefreshedRunFinishedAt = status.finishedAt
+                        || `${status.startedAt || ""}:${status.exitCode ?? ""}`;
                     await refreshAllReportingViews();
+                } else if (!status.running) {
+                    await maybeRefreshAfterRunComplete(status);
                 }
             } catch (ignored) {
                 // Ignore non-JSON heartbeat
@@ -1798,6 +2194,12 @@ function connectRunSseStream() {
             }
             if (wasRunning) {
                 startPollingRun();
+            }
+            if (!sseReconnectTimer) {
+                sseReconnectTimer = setTimeout(() => {
+                    sseReconnectTimer = null;
+                    connectRunSseStream();
+                }, 4000);
             }
         };
     } catch (ignored) {
@@ -2592,8 +2994,8 @@ function finalizeSelfTestUi(report) {
     }
     if (sideBadge) {
         sideBadge.textContent = report.failed > 0
-            ? `${report.failed} ERR` : `${report.passed}/${report.totalChecks}`;
-        sideBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+            ? `${report.failed} FAIL` : `${report.passed}/${report.totalChecks}`;
+        sideBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-red" : "nav-badge-cyan");
     }
     renderSelfTestMeta(report.passed, report.warnings, report.failed, 0, report.totalDurationMs, report.runAt);
     updateSelfTestProgress(report.totalChecks, report.totalChecks, report.summary, false);
@@ -3224,8 +3626,14 @@ function switchRunnerView(viewKey) {
     document.querySelectorAll(".runner-subview").forEach(panel => {
         panel.classList.toggle("hidden", panel.id !== "runner-view-" + viewKey);
     });
+    const layoutBar = $("exec-layout-bar");
+    if (layoutBar) {
+        layoutBar.classList.toggle("hidden", viewKey !== "java");
+    }
     if (viewKey === "polyglot") {
         loadPolyglotStatus();
+    } else if ((activeExecLayout === "hybrid" || activeExecLayout === "canvas") && window.AegisNodeCanvas) {
+        setTimeout(() => window.AegisNodeCanvas.redraw(), 60);
     }
 }
 
@@ -3344,9 +3752,11 @@ async function triggerPolyglotAction(endpoint) {
 }
 
 /* === REQUIREMENTS TRACEABILITY MATRIX (RTM) === */
+let rtmTimeframeFilter = "today";
+
 async function loadRtmMatrix() {
     try {
-        rtmCache = await fetchJson("/api/rtm");
+        rtmCache = await fetchJson(`/api/rtm?timeframe=${encodeURIComponent(rtmTimeframeFilter)}`);
         renderRtmMatrix(rtmCache);
     } catch (err) {
         showToast("Failed to load RTM: " + err.message, true);
@@ -3355,13 +3765,39 @@ async function loadRtmMatrix() {
 
 function renderRtmMatrix(rtm) {
     if (!rtm) { return; }
+    const tfKey = rtm.timeframe || rtmTimeframeFilter || "today";
+    if ($("rtm-export-csv-link")) {
+        $("rtm-export-csv-link").href = `/api/rtm/export?format=csv&timeframe=${encodeURIComponent(tfKey)}`;
+    }
+    if ($("rtm-export-html-link")) {
+        $("rtm-export-html-link").href = `/api/rtm/export?format=html&timeframe=${encodeURIComponent(tfKey)}`;
+    }
+    const tfBar = $("rtm-timeframe-bar");
+    if (tfBar && Array.isArray(rtm.timeframeBreakdown) && rtm.timeframeBreakdown.length) {
+        tfBar.innerHTML = rtm.timeframeBreakdown.map(b => {
+            const activeCls = b.key === tfKey ? " active" : "";
+            const stat = b.runCount > 0
+                ? `${b.runCount} run${b.runCount === 1 ? "" : "s"} &bull; ${b.passRatePercent}% pass`
+                : "No runs";
+            return `<button type="button" class="rtm-tf-card${activeCls}" data-rtm-tf="${escapeHtml(b.key)}">
+                <strong>${escapeHtml(b.label)}</strong>
+                <span>${stat}</span>
+            </button>`;
+        }).join("");
+        tfBar.querySelectorAll(".rtm-tf-card").forEach(btn => {
+            btn.addEventListener("click", () => {
+                rtmTimeframeFilter = btn.dataset.rtmTf || "all";
+                loadRtmMatrix();
+            });
+        });
+    }
     if ($("rtm-kpi-row")) {
-        const engLabel = rtm.engine ? ` • ${escapeHtml(rtm.engine)}` : "";
+        const tfLabel = rtm.timeframeLabel || "All Time";
         $("rtm-kpi-row").innerHTML = `
-            <div class="chaos-kpi"><strong>${rtm.totalRequirements}</strong><span>Total Requirements</span></div>
-            <div class="chaos-kpi"><strong style="color:#22c55e;">${rtm.verifiedPassed}</strong><span>Verified Passed${engLabel}</span></div>
+            <div class="chaos-kpi"><strong>${rtm.totalRequirements}</strong><span>Total Requirements (${escapeHtml(tfLabel)})</span></div>
+            <div class="chaos-kpi"><strong style="color:#22c55e;">${rtm.verifiedPassed}</strong><span>Verified Passed &bull; ${rtm.runsInPeriod || 0} run(s)</span></div>
             <div class="chaos-kpi"><strong style="color:${rtm.failedOrBroken ? "#ef4444" : "#22c55e"};">${rtm.failedOrBroken}</strong><span>Failed (Action Req)</span></div>
-            <div class="chaos-kpi"><strong style="color:#38bdf8;">${rtm.coveragePercent}%</strong><span>Executable Coverage</span></div>
+            <div class="chaos-kpi"><strong style="color:#38bdf8;">${rtm.coveragePercent}%</strong><span>Period Coverage</span></div>
         `;
     }
     const wrap = $("rtm-table-wrap");
@@ -3377,6 +3813,9 @@ function renderRtmMatrix(rtm) {
         if (rtmScopeFilter === "FAILED" && r.latestResult !== "FAILED") {
             return false;
         }
+        if (rtmScopeFilter === "NOT_RUN" && r.latestResult !== "NOT_RUN" && r.latestResult !== "PENDING") {
+            return false;
+        }
         return !q
             || r.requirementId.toLowerCase().includes(q)
             || r.featureTitle.toLowerCase().includes(q)
@@ -3385,13 +3824,19 @@ function renderRtmMatrix(rtm) {
             || r.latestResult.toLowerCase().includes(q);
     });
     if (!rows.length) {
-        wrap.innerHTML = `<div class="empty-state">No matching requirements found.</div>`;
+        wrap.innerHTML = `<div class="empty-state">No matching requirements found for ${escapeHtml(rtm.timeframeLabel || "this timeframe")}.</div>`;
         return;
     }
     const body = rows.map(r => {
         const cls = r.latestResult === "PASSED" ? "pill-green"
             : (r.latestResult === "FAILED" ? "pill-red"
                 : (r.latestResult === "PENDING" ? "pill-amber" : "pill-muted"));
+        const periodInfo = r.runsInPeriod > 0
+            ? `${r.passRatePercent}% (${r.passesInPeriod}/${r.runsInPeriod})`
+            : "—";
+        const lastRun = r.lastExecutedAt
+            ? escapeHtml(r.lastExecutedAt.replace("T", " ").slice(0, 19))
+            : "—";
         return `
             <tr>
                 <td><code>${escapeHtml(r.requirementId)}</code></td>
@@ -3399,13 +3844,15 @@ function renderRtmMatrix(rtm) {
                 <td>${escapeHtml(r.scenarioTitle)}</td>
                 <td>${escapeHtml(r.sprintStage)}</td>
                 <td><span class="pill ${cls}">${escapeHtml(r.latestResult)}</span></td>
+                <td>${escapeHtml(periodInfo)}</td>
+                <td style="white-space:nowrap; font-size:11.5px; color:var(--muted);">${lastRun}</td>
                 <td><span class="pill pill-indigo">${escapeHtml(r.complianceStatus)}</span></td>
             </tr>
         `;
     }).join("");
     wrap.innerHTML = `
         <table class="data-table">
-            <thead><tr><th>Req ID</th><th>Feature</th><th>Scenario</th><th>Sprint Stage</th><th>Result</th><th>Compliance</th></tr></thead>
+            <thead><tr><th>Req ID</th><th>Feature</th><th>Scenario</th><th>Sprint Stage</th><th>Result</th><th>Period Pass Rate</th><th>Last Run (UTC)</th><th>Compliance</th></tr></thead>
             <tbody>${body}</tbody>
         </table>
     `;
@@ -4095,7 +4542,7 @@ async function executeAutopilotBatch(selected, opts) {
         if (res.runStatus) {
             wasRunning = !!res.runStatus.running;
             renderRunStatus(res.runStatus);
-            if (res.runStatus.running && !runEventSource) {
+            if (res.runStatus.running) {
                 startPollingRun();
             }
         }
@@ -4126,8 +4573,8 @@ function bindEvents() {
             if ($("active-view-title") && tab.dataset.title) {
                 $("active-view-title").textContent = tab.dataset.title;
             }
-            if (tab.dataset.tab === "canvas" && window.AegisNodeCanvas) {
-                window.AegisNodeCanvas.redraw();
+            if ((tab.dataset.tab === "canvas" || tab.dataset.tab === "runner") && window.AegisNodeCanvas) {
+                setTimeout(() => window.AegisNodeCanvas.redraw(), 60);
             }
             if (tab.dataset.tab === "performance" && window.AegisPerfDashboard) {
                 window.AegisPerfDashboard.refresh();
@@ -4305,6 +4752,11 @@ function bindEvents() {
     $("refresh-debugger-btn").addEventListener("click", loadInsights);
     $("refresh-insights-btn").addEventListener("click", loadInsights);
     $("insights-rerun-failed-btn").addEventListener("click", handleRerunFailed);
+    if ($("insights-rerun-flaky-btn")) {
+        $("insights-rerun-flaky-btn").addEventListener("click", () => {
+            handleRerunScenarios([], "Re-running flaky scenarios only!");
+        });
+    }
     $("run-quality-gates-btn").addEventListener("click", handleRunQualityGates);
     $("load-sample-backlog-btn").addEventListener("click", () => {
         $("backlog-input").value = SAMPLE_BACKLOG;
@@ -5574,7 +6026,7 @@ function finishBootSplash(report, bootLogs, userInfo) {
         sbBadge.textContent = report.failed > 0
             ? `${report.failed} FAIL`
             : `${report.passed}/${report.totalChecks}`;
-        sbBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-amber" : "nav-badge-cyan");
+        sbBadge.className = "nav-badge " + (report.failed > 0 ? "nav-badge-red" : "nav-badge-cyan");
     }
     renderStartupSelfTestDashboard(report, bootLogs, userInfo);
     sessionStorage.setItem("aegis_boot_selftest_done", "1");
@@ -6027,8 +6479,8 @@ async function openAboutModal() {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v1226.1"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v1226.1"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v1226.2"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v1226.2"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;
@@ -6103,7 +6555,181 @@ async function copyAboutDiagnostics() {
     }
 }
 
+let testModePollTimer = null;
+
+function openTestModeModal() {
+    const bd = $("test-mode-modal-backdrop");
+    if (!bd) { return; }
+    bd.classList.remove("hidden");
+    fetchJson("/api/test-mode/status").then(st => {
+        renderTestModeStatus(st);
+        if (st.running) {
+            startTestModePolling();
+        }
+    }).catch(() => {});
+}
+
+function closeTestModeModal() {
+    const bd = $("test-mode-modal-backdrop");
+    if (bd) { bd.classList.add("hidden"); }
+}
+
+function startTestModePolling() {
+    if (testModePollTimer) { return; }
+    testModePollTimer = setInterval(async () => {
+        try {
+            const st = await fetchJson("/api/test-mode/status");
+            renderTestModeStatus(st);
+            if (!st.running) {
+                clearInterval(testModePollTimer);
+                testModePollTimer = null;
+            }
+        } catch {
+            // Keep polling on transient error
+        }
+    }, 1000);
+}
+
+function renderTestModeStatus(st) {
+    if (!st) { return; }
+    if ($("tm-start-btn")) { $("tm-start-btn").disabled = !!st.running; }
+    if ($("tm-stop-btn")) { $("tm-stop-btn").disabled = !st.running; }
+    if ($("tm-phase-label")) { $("tm-phase-label").textContent = st.phase || "Ready"; }
+    const pct = Math.max(0, Math.min(100, st.progressPercent || 0));
+    if ($("tm-pct-label")) { $("tm-pct-label").textContent = `${pct}%`; }
+    if ($("tm-elapsed-label")) { $("tm-elapsed-label").textContent = formatDuration(st.elapsedSeconds || 0); }
+    const bar = $("tm-progress-bar");
+    if (bar) {
+        bar.style.width = `${pct}%`;
+        bar.className = "progress-fill " + (st.running ? "running"
+            : (st.verdict === "FAILED" ? "failed" : (st.verdict === "PASSED" || st.verdict === "PASSED_WITH_WARNINGS" ? "success" : "")));
+    }
+    const vPill = $("tm-verdict-pill");
+    if (vPill) {
+        vPill.textContent = st.verdict || "IDLE";
+        vPill.className = "pill " + (st.running ? "pill-indigo"
+            : (st.verdict === "PASSED" ? "pill-green"
+                : (st.verdict === "PASSED_WITH_WARNINGS" ? "pill-amber"
+                    : (st.verdict === "FAILED" ? "pill-red" : "pill-muted"))));
+    }
+    const sideBadge = $("sidebar-testmode-badge");
+    if (sideBadge) {
+        if (st.running) {
+            sideBadge.textContent = "RUN";
+            sideBadge.className = "nav-badge nav-badge-cyan";
+        } else if (st.verdict === "PASSED") {
+            sideBadge.textContent = "PASS";
+            sideBadge.className = "nav-badge nav-badge-cyan";
+        } else if (st.verdict === "PASSED_WITH_WARNINGS") {
+            sideBadge.textContent = "WARN";
+            sideBadge.className = "nav-badge nav-badge-amber";
+        } else if (st.verdict === "FAILED") {
+            sideBadge.textContent = "FAIL";
+            sideBadge.className = "nav-badge nav-badge-red";
+        }
+    }
+    if ($("tm-count-passed")) { $("tm-count-passed").textContent = `Passed: ${st.passedSteps || 0}`; }
+    if ($("tm-count-warned")) { $("tm-count-warned").textContent = `Warnings: ${st.warnedSteps || 0}`; }
+    if ($("tm-count-failed")) { $("tm-count-failed").textContent = `Failed: ${st.failedSteps || 0}`; }
+    if ($("tm-shadow-port")) {
+        $("tm-shadow-port").textContent = st.shadowPort > 0
+            ? `Shadow Port: :${st.shadowPort}` : "Shadow Port: --";
+    }
+    const listEl = $("tm-steps-list");
+    if (listEl) {
+        const steps = st.steps || [];
+        if (!steps.length) {
+            listEl.innerHTML = st.running
+                ? `<div class="empty-state">Shadow Aegis server is booting &amp; launching Firefox E2E journey...</div>`
+                : `<div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 10 end-to-end user journeys.</div>`;
+        } else {
+            listEl.innerHTML = steps.map(s => {
+                const cls = s.status === "PASS" ? "pass" : (s.status === "WARN" ? "warn" : "fail");
+                const pill = s.status === "PASS" ? "pill-green" : (s.status === "WARN" ? "pill-amber" : "pill-red");
+                return `<div class="tm-step-row ${cls}">
+                    <div>
+                        <strong>${s.index}. ${escapeHtml(s.name)}</strong>
+                        <div class="tm-step-meta">${escapeHtml(s.detail)}</div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                        <span class="feature-meta" style="margin:0;">${s.durationMs ? (s.durationMs / 1000).toFixed(1) + "s" : ""}</span>
+                        <span class="pill ${pill}">${escapeHtml(s.status)}</span>
+                    </div>
+                </div>`;
+            }).join("");
+        }
+    }
+    const shotsSec = $("tm-shots-section");
+    const shotsGrid = $("tm-shots-grid");
+    if (shotsSec && shotsGrid) {
+        const shots = st.screenshots || [];
+        shotsSec.classList.toggle("hidden", !shots.length);
+        if (shots.length) {
+            const ts = Date.now();
+            shotsGrid.innerHTML = shots.map(u => {
+                const name = u.split("/").pop().replace(/\.png$/i, "").replace(/_/g, " ");
+                return `<a class="tm-shot-card" href="${escapeHtml(u)}?t=${ts}" target="_blank" rel="noopener noreferrer">
+                    <img src="${escapeHtml(u)}?t=${ts}" alt="${escapeHtml(name)}">
+                    <span>${escapeHtml(name)}</span>
+                </a>`;
+            }).join("");
+        }
+    }
+    if ($("tm-console-log") && Array.isArray(st.logs) && st.logs.length) {
+        const pre = $("tm-console-log");
+        pre.textContent = st.logs.join("\n");
+        pre.scrollTop = pre.scrollHeight;
+    }
+}
+
+function initTestModeModal() {
+    if ($("test-mode-trigger-btn")) {
+        $("test-mode-trigger-btn").addEventListener("click", openTestModeModal);
+    }
+    if ($("tm-close-btn")) {
+        $("tm-close-btn").addEventListener("click", closeTestModeModal);
+    }
+    if ($("test-mode-modal-backdrop")) {
+        $("test-mode-modal-backdrop").addEventListener("click", e => {
+            if (e.target === $("test-mode-modal-backdrop")) { closeTestModeModal(); }
+        });
+    }
+    if ($("tm-start-btn")) {
+        $("tm-start-btn").addEventListener("click", async () => {
+            try {
+                const headed = !!($("tm-headed-toggle") && $("tm-headed-toggle").checked);
+                const allEngines = !($("tm-engines-toggle") && !$("tm-engines-toggle").checked);
+                const st = await fetchJson("/api/test-mode/start", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ headed, allEngines })
+                });
+                renderTestModeStatus(st);
+                startTestModePolling();
+                showToast(headed
+                    ? "App Test Mode started — watch the Firefox window!"
+                    : "App Test Mode running against isolated shadow server!");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+    if ($("tm-stop-btn")) {
+        $("tm-stop-btn").addEventListener("click", async () => {
+            try {
+                const st = await fetchJson("/api/test-mode/stop", { method: "POST" });
+                renderTestModeStatus(st);
+                showToast("App Test Mode stopped.");
+            } catch (err) {
+                showToast(err.message, true);
+            }
+        });
+    }
+}
+
 bindEvents();
+initExecutionLayout();
+initTestModeModal();
 if (window.AegisNodeCanvas) {
     window.AegisNodeCanvas.init();
 }
@@ -6120,7 +6746,7 @@ connectRunSseStream();
 fetchJson("/api/runs/status").then(status => {
     wasRunning = !!status.running;
     renderRunStatus(status);
-    if (status.running && !runEventSource) {
+    if (status.running) {
         startPollingRun();
     }
 }).catch(() => {});

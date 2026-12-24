@@ -1,6 +1,7 @@
 package automation.stepdefinitions;
 
 import automation.browser.BrowserSession;
+import automation.healing.SelfHealingBy;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -47,7 +48,18 @@ public class UniversalWebSteps {
     public void actorTypesIntoRecordedSelector(String actor, String value, String selector) {
         WebDriver driver = BrowserSession.getOrCreate();
         WebDriverWait wait = newWait(driver);
-        WebElement field = wait.until(ExpectedConditions.visibilityOfElementLocated(By.cssSelector(selector)));
+        By targetBy = SelfHealingBy.forTarget(selector, By.cssSelector(selector));
+        WebElement field = wait.until(ExpectedConditions.visibilityOfElementLocated(targetBy));
+        field.clear();
+        field.sendKeys(value);
+    }
+
+    @When("{actor} enters {string} into {string} using locator {string}")
+    public void actorEntersTextUsingLocator(String actor, String value, String fieldLabel, String locator) {
+        WebDriver driver = BrowserSession.getOrCreate();
+        WebDriverWait wait = newWait(driver);
+        By targetBy = SelfHealingBy.forTarget(fieldLabel, By.cssSelector(locator));
+        WebElement field = wait.until(ExpectedConditions.visibilityOfElementLocated(targetBy));
         field.clear();
         field.sendKeys(value);
     }
@@ -68,8 +80,26 @@ public class UniversalWebSteps {
     public void actorClicksRecordedSelector(String actor, String selector) {
         WebDriver driver = BrowserSession.getOrCreate();
         WebDriverWait wait = newWait(driver);
-        WebElement target = wait.until(ExpectedConditions.elementToBeClickable(By.cssSelector(selector)));
-        target.click();
+        By targetBy = SelfHealingBy.forTarget(selector, By.cssSelector(selector));
+        WebElement target = wait.until(ExpectedConditions.elementToBeClickable(targetBy));
+        try {
+            target.click();
+        } catch (RuntimeException ex) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", target);
+        }
+    }
+
+    @When("{actor} clicks {string} using locator {string}")
+    public void actorClicksUsingLocator(String actor, String label, String locator) {
+        WebDriver driver = BrowserSession.getOrCreate();
+        WebDriverWait wait = newWait(driver);
+        By targetBy = SelfHealingBy.forTarget(label, By.cssSelector(locator));
+        WebElement target = wait.until(ExpectedConditions.elementToBeClickable(targetBy));
+        try {
+            target.click();
+        } catch (RuntimeException ex) {
+            ((JavascriptExecutor) driver).executeScript("arguments[0].click();", target);
+        }
     }
 
     @When("{actor} selects {string} from {string}")

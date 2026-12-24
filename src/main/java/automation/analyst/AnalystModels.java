@@ -84,7 +84,23 @@ public final class AnalystModels {
             String strategy,
             double confidence,
             String reason,
-            String pageUrl) {
+            String pageUrl,
+            boolean patched,
+            String patchedFile,
+            int patchedLine) {
+
+        public HealingRecord(
+                String timestamp,
+                String targetName,
+                String failedLocator,
+                String healedLocator,
+                String strategy,
+                double confidence,
+                String reason,
+                String pageUrl) {
+            this(timestamp, targetName, failedLocator, healedLocator, strategy,
+                    confidence, reason, pageUrl, false, "", 0);
+        }
     }
 
     public record StageSummary(

@@ -21,6 +21,7 @@ import automation.analyst.EnvironmentProfileStore.EnvironmentState;
 import automation.analyst.ExploratorySessionService.ConvertedArtifacts;
 import automation.analyst.ExploratorySessionService.ExploratorySession;
 import automation.analyst.FailureDebugger.FailureDiagnosis;
+import automation.analyst.FailureEvidenceStore.ScenarioEvidence;
 import automation.analyst.FilmstripService.ScenarioFilmstrip;
 import automation.analyst.ImpactAnalyzer.ImpactAnalysisResult;
 import automation.analyst.LivePageInspector.PageInspectionResult;
@@ -99,6 +100,7 @@ public final class TestAnalystApp {
     private final LocatorPatcher locatorPatcher;
     private final LivePageInspector livePageInspector;
     private final FailureDebugger failureDebugger;
+    private final FailureEvidenceStore failureEvidenceStore;
     private final QualityGateService qualityGateService;
     private final BacklogBatchAnalyzer backlogBatchAnalyzer;
     private final ImpactAnalyzer impactAnalyzer;
@@ -120,6 +122,7 @@ public final class TestAnalystApp {
     private final WorkspaceResetService resetService;
     private final TrainingPlaygroundService playgroundService;
     private final StudioSelfTestAnalyst selfTestAnalyst;
+    private final AppTestModeService appTestModeService;
     private HttpServer server;
 
     public TestAnalystApp(Path projectRoot) {
@@ -131,6 +134,7 @@ public final class TestAnalystApp {
         this.locatorPatcher = new LocatorPatcher(this.projectRoot);
         this.livePageInspector = new LivePageInspector(this.projectRoot);
         this.failureDebugger = new FailureDebugger(this.projectRoot);
+        this.failureEvidenceStore = new FailureEvidenceStore(this.projectRoot);
         this.qualityGateService = new QualityGateService(this.projectRoot);
         this.backlogBatchAnalyzer = new BacklogBatchAnalyzer(this.orchestrator);
         this.impactAnalyzer = new ImpactAnalyzer(this.projectRoot);
@@ -151,6 +155,7 @@ public final class TestAnalystApp {
         this.polyglotRunner = new PolyglotTestRunnerService(this.projectRoot);
         this.resetService = new WorkspaceResetService(this.projectRoot);
         this.playgroundService = new TrainingPlaygroundService();
+        this.appTestModeService = new AppTestModeService(this.projectRoot);
         this.selfTestAnalyst = new StudioSelfTestAnalyst(
                 this.projectRoot,
                 this.scanner,
@@ -257,11 +262,16 @@ public final class TestAnalystApp {
         registerContext("/api/steps/save", this::handleSaveSteps);
         registerContext("/api/runs/start", this::handleStartRun);
         registerContext("/api/runs/rerun-failed", this::handleRerunFailed);
+        registerContext("/api/runs/rerun-scenarios", this::handleRerunScenarios);
         registerContext("/api/runs/status", this::handleRunStatus);
         registerContext("/api/runs/stream", this::handleRunStream);
         registerContext("/api/runs/clone", this::handleCloneAnalyst);
         registerContext("/api/runs/stop", this::handleStopRun);
+        registerContext("/api/triage/quarantine", this::handleQuarantine);
+        registerContext("/api/triage/flaky", this::handleFlakyTriage);
+        registerContext("/api/triage/dismiss", this::handleDismissFailure);
         registerContext("/api/triage", this::handleTriage);
+        registerContext("/api/evidence", this::handleEvidence);
         registerContext("/api/healing/preview-fix", this::handlePreviewFix);
         registerContext("/api/healing/apply-fix", this::handleApplyFix);
         registerContext("/api/insights", this::handleInsights);
@@ -303,6 +313,9 @@ public final class TestAnalystApp {
         registerContext("/api/self-test/run", this::handleSelfTest);
         registerContext("/api/self-test/stream", this::handleSelfTestStream);
         registerContext("/api/self-test/live-browser", this::handleLiveBrowserSelfTest);
+        registerContext("/api/test-mode/start", this::handleTestModeStart);
+        registerContext("/api/test-mode/status", this::handleTestModeStatus);
+        registerContext("/api/test-mode/stop", this::handleTestModeStop);
         registerContext("/reports", this::handleTestReports);
         registerContext("/", this::handleStaticWebApp);
         httpExecutor = Executors.newFixedThreadPool(32, r -> {
@@ -329,6 +342,7 @@ public final class TestAnalystApp {
         chaosProxyService.stopProxy();
         polyglotRunner.stopRun();
         runManager.stopRun();
+        appTestModeService.stop();
         if (server != null) {
             server.stop(0);
         }
@@ -964,13 +978,125 @@ public final class TestAnalystApp {
             return;
         }
         HistoryInsights history = runManager.historyStore().computeInsights();
-        List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures();
+        List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures(history);
+        List<ScenarioEvidence> evidence = failureEvidenceStore.loadAll();
         QualitySnapshot quality = qualityGateService.readSnapshot();
         sendJson(exchange, 200, Map.of(
                 "history", history,
                 "failures", failures,
+                "evidence", evidence,
                 "quality", quality
         ));
+    }
+
+    private void handleEvidence(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        List<ScenarioEvidence> items = failureEvidenceStore.loadAll();
+        sendJson(exchange, 200, Map.of(
+                "count", items.size(),
+                "items", items
+        ));
+    }
+
+    private void handleFlakyTriage(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        sendJson(exchange, 200, Map.of(
+                "history", history,
+                "quarantined", runManager.historyStore().loadQuarantined()
+        ));
+    }
+
+    private void handleQuarantine(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            QuarantineRequest req = readJson(exchange, QuarantineRequest.class);
+            if (req == null || req.scenarioName() == null || req.scenarioName().isBlank()) {
+                sendJson(exchange, 400, Map.of("error", "scenarioName is required."));
+                return;
+            }
+            boolean flag = Boolean.TRUE.equals(req.quarantined());
+            HistoryInsights updated = runManager.historyStore()
+                    .setQuarantined(req.scenarioName(), flag, req.reason());
+            List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures(updated);
+            sendJson(exchange, 200, Map.of(
+                    "updated", true,
+                    "scenarioName", req.scenarioName().trim(),
+                    "quarantined", flag,
+                    "history", updated,
+                    "failures", failures
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleDismissFailure(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            QuarantineRequest req = readJson(exchange, QuarantineRequest.class);
+            if (req == null || req.scenarioName() == null || req.scenarioName().isBlank()) {
+                sendJson(exchange, 400, Map.of("error", "scenarioName is required."));
+                return;
+            }
+            boolean dismissed = runManager.dismissActiveFailure(req.scenarioName());
+            HistoryInsights history = runManager.historyStore().computeInsights();
+            List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures(history);
+            List<ScenarioEvidence> evidence = failureEvidenceStore.loadAll();
+            sendJson(exchange, 200, Map.of(
+                    "dismissed", dismissed,
+                    "scenarioName", req.scenarioName().trim(),
+                    "remainingFailures", failures.size(),
+                    "failures", failures,
+                    "evidence", evidence
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleRerunScenarios(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            RerunScenariosRequest req = readJson(exchange, RerunScenariosRequest.class);
+            String browser = (req == null || req.browser() == null || req.browser().isBlank())
+                    ? "firefox" : req.browser();
+            String viewport = (req == null || req.viewport() == null || req.viewport().isBlank())
+                    ? "desktop" : req.viewport();
+            RunRequest runReq = new RunRequest(
+                    browser,
+                    "",
+                    "auto",
+                    true,
+                    false,
+                    false,
+                    "1",
+                    false,
+                    12,
+                    1,
+                    viewport,
+                    "",
+                    "java-bdd",
+                    ""
+            );
+            String label = (req != null && req.scenarioNames() != null && req.scenarioNames().size() == 1)
+                    ? "Re-run Scenario: " + req.scenarioNames().get(0)
+                    : "Re-run Flaky Scenarios";
+            sendJson(exchange, 200, runManager.startRerunScenarios(
+                    runReq, req == null ? List.of() : req.scenarioNames(), label));
+        } catch (IllegalArgumentException | IllegalStateException | JsonParseException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
     }
 
     private void handleAcceptBaseline(HttpExchange exchange) throws IOException {
@@ -1269,6 +1395,7 @@ public final class TestAnalystApp {
                     "Test report file not found. Run a test suite first.");
             return;
         }
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache, must-revalidate");
         byte[] bytes = Files.readAllBytes(file);
         sendBytes(exchange, 200, contentTypeFor(file.getFileName().toString()), bytes);
     }
@@ -1388,8 +1515,10 @@ public final class TestAnalystApp {
         if (!requireMethod(exchange, "GET")) {
             return;
         }
+        String timeframe = queryParam(exchange.getRequestURI().getRawQuery(), "timeframe");
         WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
-        RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(
+                snap, runManager.historyStore().loadRuns(), timeframe);
         sendJson(exchange, 200, rtm);
     }
 
@@ -1397,17 +1526,20 @@ public final class TestAnalystApp {
         if (!requireMethod(exchange, "GET")) {
             return;
         }
-        String query = exchange.getRequestURI().getQuery();
-        boolean html = query != null && query.contains("format=html");
+        String query = exchange.getRequestURI().getRawQuery();
+        boolean html = "html".equalsIgnoreCase(queryParam(query, "format"));
+        String timeframe = TraceabilityService.normalizeTimeframe(queryParam(query, "timeframe"));
         WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
-        RtmSnapshot rtm = TraceabilityService.buildMatrix(snap);
+        RtmSnapshot rtm = TraceabilityService.buildMatrix(
+                snap, runManager.historyStore().loadRuns(), timeframe);
+        String suffix = "all".equals(timeframe) ? "" : "-" + timeframe;
         if (html) {
             exchange.getResponseHeaders().set(
-                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit.html\"");
+                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit" + suffix + ".html\"");
             sendText(exchange, 200, "text/html; charset=UTF-8", TraceabilityService.toAuditHtml(rtm));
         } else {
             exchange.getResponseHeaders().set(
-                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit.csv\"");
+                    "Content-Disposition", "attachment; filename=\"aegis-rtm-audit" + suffix + ".csv\"");
             sendText(exchange, 200, "text/csv; charset=UTF-8", TraceabilityService.toCsv(rtm));
         }
     }
@@ -1774,14 +1906,29 @@ public final class TestAnalystApp {
         if (!requireMethod(exchange, "POST")) {
             return;
         }
-        if (playgroundService.isSlowApiDelay()) {
+        String query = exchange.getRequestURI().getRawQuery();
+        String fault = queryParam(query, "fault").toLowerCase(Locale.ROOT);
+        String caseId = queryParam(query, "case");
+        if (playgroundService.isSlowApiDelay() || "slow".equals(fault)) {
             try {
-                Thread.sleep(1800L);
+                Thread.sleep("slow".equals(fault) ? 1200L : 1800L);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             }
         }
-        if (playgroundService.isApiCheckout500()) {
+        if ("auth401".equals(fault)) {
+            sendJson(exchange, 401, Map.of(
+                    "error", "Session expired or invalid bearer token on Checkout API",
+                    "bugFlag", "fault=auth401"));
+            return;
+        }
+        if ("flaky".equals(fault) && playgroundService.nextFlakyAttemptShouldFail(caseId)) {
+            sendJson(exchange, 503, Map.of(
+                    "error", "Transient upstream 503 Service Unavailable (flaky scenario " + caseId + ")",
+                    "bugFlag", "fault=flaky"));
+            return;
+        }
+        if (playgroundService.isApiCheckout500() || "api500".equals(fault)) {
             sendJson(exchange, 500, Map.of(
                     "error", "Injected 500 Internal Server Error on Checkout API",
                     "bugFlag", "apiCheckout500"));
@@ -1790,6 +1937,21 @@ public final class TestAnalystApp {
         sendJson(exchange, 201, Map.of(
                 "orderId", "ORD-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT),
                 "status", "CONFIRMED"));
+    }
+
+    private static String queryParam(String rawQuery, String key) {
+        if (rawQuery == null || rawQuery.isBlank() || key == null) {
+            return "";
+        }
+        for (String pair : rawQuery.split("&")) {
+            int eq = pair.indexOf('=');
+            String k = eq >= 0 ? pair.substring(0, eq) : pair;
+            if (key.equalsIgnoreCase(k)) {
+                String v = eq >= 0 ? pair.substring(eq + 1) : "";
+                return java.net.URLDecoder.decode(v, StandardCharsets.UTF_8);
+            }
+        }
+        return "";
     }
 
     private String resolveOriginUrl(HttpExchange exchange) {
@@ -1813,6 +1975,34 @@ public final class TestAnalystApp {
         }
     }
 
+    private void handleTestModeStart(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            TestModeStartRequest req = readJson(exchange, TestModeStartRequest.class);
+            boolean headed = req != null && Boolean.TRUE.equals(req.headed());
+            boolean allEngines = req == null || req.allEngines() == null || Boolean.TRUE.equals(req.allEngines());
+            sendJson(exchange, 202, appTestModeService.start(headed, allEngines));
+        } catch (IllegalStateException | IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleTestModeStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, appTestModeService.status());
+    }
+
+    private void handleTestModeStop(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        sendJson(exchange, 200, appTestModeService.stop());
+    }
+
     private void handleStaticWebApp(HttpExchange exchange) throws IOException {
         if (!requireMethod(exchange, "GET")) {
             return;
@@ -1830,6 +2020,13 @@ public final class TestAnalystApp {
         };
         if (resourcePath.isEmpty()) {
             sendText(exchange, 404, "text/plain; charset=UTF-8", "Not found");
+            return;
+        }
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache, must-revalidate");
+        Path liveDevAsset = projectRoot.resolve("src/main/resources" + resourcePath).normalize();
+        Path allowedWebapp = projectRoot.resolve("src/main/resources/webapp").normalize();
+        if (liveDevAsset.startsWith(allowedWebapp) && Files.isRegularFile(liveDevAsset)) {
+            sendBytes(exchange, 200, contentTypeFor(resourcePath), Files.readAllBytes(liveDevAsset));
             return;
         }
         try (InputStream stream = TestAnalystApp.class.getResourceAsStream(resourcePath)) {
@@ -2125,5 +2322,14 @@ public final class TestAnalystApp {
     }
 
     private record PlaygroundTranslateRequest(String step) {
+    }
+
+    private record QuarantineRequest(String scenarioName, Boolean quarantined, String reason) {
+    }
+
+    private record RerunScenariosRequest(List<String> scenarioNames, String browser, String viewport) {
+    }
+
+    private record TestModeStartRequest(Boolean headed, Boolean allEngines) {
     }
 }

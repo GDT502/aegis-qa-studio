@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -114,10 +115,23 @@ class WorkspaceScannerTest {
     }
 
     @Test
-    void buildsWorkQueueRespectingTagsAndPendingExclusion() {
-        WorkspaceScanner scanner = new WorkspaceScanner(Path.of(""));
+    void buildsWorkQueueRespectingTagsAndPendingExclusion(@TempDir Path tempDir) throws IOException {
+        Path feat = tempDir.resolve("src/test/resources/features/smoke.feature");
+        Files.createDirectories(feat.getParent());
+        Files.writeString(feat, """
+                Feature: Smoke Queue
+                  @smoke
+                  Scenario: Active smoke test
+                    Given Sarah opens "https://www.saucedemo.com"
+
+                  @smoke @pending
+                  Scenario: Upcoming pending smoke test
+                    Given Sarah opens "https://www.saucedemo.com"
+                """, StandardCharsets.UTF_8);
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
         List<WorkspaceScanner.WorkBatch> smokeBatches = scanner.buildExecutionQueue("@smoke", false);
-        assertFalse(smokeBatches.isEmpty());
+        assertEquals(1, smokeBatches.size());
         assertTrue(smokeBatches.stream().allMatch(b -> !b.featureTargets().isEmpty()));
         assertTrue(smokeBatches.stream().allMatch(b -> b.featureTargets().get(0).contains(".feature:")));
     }

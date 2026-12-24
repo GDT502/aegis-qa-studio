@@ -80,8 +80,8 @@ class TestAnalystAppTest {
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, tdApiRes.statusCode());
-            assertTrue(tdApiRes.body().contains("UPSTREAM"));
-            assertTrue(tdApiRes.body().contains("DOWNSTREAM"));
+            assertTrue(tdApiRes.body().contains("\"nodes\""));
+            assertTrue(tdApiRes.body().contains("\"relationships\""));
 
             HttpResponse<String> selfTestRes = client.send(
                     HttpRequest.newBuilder(
