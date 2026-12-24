@@ -16,8 +16,8 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** MMYY.<iteration> format: 1226.3 = December 2026, Iteration 3. */
-    public static final String VERSION = "1226.3";
+    /** YYMM.<iteration> CalVer format: 2612.3 = December 2026, Iteration 3. */
+    public static final String VERSION = "2612.3";
     public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 3";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
@@ -147,7 +147,7 @@ public final class AppInfo {
     public static List<RoadmapMilestone> buildProductRoadmap() {
         return List.of(
                 new RoadmapMilestone(
-                        "v1226.1",
+                        "v2612.1",
                         "Core Platform Hardening, Full Self-Test & Synthetic Data",
                         "SHIPPED",
                         "Dec 2026",
@@ -158,7 +158,7 @@ public final class AppInfo {
                         )
                 ),
                 new RoadmapMilestone(
-                        "v1226.2",
+                        "v2612.2",
                         "Failure Evidence, Flaky Triage & Unified Execution Studio",
                         "SHIPPED",
                         "Dec 2026",
@@ -170,7 +170,7 @@ public final class AppInfo {
                         )
                 ),
                 new RoadmapMilestone(
-                        "v1226.3",
+                        "v2612.3",
                         "Protected Custom Tests, Test Code Editor & Cross-Platform",
                         "SHIPPED",
                         "Dec 2026 (Current)",
@@ -184,7 +184,7 @@ public final class AppInfo {
                         )
                 ),
                 new RoadmapMilestone(
-                        "v1226.4",
+                        "v2612.4",
                         "GitHub Actions CI, PR Quality Gates & Slack/Teams Webhooks",
                         "UP_NEXT",
                         "Next Release",
@@ -195,10 +195,10 @@ public final class AppInfo {
                         )
                 ),
                 new RoadmapMilestone(
-                        "v1227.1",
+                        "v2701.1",
                         "AI Failure Assistant & Visual Regression Diffing",
                         "PLANNED",
-                        "Q1 2027",
+                        "Jan 2027",
                         List.of(
                                 "Ask-Aegis AI root-cause chat & custom Java step body generator",
                                 "Pixel-level visual regression baseline diffing with tolerance masks",
@@ -206,10 +206,10 @@ public final class AppInfo {
                         )
                 ),
                 new RoadmapMilestone(
-                        "v1227.2",
+                        "v2702.1",
                         "Enterprise Team Governance & Performance Trend Alerts",
                         "PLANNED",
-                        "Q1 2027",
+                        "Feb 2027",
                         List.of(
                                 "Multi-user Role-Based Access Control (Admin / QA Lead / Viewer)",
                                 "Immutable compliance audit trail & signed PDF release certificates",
