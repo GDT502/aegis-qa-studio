@@ -3913,6 +3913,58 @@ html[data-theme="light"] #tab-selftest .std-quick-card {
     gap: 3px;
 }
 
+.wh-config-grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+@media (max-width: 820px) {
+    .wh-config-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.wh-toggles-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 12px;
+}
+
+.wh-workflow-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+}
+
+.wh-deliveries-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin-top: 6px;
+}
+
+.wh-deliveries-table th,
+.wh-deliveries-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+}
+
+.wh-deliveries-table th {
+    color: var(--text-soft);
+    font-weight: 600;
+}
+
+
 
 
 

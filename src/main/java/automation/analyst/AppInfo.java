@@ -16,9 +16,9 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** YYMM.<iteration> CalVer format: 2612.3 = December 2026, Iteration 3. */
-    public static final String VERSION = "2612.3";
-    public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 3";
+    /** YYMM.<iteration> CalVer format: 2612.4 = December 2026, Iteration 4. */
+    public static final String VERSION = "2612.4";
+    public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 4";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
     private AppInfo() {
@@ -137,6 +137,7 @@ public final class AppInfo {
                         "Self-Test Lite (Startup) & Full Codebase Hardening Audit",
                         "Failure Evidence (Console + Network Capture) & Flaky Triage",
                         "Protected Custom Tests & Sandboxed Test Code Editor",
+                        "GitHub Actions CI, PR Quality Gates & Slack / Teams / Discord Webhooks",
                         "Cross-Platform Native Windows, macOS & Linux Support",
                         "Unified Interactive HTML Reports, Filmstrips & RTM Hub"
                 ),
@@ -173,7 +174,7 @@ public final class AppInfo {
                         "v2612.3",
                         "Protected Custom Tests, Test Code Editor & Cross-Platform",
                         "SHIPPED",
-                        "Dec 2026 (Current)",
+                        "Dec 2026",
                         List.of(
                                 "Custom Test Locking protecting hand-tuned work from Flush & Autopilot",
                                 "Sandboxed Test Code Editor: javac Auto-Fix, Highlighting, Diff, Find/Replace, "
@@ -186,19 +187,20 @@ public final class AppInfo {
                 new RoadmapMilestone(
                         "v2612.4",
                         "GitHub Actions CI, PR Quality Gates & Slack/Teams Webhooks",
-                        "UP_NEXT",
-                        "Next Release",
+                        "SHIPPED",
+                        "Dec 2026 (Current)",
                         List.of(
-                                "One-click .github/workflows/aegis-qa.yml CI pipeline generator",
-                                "Automated GitHub PR Quality Gate Summary with Go/No-Go verdict & Failure Evidence",
-                                "Rich Slack Block Kit & Microsoft Teams Adaptive Card webhook alerts"
+                                "One-click .github/workflows/qa-pipeline.yml CI & PR Quality Gate generator",
+                                "Automated GitHub PR Quality Gate Markdown with Go/No-Go verdict & Failure Evidence",
+                                "Auto-detected Slack Block Kit, MS Teams Adaptive Card & Discord webhooks "
+                                        + "with delivery audit log"
                         )
                 ),
                 new RoadmapMilestone(
                         "v2701.1",
                         "AI Failure Assistant & Visual Regression Diffing",
-                        "PLANNED",
-                        "Jan 2027",
+                        "UP_NEXT",
+                        "Jan 2027 (Next)",
                         List.of(
                                 "Ask-Aegis AI root-cause chat & custom Java step body generator",
                                 "Pixel-level visual regression baseline diffing with tolerance masks",

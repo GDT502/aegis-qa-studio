@@ -69,7 +69,10 @@ let latestSelfTestReport = null;
 let selfTestEventSource = null;
 let recorderPollTimer = null;
 let ciPackCache = null;
-let activeCiArtifactId = "dockerfile";
+let activeCiArtifactId = "github_actions";
+let webhookConfigCache = null;
+let notificationBundleCache = null;
+let activeWebhookPreviewTab = "github";
 let rtmCache = null;
 let rtmScopeFilter = "ALL";
 let lastJavaStepsBackup = "";
@@ -696,12 +699,17 @@ function renderBpfStageFlyout(runStatus) {
     });
     $("bpf-run-stage-btn").addEventListener("click", () => {
         $("run-tags").value = stage.tagName;
-        if (stage.key === "in_dev" && $("run-include-pending")) {
-            $("run-include-pending").checked = true;
+        if ($("run-include-pending")) {
+            $("run-include-pending").checked = stage.key === "in_dev";
         }
         selectedBpfStageKey = "";
         renderSprintStageBoard(cachedSprintStages, latestRunStatus);
-        if ($("run-tests-btn")) { $("run-tests-btn").click(); }
+        showToast("Starting " + shortStageLabel(stage, 0) + " (" + stage.tagName + ")...");
+        if ($("run-form")) {
+            $("run-form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        } else if ($("start-run-btn")) {
+            $("start-run-btn").click();
+        }
     });
     $("bpf-close-flyout-btn").addEventListener("click", () => {
         selectedBpfStageKey = "";
@@ -2324,10 +2332,7 @@ function initCommandPalette() {
             switchTab("reporting");
             switchReportingView("importer");
         } },
-        { label: "Open Multi-Cloud & Multi-CI Blueprints (AWS, GCP, Azure, GitLab)", sub: "Cloud", run: () => {
-            switchTab("labs");
-            switchLabsView("cipack");
-        } },
+        { label: "Open CI/CD, PR Gates & Multi-Cloud Blueprints (GitHub, AWS, GCP, Azure)", sub: "Comms", run: () => switchTab("cicd") },
         { label: "Open Executive Go / No-Go Release Wallboard (TV Mode)", sub: "Wallboard", run: () => openWallboard() },
         { label: "Open Requirements Traceability Matrix (RTM) & Audit Export", sub: "RTM", run: () => {
             switchTab("reporting");
@@ -2347,7 +2352,7 @@ function initCommandPalette() {
         } },
         { label: "Go to Dashboard Home (Self-Test, Presets, Reset & Playground)", sub: "Home", run: () => showStartupSelfTestDashboard() },
         { label: "Open QA Training Playground (Practice App, Bug Drills & Missions)", sub: "Training", run: () => switchTab("playground") },
-        { label: "Go to QA Labs (Recorder, Chaos Proxy, OWASP & CI Pack)", sub: "Labs", run: () => switchTab("labs") },
+        { label: "Go to Security & Quality Tools (Recorder, Chaos Proxy, OWASP)", sub: "Observe", run: () => switchTab("labs") },
         { label: "Start Guided Stakeholder Demo Tour (11 Stops)", sub: "Demo", run: () => {
             if (window.AegisDemoTour) { window.AegisDemoTour.start(); }
         } },
@@ -2358,6 +2363,8 @@ function initCommandPalette() {
         } },
         { label: "Run Aegis Studio Self-Test Analyst (Full Health Audit)", sub: "Self-Test", run: () => openSelfTestModal(true) },
         { label: "Ask AI QA Copilot (Open Chat Drawer)", sub: "AI", run: () => toggleCopilotDrawer(true) },
+        { label: "Copy GitHub PR Quality Gate Summary", sub: "Comms", run: () => handleCopyPrSummary() },
+        { label: "Open Comms — Webhooks & Alerts (Slack / Teams / Discord)", sub: "Comms", run: () => switchTab("comms") },
         { label: "Copy Slack / Teams Release Summary", sub: "Export", run: () => handleCopyExport("slack") },
         { label: "Copy Markdown QA Sign-Off Report", sub: "Export", run: () => handleCopyExport("markdown") },
         { label: "Open Full Interactive Test Report", sub: "Report", run: () => window.open("/reports/index.html?t=" + Date.now(), "_blank") }
@@ -3420,7 +3427,7 @@ function switchLabsView(viewKey) {
     if (viewKey === "security") { loadSecurityState(); }
     if (viewKey === "quality") { loadTestQualityAudit(); }
     if (viewKey === "exploratory") { loadExploratorySession(); }
-    if (viewKey === "cipack") { loadCiPackState(); loadCloudBlueprints(); }
+    if (viewKey === "cipack") { loadCiPackState(); loadTeamWebhookStudio(); loadSchedules(); loadCloudBlueprints(); }
 }
 
 function loadLabsTab() {
@@ -3430,6 +3437,7 @@ function loadLabsTab() {
     loadTestQualityAudit();
     loadExploratorySession();
     loadCiPackState();
+    loadTeamWebhookStudio();
     loadCloudBlueprints();
 }
 
@@ -3716,6 +3724,226 @@ function renderCiPack(pack) {
     if (selected) {
         if ($("ci-preview-title")) { $("ci-preview-title").textContent = `${selected.title} (${selected.relativePath})`; }
         if ($("ci-preview-editor")) { $("ci-preview-editor").value = selected.content || ""; }
+    }
+}
+
+function detectWebhookPlatformLabel(url, platformOverride) {
+    const p = (platformOverride && platformOverride !== "auto") ? platformOverride : "";
+    const low = (p || url || "").toLowerCase();
+    if (low === "slack" || low.includes("hooks.slack.com") || low.includes("slack.com/api")) {
+        return { id: "slack", label: "Slack Block Kit", pill: "pill-green" };
+    }
+    if (low === "teams" || low.includes("webhook.office.com") || low.includes("logic.azure.com")
+            || low.includes("powerplatform.com") || low.includes("office365.com")) {
+        return { id: "teams", label: "MS Teams Adaptive Card", pill: "pill-indigo" };
+    }
+    if (low === "discord" || low.includes("discord.com/api/webhooks") || low.includes("discordapp.com/api/webhooks")) {
+        return { id: "discord", label: "Discord Embed", pill: "pill-indigo" };
+    }
+    if (!url || !url.trim()) {
+        return { id: "auto", label: "Auto-Detect", pill: "pill-muted" };
+    }
+    return { id: "generic", label: "Generic JSON", pill: "pill-amber" };
+}
+
+function updateRunWebhookPill() {
+    const pill = $("run-webhook-platform-pill");
+    const input = $("run-webhook-url");
+    if (!pill) { return; }
+    const typed = input ? input.value.trim() : "";
+    if (typed) {
+        const info = detectWebhookPlatformLabel(typed, "auto");
+        pill.textContent = info.label;
+        pill.className = "pill " + info.pill;
+        return;
+    }
+    if (webhookConfigCache && webhookConfigCache.configured && webhookConfigCache.config.notifyOnRunComplete) {
+        const info = detectWebhookPlatformLabel(
+            webhookConfigCache.config.webhookUrl, webhookConfigCache.config.platform);
+        pill.textContent = "Auto: " + info.label;
+        pill.className = "pill pill-green";
+    } else {
+        pill.textContent = "Not Set";
+        pill.className = "pill pill-muted";
+    }
+}
+
+async function loadTeamWebhookStudio() {
+    try {
+        const [cfg, bundle] = await Promise.all([
+            fetchJson("/api/webhooks/config"),
+            fetchJson("/api/ci-pack/pr-summary")
+        ]);
+        webhookConfigCache = cfg;
+        notificationBundleCache = bundle;
+        renderTeamWebhookConfig(cfg);
+        renderNotificationPreview(bundle);
+        updateRunWebhookPill();
+    } catch {
+        // Ignore offline/initial load errors
+    }
+}
+
+function renderTeamWebhookConfig(snap) {
+    if (!snap || !snap.config) { return; }
+    const cfg = snap.config;
+    if ($("wh-url-input") && document.activeElement !== $("wh-url-input")) {
+        if (cfg.webhookUrl || !$("wh-url-input").value.trim()) {
+            $("wh-url-input").value = cfg.webhookUrl || "";
+        }
+    }
+    if ($("wh-platform-select")) { $("wh-platform-select").value = cfg.platform || "auto"; }
+    if ($("wh-opt-autorun")) { $("wh-opt-autorun").checked = Boolean(cfg.notifyOnRunComplete); }
+    if ($("wh-opt-failonly")) { $("wh-opt-failonly").checked = Boolean(cfg.notifyOnFailureOnly); }
+    if ($("wh-opt-evidence")) { $("wh-opt-evidence").checked = Boolean(cfg.includeFailureEvidence); }
+    if ($("wh-opt-flaky")) { $("wh-opt-flaky").checked = Boolean(cfg.includeFlakyRadar); }
+
+    const effectiveUrl = cfg.webhookUrl || ($("wh-url-input") ? $("wh-url-input").value.trim() : "");
+    const info = detectWebhookPlatformLabel(effectiveUrl, cfg.platform);
+    if ($("wh-detected-pill")) {
+        $("wh-detected-pill").textContent = info.label;
+        $("wh-detected-pill").className = "pill " + info.pill;
+    }
+    if ($("wh-status-pill")) {
+        $("wh-status-pill").textContent = snap.configured
+            ? (cfg.notifyOnRunComplete ? "Auto-Notify Active" : "Saved (Manual)")
+            : "Not Configured";
+        $("wh-status-pill").className = "pill " + (snap.configured ? "pill-green" : "pill-muted");
+    }
+
+    const deliveries = snap.recentDeliveries || [];
+    if ($("wh-deliveries-count")) {
+        $("wh-deliveries-count").textContent = `${deliveries.length} delivery attempt(s)`;
+    }
+    const wrap = $("wh-deliveries-wrap");
+    if (!wrap) { return; }
+    if (deliveries.length === 0) {
+        wrap.innerHTML = `<div class="feature-meta">No webhook deliveries sent yet. Configure a URL above or send a test alert.</div>`;
+        return;
+    }
+    const rows = deliveries.slice(0, 8).map(d => `
+        <tr>
+            <td><span class="pill ${d.delivered ? "pill-green" : "pill-red"}">${d.delivered ? "HTTP " + d.statusCode : (d.statusCode ? "HTTP " + d.statusCode : "ERR")}</span></td>
+            <td><strong>${escapeHtml(d.platform || "generic")}</strong></td>
+            <td><code>${escapeHtml(d.targetMasked || "")}</code></td>
+            <td>${escapeHtml(d.verdict || "--")}</td>
+            <td>${escapeHtml(String(d.latencyMs || 0))}ms</td>
+            <td>${escapeHtml(d.message || "")}</td>
+        </tr>
+    `).join("");
+    wrap.innerHTML = `
+        <table class="wh-deliveries-table">
+            <thead><tr><th>Status</th><th>Format</th><th>Endpoint</th><th>Verdict</th><th>Latency</th><th>Detail</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+    `;
+}
+
+function renderNotificationPreview(bundle) {
+    if (!bundle) { return; }
+    const pill = $("ci-pr-verdict-pill");
+    if (pill) {
+        pill.textContent = "Verdict: " + (bundle.verdict || "--");
+        pill.className = "pill " + (bundle.verdict === "GO"
+            ? "pill-green"
+            : bundle.verdict === "NO-GO"
+                ? "pill-red"
+                : bundle.verdict === "CONDITIONAL GO" ? "pill-amber" : "pill-muted");
+    }
+    const editor = $("wh-preview-editor");
+    if (!editor) { return; }
+    if (activeWebhookPreviewTab === "slack") {
+        editor.value = bundle.slackPayloadJson || "";
+    } else if (activeWebhookPreviewTab === "teams") {
+        editor.value = bundle.teamsPayloadJson || "";
+    } else if (activeWebhookPreviewTab === "discord") {
+        editor.value = bundle.discordPayloadJson || "";
+    } else {
+        editor.value = bundle.githubPrMarkdown || "";
+    }
+}
+
+async function handleSaveTeamWebhook() {
+    try {
+        const payload = {
+            webhookUrl: $("wh-url-input") ? $("wh-url-input").value.trim() : "",
+            platform: $("wh-platform-select") ? $("wh-platform-select").value : "auto",
+            notifyOnRunComplete: $("wh-opt-autorun") ? $("wh-opt-autorun").checked : true,
+            notifyOnFailureOnly: $("wh-opt-failonly") ? $("wh-opt-failonly").checked : false,
+            includeFailureEvidence: $("wh-opt-evidence") ? $("wh-opt-evidence").checked : true,
+            includeFlakyRadar: $("wh-opt-flaky") ? $("wh-opt-flaky").checked : true
+        };
+        webhookConfigCache = await fetchJson("/api/webhooks/config", {
+            method: "POST",
+            body: JSON.stringify(payload)
+        });
+        renderTeamWebhookConfig(webhookConfigCache);
+        updateRunWebhookPill();
+        notificationBundleCache = await fetchJson("/api/webhooks/preview", {
+            method: "POST",
+            body: JSON.stringify({ webhookUrl: payload.webhookUrl, platform: payload.platform })
+        });
+        renderNotificationPreview(notificationBundleCache);
+        showToast("Saved Team Webhook configuration!");
+    } catch (err) {
+        showToast("Webhook save failed: " + err.message, true);
+    }
+}
+
+async function handleSendRichWebhook(explicitUrl, explicitPlatform) {
+    try {
+        const url = explicitUrl !== undefined
+            ? explicitUrl
+            : ($("wh-url-input") ? $("wh-url-input").value.trim() : "");
+        const platform = explicitPlatform !== undefined
+            ? explicitPlatform
+            : ($("wh-platform-select") ? $("wh-platform-select").value : "auto");
+        const res = await fetchJson("/api/webhooks/send", {
+            method: "POST",
+            body: JSON.stringify({ webhookUrl: url, platform })
+        });
+        if (res.config) {
+            webhookConfigCache = res.config;
+            renderTeamWebhookConfig(res.config);
+        }
+        const del = res.delivery || {};
+        showToast(del.message || "Webhook dispatched!", !del.delivered);
+    } catch (err) {
+        showToast("Webhook dispatch failed: " + err.message, true);
+    }
+}
+
+async function handleCopyPrSummary() {
+    try {
+        const bundle = await fetchJson("/api/ci-pack/pr-summary");
+        notificationBundleCache = bundle;
+        await navigator.clipboard.writeText(bundle.githubPrMarkdown || "");
+        showToast("Copied GitHub PR Quality Gate Markdown to clipboard!");
+    } catch (err) {
+        showToast("PR Summary copy failed: " + err.message, true);
+    }
+}
+
+async function handleSyncGitHubWorkflow() {
+    try {
+        const res = await fetchJson("/api/ci-pack/sync-workflow", {
+            method: "POST",
+            body: JSON.stringify({
+                defaultBranch: $("ci-wf-branch") ? $("ci-wf-branch").value.trim() : "main",
+                defaultTagFilter: $("ci-wf-tags") ? $("ci-wf-tags").value.trim() : "not @pending and not @wip",
+                postPrComment: $("ci-wf-pr-comment") ? $("ci-wf-pr-comment").checked : true,
+                dispatchWebhookSecret: $("ci-wf-webhook") ? $("ci-wf-webhook").checked : true,
+                uploadReportsArtifact: true
+            })
+        });
+        activeCiArtifactId = "github_actions";
+        if (res.pack) {
+            ciPackCache = res.pack;
+            renderCiPack(ciPackCache);
+        }
+        showToast(res.message || "Saved .github/workflows/qa-pipeline.yml!");
+    } catch (err) {
+        showToast("Workflow sync failed: " + err.message, true);
     }
 }
 
@@ -4932,6 +5160,14 @@ function bindEvents() {
             if (tab.dataset.tab === "labs") {
                 loadLabsTab();
             }
+            if (tab.dataset.tab === "comms") {
+                loadTeamWebhookStudio();
+                loadSchedules();
+            }
+            if (tab.dataset.tab === "cicd") {
+                loadCiPackState();
+                loadCloudBlueprints();
+            }
             if (tab.dataset.tab === "playground") {
                 loadPlaygroundState();
             }
@@ -5088,6 +5324,22 @@ function bindEvents() {
     $("clone-analyst-btn").addEventListener("click", handleCloneAnalystNow);
     $("stop-run-btn").addEventListener("click", handleStopRun);
     $("scan-live-url-btn").addEventListener("click", handleScanLiveUrl);
+    if ($("copy-pr-summary-btn")) {
+        $("copy-pr-summary-btn").addEventListener("click", handleCopyPrSummary);
+    }
+    if ($("rep-send-webhook-btn")) {
+        $("rep-send-webhook-btn").addEventListener("click", async () => {
+            if (!webhookConfigCache) {
+                try { webhookConfigCache = await fetchJson("/api/webhooks/config"); } catch { /* ignore */ }
+            }
+            if (webhookConfigCache && webhookConfigCache.configured) {
+                await handleSendRichWebhook("", "");
+            } else {
+                switchTab("comms");
+                showToast("Configure your Slack / Teams / Discord webhook URL first.");
+            }
+        });
+    }
     $("copy-slack-summary-btn").addEventListener("click", () => handleCopyExport("slack"));
     $("copy-md-summary-btn").addEventListener("click", () => handleCopyExport("markdown"));
     $("refresh-debugger-btn").addEventListener("click", loadInsights);
@@ -5631,6 +5883,60 @@ function bindEvents() {
             await navigator.clipboard.writeText($("ci-preview-editor").value);
             showToast("Copied CI artifact contents!");
         });
+    }
+    if ($("ci-sync-workflow-btn")) {
+        $("ci-sync-workflow-btn").addEventListener("click", handleSyncGitHubWorkflow);
+    }
+    if ($("ci-copy-pr-btn")) {
+        $("ci-copy-pr-btn").addEventListener("click", handleCopyPrSummary);
+    }
+    if ($("wh-save-btn")) {
+        $("wh-save-btn").addEventListener("click", handleSaveTeamWebhook);
+    }
+    if ($("wh-send-test-btn")) {
+        $("wh-send-test-btn").addEventListener("click", () => handleSendRichWebhook());
+    }
+    if ($("wh-copy-payload-btn")) {
+        $("wh-copy-payload-btn").addEventListener("click", async () => {
+            const val = $("wh-preview-editor") ? $("wh-preview-editor").value : "";
+            await navigator.clipboard.writeText(val);
+            showToast("Copied active payload to clipboard!");
+        });
+    }
+    if ($("wh-refresh-preview-btn")) {
+        $("wh-refresh-preview-btn").addEventListener("click", loadTeamWebhookStudio);
+    }
+    if ($("wh-url-input")) {
+        $("wh-url-input").addEventListener("input", () => {
+            const info = detectWebhookPlatformLabel(
+                $("wh-url-input").value, $("wh-platform-select") ? $("wh-platform-select").value : "auto");
+            if ($("wh-detected-pill")) {
+                $("wh-detected-pill").textContent = info.label;
+                $("wh-detected-pill").className = "pill " + info.pill;
+            }
+        });
+    }
+    if ($("wh-platform-select")) {
+        $("wh-platform-select").addEventListener("change", () => {
+            const info = detectWebhookPlatformLabel(
+                $("wh-url-input") ? $("wh-url-input").value : "", $("wh-platform-select").value);
+            if ($("wh-detected-pill")) {
+                $("wh-detected-pill").textContent = info.label;
+                $("wh-detected-pill").className = "pill " + info.pill;
+            }
+        });
+    }
+    document.querySelectorAll("#wh-preview-tabs .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            activeWebhookPreviewTab = btn.dataset.whTab || "github";
+            document.querySelectorAll("#wh-preview-tabs .seg-btn").forEach(b => {
+                b.classList.toggle("active", b === btn);
+            });
+            renderNotificationPreview(notificationBundleCache);
+        });
+    });
+    if ($("run-webhook-url")) {
+        $("run-webhook-url").addEventListener("input", updateRunWebhookPill);
     }
     if ($("wb-target-framework")) {
         $("wb-target-framework").addEventListener("change", e => convertWorkbenchFramework(e.target.value));
@@ -6892,8 +7198,8 @@ async function openAboutModal(defaultTab = "info") {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2612.3"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2612.3"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2612.4"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2612.4"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;

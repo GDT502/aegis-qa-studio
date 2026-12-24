@@ -13,6 +13,11 @@ import automation.analyst.ChaosProxyService.ChaosConfig;
 import automation.analyst.ChaosProxyService.ChaosProbeResult;
 import automation.analyst.ChaosProxyService.ChaosSnapshot;
 import automation.analyst.CiPackService.CiPackSnapshot;
+import automation.analyst.CiPackService.WorkflowOptions;
+import automation.analyst.TeamNotificationService.NotificationBundle;
+import automation.analyst.TeamNotificationService.RunSummaryContext;
+import automation.analyst.TeamNotificationService.WebhookConfigSnapshot;
+import automation.analyst.TeamNotificationService.WebhookDeliveryRecord;
 import automation.analyst.CloudDeploymentPackService.BlueprintPackSnapshot;
 import automation.analyst.CloudDeploymentPackService.CloudBlueprint;
 import automation.analyst.CloudGridProfileService.CloudGridSnapshot;
@@ -114,6 +119,7 @@ public final class TestAnalystApp {
     private final ChaosProxyService chaosProxyService;
     private final SecurityAuditService securityAuditService;
     private final CiPackService ciPackService;
+    private final TeamNotificationService teamNotificationService;
     private final TestQualityAuditorService testQualityAuditor;
     private final ExploratorySessionService exploratoryService;
     private final CloudGridProfileService cloudGridService;
@@ -151,6 +157,7 @@ public final class TestAnalystApp {
         this.chaosProxyService = new ChaosProxyService();
         this.securityAuditService = new SecurityAuditService(this.projectRoot);
         this.ciPackService = new CiPackService(this.projectRoot);
+        this.teamNotificationService = new TeamNotificationService(this.projectRoot);
         this.testQualityAuditor = new TestQualityAuditorService(this.projectRoot);
         this.exploratoryService = new ExploratorySessionService(this.projectRoot);
         this.cloudGridService = new CloudGridProfileService(this.projectRoot);
@@ -299,7 +306,12 @@ public final class TestAnalystApp {
         registerContext("/api/chaos/probe", this::handleChaosProbe);
         registerContext("/api/chaos", this::handleChaos);
         registerContext("/api/security/audit", this::handleSecurityAudit);
+        registerContext("/api/ci-pack/pr-summary", this::handleCiPrSummary);
+        registerContext("/api/ci-pack/sync-workflow", this::handleCiSyncWorkflow);
         registerContext("/api/ci-pack", this::handleCiPack);
+        registerContext("/api/webhooks/config", this::handleWebhookConfig);
+        registerContext("/api/webhooks/preview", this::handleWebhookPreview);
+        registerContext("/api/webhooks/send", this::handleWebhookSend);
         registerContext("/api/rtm/export", this::handleRtmExport);
         registerContext("/api/rtm", this::handleRtm);
         registerContext("/api/quality-audit", this::handleQualityAudit);
@@ -1263,11 +1275,13 @@ public final class TestAnalystApp {
         }
         try {
             WebhookTestRequest req = readJson(exchange, WebhookTestRequest.class);
-            String msg = RunScheduler.sendWebhookNotification(
-                    req.webhookUrl(),
-                    "Aegis QA Studio — Test webhook alert connected successfully!"
-            );
-            sendJson(exchange, 200, Map.of("message", msg));
+            RunSummaryContext ctx = buildNotificationContext();
+            WebhookDeliveryRecord rec = teamNotificationService.dispatchRichWebhook(
+                    req.webhookUrl(), req.platform(), ctx);
+            sendJson(exchange, 200, Map.of(
+                    "message", rec.message(),
+                    "delivery", rec
+            ));
         } catch (IllegalArgumentException | JsonParseException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
         }
@@ -1524,12 +1538,117 @@ public final class TestAnalystApp {
         }
     }
 
+    private RunSummaryContext buildNotificationContext() {
+        WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        List<ScenarioEvidence> evidences = failureEvidenceStore.loadAll();
+        return teamNotificationService.buildContext(snap, history, quality, evidences);
+    }
+
     private void handleCiPack(HttpExchange exchange) throws IOException {
         if (!requireMethod(exchange, "GET")) {
             return;
         }
         CiPackSnapshot snap = ciPackService.inspect();
         sendJson(exchange, 200, snap);
+    }
+
+    private void handleCiPrSummary(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        List<ScenarioEvidence> evidences = failureEvidenceStore.loadAll();
+        NotificationBundle bundle = teamNotificationService.buildNotificationBundle(
+                snap, history, quality, evidences, "", "");
+        sendJson(exchange, 200, bundle);
+    }
+
+    private void handleCiSyncWorkflow(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            WorkflowSyncRequest req = readJson(exchange, WorkflowSyncRequest.class);
+            WorkflowOptions opts = new WorkflowOptions(
+                    req.defaultBranch(),
+                    req.defaultTagFilter(),
+                    req.postPrComment() == null || req.postPrComment(),
+                    req.dispatchWebhookSecret() == null || req.dispatchWebhookSecret(),
+                    req.uploadReportsArtifact() == null || req.uploadReportsArtifact()
+            );
+            CiPackSnapshot snap = ciPackService.writeGitHubActionsWorkflow(opts);
+            sendJson(exchange, 200, Map.of(
+                    "message", "Updated " + CiPackService.GITHUB_WORKFLOW_REL_PATH
+                            + " with PR Quality Gate & Team Webhook steps.",
+                    "pack", snap
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleWebhookConfig(HttpExchange exchange) throws IOException {
+        if ("GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 200, teamNotificationService.readConfigSnapshot());
+            return;
+        }
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            WebhookConfigRequest req = readJson(exchange, WebhookConfigRequest.class);
+            WebhookConfigSnapshot snap = teamNotificationService.saveConfig(
+                    req.webhookUrl(),
+                    req.platform(),
+                    req.notifyOnRunComplete() == null || req.notifyOnRunComplete(),
+                    Boolean.TRUE.equals(req.notifyOnFailureOnly()),
+                    req.includeFailureEvidence() == null || req.includeFailureEvidence(),
+                    req.includeFlakyRadar() == null || req.includeFlakyRadar()
+            );
+            sendJson(exchange, 200, snap);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleWebhookPreview(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            WebhookTestRequest req = readJson(exchange, WebhookTestRequest.class);
+            WorkspaceSnapshot snap = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+            HistoryInsights history = runManager.historyStore().computeInsights();
+            QualitySnapshot quality = qualityGateService.readSnapshot();
+            List<ScenarioEvidence> evidences = failureEvidenceStore.loadAll();
+            NotificationBundle bundle = teamNotificationService.buildNotificationBundle(
+                    snap, history, quality, evidences, req.webhookUrl(), req.platform());
+            sendJson(exchange, 200, bundle);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleWebhookSend(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            WebhookTestRequest req = readJson(exchange, WebhookTestRequest.class);
+            RunSummaryContext ctx = buildNotificationContext();
+            WebhookDeliveryRecord rec = teamNotificationService.dispatchRichWebhook(
+                    req.webhookUrl(), req.platform(), ctx);
+            sendJson(exchange, 200, Map.of(
+                    "delivery", rec,
+                    "config", teamNotificationService.readConfigSnapshot()
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
     }
 
     private void handleRtm(HttpExchange exchange) throws IOException {
@@ -2188,7 +2307,24 @@ public final class TestAnalystApp {
             String webhookUrl) {
     }
 
-    private record WebhookTestRequest(String webhookUrl) {
+    private record WebhookTestRequest(String webhookUrl, String platform) {
+    }
+
+    private record WebhookConfigRequest(
+            String webhookUrl,
+            String platform,
+            Boolean notifyOnRunComplete,
+            Boolean notifyOnFailureOnly,
+            Boolean includeFailureEvidence,
+            Boolean includeFlakyRadar) {
+    }
+
+    private record WorkflowSyncRequest(
+            String defaultBranch,
+            String defaultTagFilter,
+            Boolean postPrComment,
+            Boolean dispatchWebhookSecret,
+            Boolean uploadReportsArtifact) {
     }
 
     private record TestDataRequest(String story, String profile) {

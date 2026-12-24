@@ -32,7 +32,7 @@ import java.util.zip.ZipOutputStream;
 public final class AppTestModeService {
 
     private static final int MAX_LOG_LINES = 400;
-    private static final int TOTAL_E2E_STEPS = 11;
+    private static final int TOTAL_E2E_STEPS = 12;
 
     private final Path realProjectRoot;
     private final List<TestModeStep> steps = new ArrayList<>();
@@ -633,7 +633,7 @@ public final class AppTestModeService {
 
                   // STEP 1: Login Gate + Startup Self-Test Lite
                   let t0 = Date.now();
-                  emitPhase('Step 1/11: Signing in via Login Gate & checking Startup Self-Test...');
+                  emitPhase('Step 1/12: Signing in via Login Gate & checking Startup Self-Test...');
                   await page.goto(ORIGIN + '/');
                   await page.locator('#login-username').fill('admin');
                   await page.locator('#login-password').fill('aegis2026');
@@ -644,12 +644,12 @@ public final class AppTestModeService {
                   emitStep('PASS', 'Login Gate & Startup Self-Test',
                     'Signed in cleanly and startup diagnostics passed', Date.now() - t0);
 
-                  // STEP 2: All 10 Sidebar Tabs, Layout Overflow Check & About Modal
+                  // STEP 2: All 12 Sidebar Tabs, Layout Overflow Check & About Modal
                   t0 = Date.now();
-                  emitPhase('Step 2/11: Clicking all 10 sidebar tabs, checking layout & About modal...');
+                  emitPhase('Step 2/12: Clicking all 12 sidebar tabs, checking layout & About modal...');
                   const tabs = [
                     'workbench', 'coverage', 'testdata', 'runner', 'triage',
-                    'performance', 'reporting', 'insights', 'playground', 'labs'
+                    'performance', 'reporting', 'insights', 'labs', 'comms', 'cicd', 'playground'
                   ];
                   for (const tab of tabs) {
                     await page.locator(`.nav-item.tab[data-tab="${tab}"]`).click();
@@ -660,17 +660,17 @@ public final class AppTestModeService {
                   }
                   await page.locator('#about-trigger-btn').click();
                   await expect(page.locator('#about-modal-backdrop')).toBeVisible();
-                  await expect(page.locator('#about-version-badge')).toContainText('v2612');
+                  await expect(page.locator('#about-version-badge')).toContainText('v2612.4');
                   await page.locator('#about-tab-roadmap').click();
-                  await expect(page.locator('#about-roadmap-list')).toContainText('v2612.4');
+                  await expect(page.locator('#about-roadmap-list')).toContainText('v2701.1');
                   await page.screenshot({ path: path.join(SHOT_DIR, '02_tabs_about_modal.png') });
                   await page.locator('#about-close-btn').click();
-                  emitStep('PASS', '10 Sidebar Tabs, Layout & About Modal',
-                    'All 10 tabs visible, 0 horizontal overflow, About v2612.3 & Roadmap verified', Date.now() - t0);
+                  emitStep('PASS', '12 Sidebar Tabs, Layout & About Modal',
+                    'All 12 tabs visible, 0 horizontal overflow, About v2612.4 & Roadmap verified', Date.now() - t0);
 
                   // STEP 3: Upload .xlsx in Requirements Studio & Run Java BDD via Batch Autopilot
                   t0 = Date.now();
-                  emitPhase('Step 3/11: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
+                  emitPhase('Step 3/12: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
                   await page.locator('.nav-item.tab[data-tab="workbench"]').click();
                   await page.locator('#story-import-drawer summary').click();
                   await page.locator('#excel-file-input').setInputFiles(XLSX_PATH);
@@ -692,7 +692,7 @@ public final class AppTestModeService {
 
                   // STEP 4: Execution Studio (Runner / Hybrid / Canvas) & Hardware-Aware Capacity
                   await runStep('Execution Studio (Runner / Hybrid / Canvas)', async () => {
-                    emitPhase('Step 4/11: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
+                    emitPhase('Step 4/12: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
                     await page.locator('.nav-item.tab[data-tab="runner"]').click();
                     const hwResp = await request.get(ORIGIN + '/api/runs/capacity');
                     const hwJson = await hwResp.json();
@@ -718,7 +718,7 @@ public final class AppTestModeService {
 
                   // STEP 5: Triage & Healing — Apply Self-Healing Fix + HTTP 500 Evidence + Mark Resolved
                   t0 = Date.now();
-                  emitPhase('Step 5/11: Verifying Self-Healing Apply Fix & HTTP 500 Failure Evidence...');
+                  emitPhase('Step 5/12: Verifying Self-Healing Apply Fix & HTTP 500 Failure Evidence...');
                   await page.locator('.nav-item.tab[data-tab="triage"]').click();
                   await expect(page.locator('#healing-table-container'))
                     .toContainText('legacy-sign-in-v1', { timeout: 15000 });
@@ -739,7 +739,7 @@ public final class AppTestModeService {
 
                   // STEP 6: Reporting — Full Report, Filmstrip & RTM Timeframe Breakdown
                   t0 = Date.now();
-                  emitPhase('Step 6/11: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
+                  emitPhase('Step 6/12: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
                   await page.locator('.nav-item.tab[data-tab="reporting"]').click();
                   await page.locator('.rep-subtab-btn[data-rep-view="rtm"]').click();
                   await expect(page.locator('#rtm-timeframe-bar')).toBeVisible();
@@ -758,7 +758,7 @@ public final class AppTestModeService {
 
                   // STEP 7: Test Data Graph & Insights Flaky Quarantine
                   t0 = Date.now();
-                  emitPhase('Step 7/11: Checking Synthetic Test Data Graph & Insights Quarantine...');
+                  emitPhase('Step 7/12: Checking Synthetic Test Data Graph & Insights Quarantine...');
                   await page.locator('.nav-item.tab[data-tab="testdata"]').click();
                   const tdResp = await request.get(ORIGIN + '/api/testdata/graph');
                   const tdJson = await tdResp.json();
@@ -791,7 +791,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 2: TypeScript Playwright',
                       'Playwright TS runtime not installed locally — skipped', Date.now() - t0);
                   } else {
-                    emitPhase('Step 8/11: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
+                    emitPhase('Step 8/12: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'playwright-ts', browser: 'firefox', tags: '@shopping or @api',
@@ -813,7 +813,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 3: Native Karate API DSL',
                       'Skipped (Core UI + Java BDD quick mode selected)', Date.now() - t0);
                   } else {
-                    emitPhase('Step 9/11: Executing API suite on Engine 3 (Native Karate API DSL)...');
+                    emitPhase('Step 9/12: Executing API suite on Engine 3 (Native Karate API DSL)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'karate-api', browser: 'firefox', tags: '@api',
@@ -833,7 +833,7 @@ public final class AppTestModeService {
                   await runStep('Engines 4 & 5 (Pytest / Cypress) + Zero JS Errors', async () => {
                     const engineNotes: string[] = [];
                     if (ALL_ENGINES && readyMap['pytest-playwright']) {
-                      emitPhase('Step 10/11: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
+                      emitPhase('Step 10/12: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
                       await request.post(ORIGIN + '/api/runs/start', {
                         data: {
                           engine: 'pytest-playwright', browser: 'firefox', tags: '@shopping or @api',
@@ -872,7 +872,7 @@ public final class AppTestModeService {
 
                   // STEP 11: Custom Test Locking, Flush Guard & Test Code Editor
                   await runStep('Custom Test Lock, Flush Guard & Test Code Editor', async () => {
-                    emitPhase('Step 11/11: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
+                    emitPhase('Step 11/12: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
                     await expect(page.locator('#nav-code-editor-btn')).toBeVisible({ timeout: 8000 });
                     await page.locator('.nav-item.tab[data-tab="coverage"]').click({ timeout: 10000 });
                     await expect(page.locator('#tab-coverage')).toHaveClass(/active/);
@@ -1010,6 +1010,75 @@ public final class AppTestModeService {
                       detail: `Locked ${lockedTargetPath ? lockedTargetPath.split('/').pop() : 'feature'}, `
                         + 'verified 403 sandbox, javac auto-fix, revert, Safe Delete/Trash Restore & Flush Guard'
                     };
+                  });
+
+                  // STEP 12: GitHub PR Quality Gate, Workflow Sync & Rich Slack/Teams/Discord Webhooks
+                  await runStep('GitHub PR Quality Gate & Slack/Teams Webhooks', async () => {
+                    emitPhase('Step 12/12: Verifying GitHub PR Quality Gate, Workflow YAML & Rich Webhooks...');
+                    const http = require('http');
+                    let receivedBody = '';
+                    const mockServer = http.createServer((req, res) => {
+                      let raw = '';
+                      req.on('data', chunk => { raw += chunk; });
+                      req.on('end', () => {
+                        receivedBody = raw;
+                        res.writeHead(200, { 'Content-Type': 'application/json' });
+                        res.end('{"ok":true}');
+                      });
+                    });
+                    await new Promise(resolve => mockServer.listen(0, '127.0.0.1', resolve));
+                    const mockPort = mockServer.address().port;
+                    const mockUrl = `http://127.0.0.1:${mockPort}/webhook`;
+
+                    try {
+                      // Verify Reporting Hub Copy PR Summary button exists
+                      await page.locator('.nav-item.tab[data-tab="reporting"]').click({ timeout: 10000 });
+                      await expect(page.locator('#copy-pr-summary-btn')).toBeVisible({ timeout: 8000 });
+                      await expect(page.locator('#rep-send-webhook-btn')).toBeVisible({ timeout: 8000 });
+
+                      // Navigate to Comms -> Webhooks & Alerts
+                      await page.locator('.nav-item.tab[data-tab="comms"]').click({ timeout: 10000 });
+                      await expect(page.locator('#tab-comms')).toBeVisible({ timeout: 10000 });
+                      await expect(page.locator('#wh-preview-editor')).toHaveValue(/aegis-qa-pr-summary/,
+                        { timeout: 10000 });
+
+                      // Switch payload preview tabs: Slack Block Kit -> MS Teams Adaptive Card -> Discord Embed
+                      await page.locator('#wh-preview-tabs .seg-btn[data-wh-tab="slack"]').click();
+                      await expect(page.locator('#wh-preview-editor')).toHaveValue(/"blocks"/, { timeout: 5000 });
+                      await page.locator('#wh-preview-tabs .seg-btn[data-wh-tab="teams"]').click();
+                      await expect(page.locator('#wh-preview-editor')).toHaveValue(/AdaptiveCard/, { timeout: 5000 });
+                      await page.locator('#wh-preview-tabs .seg-btn[data-wh-tab="discord"]').click();
+                      await expect(page.locator('#wh-preview-editor')).toHaveValue(/"embeds"/, { timeout: 5000 });
+
+                      // Configure & Save Team Webhook (forced Slack Block Kit format) & Send Live Test Alert
+                      await page.locator('#wh-url-input').fill(mockUrl);
+                      await page.locator('#wh-platform-select').selectOption('slack');
+                      await page.locator('#wh-save-btn').click();
+                      await expect(page.locator('#wh-status-pill')).toContainText('Auto-Notify Active',
+                        { timeout: 8000 });
+                      await page.locator('#wh-send-test-btn').click();
+                      await expect(page.locator('#wh-deliveries-wrap')).toContainText('HTTP 200', { timeout: 10000 });
+                      expect(receivedBody).toContain('"blocks"');
+                      expect(receivedBody).toContain('Aegis QA Quality Gate');
+
+                      await page.screenshot({ path: path.join(SHOT_DIR, '12_github_pr_webhooks.png') });
+
+                      // Navigate to Comms -> CI/CD & PR Gates & sync GitHub Actions workflow YAML
+                      await page.locator('.nav-item.tab[data-tab="cicd"]').click({ timeout: 10000 });
+                      await expect(page.locator('#tab-cicd')).toBeVisible({ timeout: 10000 });
+                      await page.locator('#ci-sync-workflow-btn').click();
+                      await expect(page.locator('#ci-preview-editor')).toHaveValue(/TeamNotificationService/,
+                        { timeout: 8000 });
+
+                      expect(pageErrors, 'Uncaught browser page errors during Step 12').toEqual([]);
+                      return {
+                        status: 'PASS',
+                        detail: 'Verified GitHub PR Gate Markdown, Slack Block Kit / MS Teams / Discord previews, '
+                          + 'live HTTP 200 webhook delivery & qa-pipeline.yml sync'
+                      };
+                    } finally {
+                      mockServer.close();
+                    }
                   });
                 });
                 """.formatted(

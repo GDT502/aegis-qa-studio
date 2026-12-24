@@ -1,7 +1,8 @@
-name: Aegis QA Studio Pipeline & Self-Test
+name: Aegis QA Studio CI & PR Quality Gate
 
 permissions:
   contents: read
+  pull-requests: write
 
 on:
   push:
@@ -11,13 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       tag_filter:
-        description: "Optional Cucumber tag filter (e.g. @smoke, @self-healing)"
+        description: "Optional Cucumber tag filter (e.g. @smoke, @stage:Ready_in_QA)"
         required: false
         default: "not @pending and not @wip"
 
 jobs:
   unit-and-studio-self-test:
-    name: Checkstyle, Unit Tests & Studio Self-Test Analyst
+    name: Checkstyle, Unit Tests & Studio Self-Test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,16 +32,16 @@ jobs:
           cache: maven
 
       - name: Run Checkstyle, Unit Tests & Studio Self-Test Guard
-        run: mvn --batch-mode clean test
+        run: ./mvnw --batch-mode clean test
 
-      - name: Publish Self-Test Summary
+      - name: Publish Unit Gate Summary
         if: always()
         run: |
-          echo "### Aegis QA Studio Self-Test & Unit Gate" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Checkstyle + Unit Tests + Studio Self-Test Analyst completed with status: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
+          echo "### 🛡️ Aegis QA Studio — Unit & Self-Test Gate" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Status: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
 
-  bdd-acceptance-suite:
-    name: Headless Firefox Java BDD Acceptance Suite
+  bdd-acceptance-and-pr-gate:
+    name: Headless Firefox BDD Suite & PR Quality Gate
     needs: unit-and-studio-self-test
     runs-on: ubuntu-latest
     steps:
@@ -59,10 +60,57 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TAG_FILTER: ${{ github.event.inputs.tag_filter || 'not @pending and not @wip' }}
         run: |
-          mvn --batch-mode verify \
+          ./mvnw --batch-mode verify \
             -Denvironment=firefox \
             -Dself.healing.strategy=heuristic-first \
             -Dcucumber.filter.tags="$TAG_FILTER"
+
+      - name: Generate Aegis PR Quality Gate Summary & Dispatch Team Webhook
+        if: always()
+        env:
+          AEGIS_WEBHOOK_URL: ${{ secrets.AEGIS_WEBHOOK_URL }}
+        run: |
+          ./mvnw --batch-mode -q dependency:build-classpath -Dmdep.outputFile=target/ci-cp.txt
+          CP="target/classes:$(cat target/ci-cp.txt)"
+          if [ -n "$AEGIS_WEBHOOK_URL" ]; then
+            java -cp "$CP" automation.analyst.TeamNotificationService \
+              --project-root . --write-pr-summary target/aegis-pr-summary.md \
+              --webhook-url "$AEGIS_WEBHOOK_URL"
+          else
+            java -cp "$CP" automation.analyst.TeamNotificationService \
+              --project-root . --write-pr-summary target/aegis-pr-summary.md
+          fi
+          cat target/aegis-pr-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post or Update GitHub PR Quality Gate Comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('target/aegis-pr-summary.md', 'utf8');
+            const marker = '<!-- aegis-qa-pr-summary -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body
+              });
+            }
 
       - name: Upload Aegis Interactive & Summary Reports
         if: always()
@@ -75,12 +123,5 @@ jobs:
             target/universal-reports/
             target/failsafe-reports/
             target/healing-report.json
+            target/aegis-pr-summary.md
           retention-days: 14
-
-      - name: Post QA Sign-Off Summary
-        if: always()
-        run: |
-          echo "### Aegis QA Studio Acceptance Run Summary" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Browser: Headless Firefox" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Outcome: **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Download the \`aegis-qa-reports\` artifact for interactive HTML & executive summary reports." >> "$GITHUB_STEP_SUMMARY"

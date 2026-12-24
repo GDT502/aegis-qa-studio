@@ -2677,15 +2677,27 @@ public final class TestRunManager {
         this.estimatedRemainingSeconds = 0L;
         this.phase = exitCode == 0 ? "Completed — Unified Reports Ready" : "Completed with Failures";
         notifyListeners();
-        if (activeRequest != null && activeRequest.webhookUrl() != null && !activeRequest.webhookUrl().isBlank()) {
-            String url = activeRequest.webhookUrl();
-            String msg = String.format(
-                    "Aegis QA Run %s: %d passed, %d failed, %d pending (%d analyst(s), %d clone(s)).",
-                    exitCode == 0 ? "PASSED" : "FAILED",
-                    passedScenarios, failedScenarios, pendingScenarios,
-                    Math.max(1, workerStates.size()), clonesSpawned
-            );
-            Thread hookThread = new Thread(() -> RunScheduler.sendWebhookNotification(url, msg), "webhook-notifier");
+        String perRunUrl = activeRequest == null ? "" : activeRequest.webhookUrl();
+        TeamNotificationService notifier = new TeamNotificationService(projectRoot);
+        TeamNotificationService.TeamWebhookConfig savedCfg = notifier.readConfig();
+        boolean shouldDispatch = (perRunUrl != null && !perRunUrl.isBlank())
+                || (!savedCfg.webhookUrl().isBlank() && savedCfg.notifyOnRunComplete());
+        if (shouldDispatch) {
+            int finalExit = exitCode;
+            Thread hookThread = new Thread(() -> {
+                try {
+                    AnalystModels.WorkspaceSnapshot snap = scanner.scan(false, "Webhook");
+                    RunHistoryStore.HistoryInsights insights = historyStore.computeInsights();
+                    QualityGateService.QualitySnapshot quality = new QualityGateService(projectRoot).readSnapshot();
+                    List<FailureEvidenceStore.ScenarioEvidence> evidences =
+                            new FailureEvidenceStore(projectRoot).loadAll();
+                    TeamNotificationService.RunSummaryContext ctx =
+                            notifier.buildContext(snap, insights, quality, evidences);
+                    notifier.notifyOnRunCompletionIfConfigured(perRunUrl, finalExit, ctx);
+                } catch (RuntimeException ignored) {
+                    // Best-effort post-run team alert
+                }
+            }, "webhook-notifier");
             hookThread.setDaemon(true);
             hookThread.start();
         }
