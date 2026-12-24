@@ -10,6 +10,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -95,6 +96,35 @@ class TrainingPlaygroundTest {
         assertTrue(code.get("cypressJs").getAsString().contains("trainee"));
         assertTrue(code.get("pytestPy").getAsString().contains("trainee"));
         assertTrue(code.get("javaBdd").getAsString().contains("trainee"));
+    }
+
+    @Test
+    void liveBrowserSelfTestRunsRealFirefoxAndPublishesFullReportAndFilmstrip() throws Exception {
+        if (!Files.isExecutable(Path.of("node_modules/.bin/playwright"))) {
+            return;
+        }
+        HttpResponse<String> started = post("/api/self-test/live-browser", "{}");
+        assertEquals(202, started.statusCode());
+
+        JsonObject finalStatus = null;
+        for (int i = 0; i < 60; i++) {
+            Thread.sleep(500L);
+            HttpResponse<String> st = get("/api/runs/status");
+            JsonObject obj = JsonParser.parseString(st.body()).getAsJsonObject();
+            if (!obj.get("running").getAsBoolean()) {
+                finalStatus = obj;
+                break;
+            }
+        }
+        assertTrue(finalStatus != null, "Live browser self-test did not finish within 30s");
+        assertEquals(0, finalStatus.get("exitCode").getAsInt(),
+                "Expected exit 0, logs: " + finalStatus.get("logs"));
+        assertEquals(3, finalStatus.get("passedScenarios").getAsInt());
+        assertEquals(0, finalStatus.get("failedScenarios").getAsInt());
+        assertTrue(Files.isRegularFile(Path.of("target/site/serenity/index.html")));
+        assertTrue(Files.isRegularFile(Path.of("target/site/serenity/serenity-summary.html")));
+        assertTrue(Files.isRegularFile(
+                Path.of("target/site/serenity/filmstrip/selftest_01_login_gate.json")));
     }
 
     private HttpResponse<String> get(String path) throws Exception {

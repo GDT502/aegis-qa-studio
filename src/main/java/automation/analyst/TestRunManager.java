@@ -321,6 +321,291 @@ public final class TestRunManager {
         return startWithBatches(request, batches, "");
     }
 
+    public synchronized RunStatus startLiveBrowserSelfTest(String studioOrigin) {
+        if (running) {
+            throw new IllegalStateException("A test run is already in progress.");
+        }
+        String origin = (studioOrigin == null || studioOrigin.isBlank())
+                ? "http://127.0.0.1:8080" : studioOrigin.trim().replaceAll("/+$", "");
+        String engine = "playwright-ts";
+        String engineLabel = "Live Browser Self-Test (Playwright Firefox)";
+
+        logBuffer.clear();
+        workerStates.clear();
+        workerThreads.clear();
+        scalingTimeline.clear();
+        cloneTimestamps.clear();
+        activeProcesses.clear();
+        activeQueue = null;
+        activeClasspath = "";
+        activePolyglotQueue = null;
+        activePolyglotResults.clear();
+        activePolyglotEngine = engine;
+        activePolyglotLabel = engineLabel;
+        runningWorkers.set(0);
+        workerProcessFailures.set(0);
+
+        stopRequested = false;
+        running = true;
+        lastExitCode = null;
+        startedInstant = Instant.now();
+        executionPhaseStart = startedInstant;
+        lastCloneInstant = null;
+        finishedInstant = null;
+        startedAt = startedInstant.toString();
+        finishedAt = "";
+        activeRequest = new RunRequest(
+                "firefox", "@self-test-browser", "heuristic-first", true, false, false,
+                "1", false, 30, 1, "desktop", "", engine, "");
+        phase = "Running Live Browser Self-Test (Headless Firefox)";
+        progressPercent = 12;
+        expectedScenarios = 3;
+        completedScenarios = 0;
+        passedScenarios = 0;
+        failedScenarios = 0;
+        pendingScenarios = 0;
+        currentScenario = "Launching Headless Firefox against " + origin + "/playground...";
+        queueTotal = 1;
+        clonesSpawned = 0;
+        parallelThreads = 1;
+        estimatedRemainingSeconds = 8L;
+        includedStages = List.of("studio_self_test");
+        excludedStages = List.of();
+        scalingDecision = new ScalingDecision(
+                "1", 1, 20, false,
+                "Studio Self-Test launched 1 Headless Firefox Analyst against built-in Practice Store.");
+        lastCommand = engineLabel + " -> " + origin + "/playground";
+        scalingTimeline.add("[00:00] Live Browser Self-Test started against " + origin);
+        appendLog("[AEGIS SELF-TEST] Live Browser Check started (Headless Firefox) -> " + origin);
+        notifyListeners();
+
+        Thread runnerThread = new Thread(
+                () -> executeLiveBrowserSelfTest(origin, engine, engineLabel),
+                "aegis-selftest-browser");
+        runnerThread.setDaemon(true);
+        runnerThread.start();
+        return status();
+    }
+
+    private void executeLiveBrowserSelfTest(String origin, String engine, String engineLabel) {
+        int exitCode = 1;
+        WorkerState worker = new WorkerState(1, false, "");
+        worker.status = "Running Live Browser Self-Test";
+        worker.currentTask = "Headless Firefox -> " + origin + "/playground";
+        workerStates.add(worker);
+        runningWorkers.set(1);
+        notifyListeners();
+        try {
+            cleanPreviousRunArtifacts();
+            Path outDir = projectRoot.resolve("target/aegis-generated/self-test");
+            Path reportsDir = projectRoot.resolve("target/universal-reports");
+            Files.createDirectories(outDir);
+            Files.createDirectories(reportsDir);
+            Path junitPath = reportsDir.resolve("selftest-browser-junit.xml");
+            Files.deleteIfExists(junitPath);
+
+            String specCode = buildLiveBrowserSelfTestSpec(origin);
+            Files.writeString(outDir.resolve("studio_live_browser.spec.ts"), specCode, StandardCharsets.UTF_8);
+
+            String junitStr = junitPath.toAbsolutePath().toString().replace('\\', '/').replace("'", "\\'");
+            String cfgCode = """
+                    import { defineConfig } from '@playwright/test';
+                    export default defineConfig({
+                      testDir: '.',
+                      timeout: 30000,
+                      workers: 1,
+                      retries: 0,
+                      reporter: [
+                        ['list'],
+                        ['junit', { outputFile: '%s' }]
+                      ],
+                      use: {
+                        baseURL: '%s',
+                        headless: true,
+                        screenshot: 'only-on-failure'
+                      },
+                      projects: [{ name: 'firefox', use: { browserName: 'firefox' } }]
+                    });
+                    """.formatted(junitStr, origin.replace("'", "\\'"));
+            Path cfgPath = outDir.resolve("playwright.selftest.config.ts");
+            Files.writeString(cfgPath, cfgCode, StandardCharsets.UTF_8);
+
+            Path pwBin = projectRoot.resolve("node_modules/.bin/playwright");
+            if (!Files.isExecutable(pwBin)) {
+                throw new IllegalStateException(
+                        "Playwright runtime not installed yet. Open Test Runner -> Setup All Engines.");
+            }
+            List<String> cmd = List.of(pwBin.toString(), "test", "--config", cfgPath.toString());
+            appendLog("[AEGIS SELF-TEST] Command: " + String.join(" ", cmd));
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(projectRoot.toFile());
+            pb.redirectErrorStream(true);
+            pb.environment().remove("ELECTRON_RUN_AS_NODE");
+            pb.environment().put("BASE_URL", origin);
+            Process proc = pb.start();
+            activeProcesses.add(proc);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog(line);
+                    updatePolyglotLineProgress(line, worker);
+                }
+            }
+            int procExit = proc.waitFor();
+            activeProcesses.remove(proc);
+            worker.status = procExit == 0 ? "Completed" : "Completed (Failures)";
+
+            ImportedReportSummary merged = Files.isRegularFile(junitPath)
+                    ? UniversalReportImporter.parseJunitXml(
+                            Files.readString(junitPath, StandardCharsets.UTF_8), engineLabel)
+                    : null;
+            if (merged != null && !stopRequested) {
+                phase = "Publishing Full Interactive Report & Filmstrip";
+                progressPercent = 92;
+                notifyListeners();
+                SerenityRunSummary unified = UnifiedHtmlReportGenerator.publishPolyglotReport(
+                        projectRoot, engine, engineLabel, origin + "/playground", merged);
+                expectedScenarios = unified.total();
+                completedScenarios = unified.total();
+                passedScenarios = unified.passed();
+                failedScenarios = unified.failed();
+                pendingScenarios = unified.pending();
+                scalingTimeline.add("[" + formatElapsedStamp() + "] Live Browser Self-Test published: "
+                        + unified.passed() + "/" + unified.total() + " passed.");
+                appendLog("[AEGIS SELF-TEST] Full Interactive Report & Filmstrip published -> /reports/index.html");
+                recordRunHistory(activeRequest);
+                exitCode = unified.failed() == 0 && procExit == 0 ? 0 : 1;
+            } else {
+                appendLog("[AEGIS SELF-TEST] Playwright finished with exit " + procExit
+                        + " but no JUnit XML was written.");
+                exitCode = 1;
+            }
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            exitCode = 1;
+            appendLog("[AEGIS SELF-TEST] Live Browser Check error: " + e.getMessage());
+        } finally {
+            runningWorkers.set(0);
+            completeRun(stopRequested ? 130 : exitCode);
+        }
+    }
+
+    private static String buildLiveBrowserSelfTestSpec(String origin) {
+        String safeOrigin = origin.replace("'", "\\'");
+        return """
+                import * as fs from 'fs';
+                import * as path from 'path';
+                import { test, expect, Page } from '@playwright/test';
+
+                const ORIGIN = '{{ORIGIN}}';
+                const FS_DIR = path.resolve(process.cwd(), 'target/site/serenity/filmstrip');
+
+                async function snap(page: Page, slug: string, desc: string, res: string, frames: any[]) {
+                  try {
+                    fs.mkdirSync(FS_DIR, { recursive: true });
+                    const n = frames.length + 1;
+                    const fname = `${slug}_${String(n).padStart(2, '0')}.png`;
+                    await page.screenshot({ path: path.join(FS_DIR, fname), fullPage: false });
+                    frames.push({ index: n, stepDescription: desc, stepResult: res,
+                      imageUrl: '/reports/filmstrip/' + fname });
+                  } catch { /* non-fatal */ }
+                }
+
+                function saveStrip(id: string, sc: string, res: string, dur: number, frames: any[]) {
+                  try {
+                    if (!frames.length) return;
+                    fs.mkdirSync(FS_DIR, { recursive: true });
+                    const data = { id, scenarioName: sc,
+                      featureName: 'Aegis Studio Live Browser Self-Test',
+                      result: res, durationMs: dur, frames };
+                    fs.writeFileSync(path.join(FS_DIR, id + '.json'), JSON.stringify(data, null, 2));
+                  } catch { /* non-fatal */ }
+                }
+
+                test.describe('Aegis Studio Live Browser Self-Test', () => {
+                  test('#1 Studio Login Gate renders cleanly in Firefox', async ({ page }) => {
+                    const frames: any[] = [];
+                    const t0 = Date.now();
+                    let status = 'SUCCESS';
+                    try {
+                      await page.goto(ORIGIN + '/');
+                      await expect(page.locator('#aegis-login-form')).toBeVisible();
+                      await snap(page, 'selftest_01_login_gate',
+                        'Given Aegis Studio opens in Headless Firefox', 'SUCCESS', frames);
+                      await expect(page.locator('body')).toContainText('Aegis QA Studio');
+                      await snap(page, 'selftest_01_login_gate',
+                        'Then the Aegis QA Studio Sign-In Gate is visible', 'SUCCESS', frames);
+                    } catch (e) {
+                      status = 'FAILURE';
+                      await snap(page, 'selftest_01_login_gate', 'Failure state', 'FAILURE', frames);
+                      throw e;
+                    } finally {
+                      saveStrip('selftest_01_login_gate',
+                        'Studio Login Gate renders cleanly in Firefox', status, Date.now() - t0, frames);
+                    }
+                  });
+
+                  test('#2 Practice Store trainee sign-in and category filter', async ({ page }) => {
+                    const frames: any[] = [];
+                    const t0 = Date.now();
+                    let status = 'SUCCESS';
+                    try {
+                      await page.goto(ORIGIN + '/playground');
+                      await snap(page, 'selftest_02_store_login',
+                        'Given Trainee opens Aegis Training Store', 'SUCCESS', frames);
+                      await page.locator('#username').fill('trainee');
+                      await page.locator('#password').fill('practice123');
+                      await page.getByRole('button', { name: 'Sign In' }).click();
+                      await expect(page.locator('#shop-card')).toBeVisible();
+                      await snap(page, 'selftest_02_store_login',
+                        'When Trainee signs in with valid credentials', 'SUCCESS', frames);
+                      await page.locator('#category').selectOption('Books');
+                      await expect(page.locator('#catalog-grid')).toContainText('QA Automation Handbook');
+                      await snap(page, 'selftest_02_store_login',
+                        'Then filtering Books displays QA Automation Handbook', 'SUCCESS', frames);
+                    } catch (e) {
+                      status = 'FAILURE';
+                      await snap(page, 'selftest_02_store_login', 'Failure state', 'FAILURE', frames);
+                      throw e;
+                    } finally {
+                      saveStrip('selftest_02_store_login',
+                        'Practice Store trainee sign-in and category filter', status, Date.now() - t0, frames);
+                    }
+                  });
+
+                  test('#3 Practice Store cart checkout confirmation', async ({ page }) => {
+                    const frames: any[] = [];
+                    const t0 = Date.now();
+                    let status = 'SUCCESS';
+                    try {
+                      await page.goto(ORIGIN + '/playground');
+                      await page.locator('#username').fill('trainee');
+                      await page.locator('#password').fill('practice123');
+                      await page.getByRole('button', { name: 'Sign In' }).click();
+                      await page.getByRole('button', { name: /Add Aegis Mechanical Keyboard/i }).click();
+                      await snap(page, 'selftest_03_checkout',
+                        'When Trainee adds Aegis Mechanical Keyboard to cart', 'SUCCESS', frames);
+                      await page.getByRole('button', { name: 'Checkout' }).click();
+                      await expect(page.locator('#order-msg')).toContainText('Order Confirmed');
+                      await snap(page, 'selftest_03_checkout',
+                        'Then Checkout displays Order Confirmed receipt', 'SUCCESS', frames);
+                    } catch (e) {
+                      status = 'FAILURE';
+                      await snap(page, 'selftest_03_checkout', 'Failure state', 'FAILURE', frames);
+                      throw e;
+                    } finally {
+                      saveStrip('selftest_03_checkout',
+                        'Practice Store cart checkout confirmation', status, Date.now() - t0, frames);
+                    }
+                  });
+                });
+                """.replace("{{ORIGIN}}", safeOrigin);
+    }
+
     private synchronized RunStatus startPolyglotUnifiedRun(RunRequest request, String engine) {
         if (running) {
             throw new IllegalStateException("A test run is already in progress.");

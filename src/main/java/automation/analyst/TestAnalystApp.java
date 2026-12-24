@@ -242,6 +242,7 @@ public final class TestAnalystApp {
         server.createContext("/api/polyglot/stop", this::handlePolyglotStop);
         server.createContext("/api/self-test/run", this::handleSelfTest);
         server.createContext("/api/self-test/stream", this::handleSelfTestStream);
+        server.createContext("/api/self-test/live-browser", this::handleLiveBrowserSelfTest);
         server.createContext("/reports", this::handleSerenityReports);
         server.createContext("/", this::handleStaticWebApp);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -1648,6 +1649,18 @@ public final class TestAnalystApp {
         }
         int bound = server != null ? server.getAddress().getPort() : DEFAULT_PORT;
         return "http://localhost:" + bound;
+    }
+
+    private void handleLiveBrowserSelfTest(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            RunStatus started = runManager.startLiveBrowserSelfTest(resolveOriginUrl(exchange));
+            sendJson(exchange, 202, started);
+        } catch (IllegalStateException ex) {
+            sendJson(exchange, 409, Map.of("error", ex.getMessage()));
+        }
     }
 
     private void handleStaticWebApp(HttpExchange exchange) throws IOException {

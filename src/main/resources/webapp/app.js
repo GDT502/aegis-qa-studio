@@ -4510,7 +4510,7 @@ function bindEvents() {
     if ($("st-browser-run-btn")) {
         $("st-browser-run-btn").addEventListener("click", () => {
             closeSelfTestModal();
-            triggerTagRun("@smoke");
+            runLiveBrowserSelfTest();
         });
     }
     if ($("st-copy-btn")) {
@@ -4925,6 +4925,9 @@ function bindEvents() {
             const u = $("sidebar-user-badge") ? $("sidebar-user-badge").textContent : "admin";
             startBootSplashSelfTest({ username: u, displayName: u });
         });
+    }
+    if ($("std-live-browser-btn")) {
+        $("std-live-browser-btn").addEventListener("click", () => runLiveBrowserSelfTest());
     }
     if ($("std-enter-workbench-btn")) {
         $("std-enter-workbench-btn").addEventListener("click", () => switchTab("workbench"));
@@ -5689,6 +5692,20 @@ async function translatePlaygroundStep() {
 
 let lastStartupSelfTestReport = null;
 let stdStatusFilter = "ALL";
+
+async function runLiveBrowserSelfTest() {
+    try {
+        const status = await fetchJson("/api/self-test/live-browser", { method: "POST" });
+        wasRunning = !!status.running;
+        renderRunStatus(status);
+        switchTab("runner");
+        connectRunSseStream();
+        startPollingRun();
+        showToast("Live Browser Self-Test launched (Headless Firefox) — Full Report & Filmstrip will publish automatically!");
+    } catch (err) {
+        showToast("Live Browser Self-Test failed to start: " + err.message, true);
+    }
+}
 
 function setStdStatusFilter(status) {
     stdStatusFilter = status || "ALL";
