@@ -3893,6 +3893,7 @@ html[data-theme="light"] #tab-selftest .std-quick-card {
 .roadmap-card.rm-shipped { border-left-color: var(--success); }
 .roadmap-card.rm-up_next { border-left-color: var(--primary); background: rgba(99, 102, 241, 0.08); }
 .roadmap-card.rm-planned { border-left-color: var(--amber); }
+.roadmap-card.rm-vision { border-left-color: #38bdf8; }
 
 .roadmap-card-head {
     display: flex;

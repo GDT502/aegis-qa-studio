@@ -7168,7 +7168,8 @@ function renderAboutRoadmap(milestones) {
     box.innerHTML = items.map(m => {
         const cls = "rm-" + String(m.status || "planned").toLowerCase();
         const badgeCls = m.status === "SHIPPED" ? "pill-green"
-            : (m.status === "UP_NEXT" ? "pill-indigo" : "pill-amber");
+            : (m.status === "UP_NEXT" ? "pill-indigo"
+                : (m.status === "VISION" ? "pill-cyan" : "pill-amber"));
         const statusLabel = m.status === "UP_NEXT" ? "UP NEXT" : m.status;
         const bullets = (m.highlights || []).map(h => `<li>${escapeHtml(h)}</li>`).join("");
         return `

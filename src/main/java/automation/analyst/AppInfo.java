@@ -217,6 +217,72 @@ public final class AppInfo {
                                 "Immutable compliance audit trail & signed PDF release certificates",
                                 "Automated latency & memory regression alerts across builds"
                         )
+                ),
+                new RoadmapMilestone(
+                        "v2703.1",
+                        "Bi-Directional Jira, Linear & Azure DevOps Sync",
+                        "VISION",
+                        "Mar 2027",
+                        List.of(
+                                "1-click bug filing directly from Failure Evidence with screenshots & XHR logs",
+                                "Auto-comment & auto-resolve linked bug tickets when regression tests pass",
+                                "Live sprint board traceability synced directly with Release Lifecycle stages"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2704.1",
+                        "Autonomous AI Exploratory Crawler",
+                        "VISION",
+                        "Apr 2027",
+                        List.of(
+                                "Point Aegis at any staging URL with zero stories written to crawl live flows",
+                                "Automatically detects broken buttons, HTTP 5xx errors, JS crashes & dead links",
+                                "Drafts executable regression .feature files from discovered user journeys"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2705.1",
+                        "Native Mobile App Testing (iOS & Android — Engine #6)",
+                        "VISION",
+                        "May 2027",
+                        List.of(
+                                "Appium & Maestro native mobile execution alongside existing web & API engines",
+                                "Local iOS Simulator / Android Emulator support plus BrowserStack & Sauce Labs grids",
+                                "Unified filmstrip, failure evidence & self-healing across mobile and web"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2706.1",
+                        "Full-Scale Load & Stress Testing (k6 / Gatling Bridge)",
+                        "VISION",
+                        "Jun 2027",
+                        List.of(
+                                "Convert functional API or browser journeys into 500+ virtual-user load tests",
+                                "p95 / p99 latency & error-rate budgets enforced in GitHub PR Quality Gates",
+                                "Automated performance degradation alerts across release history"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2707.1",
+                        "Distributed Multi-Machine Worker Cluster",
+                        "VISION",
+                        "Q3 2027",
+                        List.of(
+                                "Connect spare Macs, Linux boxes or Docker worker nodes to one Aegis Coordinator",
+                                "Elastic cross-node sharding to run 500+ test regression suites in minutes",
+                                "Live cluster topology & node health telemetry on the Execution Canvas"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2708.1",
+                        "Enterprise SSO (OIDC / SAML) & Plugin Marketplace SDK",
+                        "VISION",
+                        "Q3–Q4 2027",
+                        List.of(
+                                "Single Sign-On via Okta, Microsoft Entra ID & Google Workspace (OIDC / SAML)",
+                                "Open Plugin SDK for custom engines, reporters, data generators & hooks",
+                                "Community & private enterprise plugin registry for zero-fork extensibility"
+                        )
                 )
         );
     }
