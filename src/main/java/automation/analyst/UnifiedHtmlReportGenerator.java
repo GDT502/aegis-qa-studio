@@ -195,7 +195,7 @@ public final class UnifiedHtmlReportGenerator {
         int rowId = 1;
         for (Map.Entry<String, List<OutcomeSummary>> entry : bySuite.entrySet()) {
             long sPass = entry.getValue().stream().filter(o -> "SUCCESS".equals(o.result())).count();
-            long sFail = entry.getValue().stream().filter(o -> "FAILURE".equals(o.result())).count();
+            long sFail = entry.getValue().stream().filter(o -> isFailureResult(o.result())).count();
             suitesHtml.append("<div class=\"suite\"><div class=\"suite-head\"><strong>")
                     .append(esc(entry.getKey())).append("</strong><span>")
                     .append(sPass).append("/").append(entry.getValue().size()).append(" passed")
@@ -205,7 +205,8 @@ public final class UnifiedHtmlReportGenerator {
                     .append("<th>Duration</th><th>Detail</th></tr></thead><tbody>");
             for (OutcomeSummary o : entry.getValue()) {
                 String cls = "SUCCESS".equals(o.result()) ? "ok"
-                        : ("FAILURE".equals(o.result()) ? "bad" : "warn");
+                        : (isFailureResult(o.result()) ? "bad" : "warn");
+                String errMsg = o.errorMessage() == null ? "" : o.errorMessage();
                 ScenarioSpec spec = matchSpec(o.name(), specs);
                 ScenarioFilmstrip strip = matchFilmstrip(o.name(), filmstrips);
                 String reqId = spec != null ? spec.requirementId() : "TEST-" + rowId;
@@ -218,7 +219,7 @@ public final class UnifiedHtmlReportGenerator {
                         : "Scenario: " + o.name() + "\n  # Executed via " + engineLabel);
                 String detailId = "detail-" + rowId++;
                 String searchText = (o.name() + " " + reqId + " " + featTitle + " " + scTitle + " "
-                        + (spec != null ? spec.cucumberBlock() : "") + " " + o.errorMessage())
+                        + (spec != null ? spec.cucumberBlock() : "") + " " + errMsg)
                         .toLowerCase(Locale.ROOT);
 
                 suitesHtml.append("<tr class=\"row-item clickable\" data-status=\"").append(cls)
@@ -232,8 +233,8 @@ public final class UnifiedHtmlReportGenerator {
                         .append("<strong>").append(esc(scTitle)).append("</strong>")
                         .append("<div class=\"sub-line\">").append(esc(o.name())).append("</div></td>")
                         .append("<td>").append(o.durationMs()).append(" ms</td>")
-                        .append("<td>").append(o.errorMessage().isBlank()
-                                ? "Passed all assertions" : esc(o.errorMessage())).append("</td></tr>");
+                        .append("<td>").append(errMsg.isBlank()
+                                ? "Passed all assertions" : esc(errMsg)).append("</td></tr>");
 
                 suitesHtml.append("<tr id=\"").append(detailId).append("\" class=\"detail-row\" data-status=\"")
                         .append(cls).append("\"><td colspan=\"5\"><div class=\"drill-box\">")
@@ -251,9 +252,9 @@ public final class UnifiedHtmlReportGenerator {
                         .append("</div></div>")
                         .append("</div>");
 
-                if (!o.errorMessage().isBlank()) {
+                if (!errMsg.isBlank()) {
                     suitesHtml.append("<div class=\"err-box\"><strong>Failure Detail:</strong> ")
-                            .append(esc(o.errorMessage())).append("</div>");
+                            .append(esc(errMsg)).append("</div>");
                 }
                 suitesHtml.append("<div class=\"lbl\" style=\"margin-top:10px;\">")
                         .append("Cucumber / Gherkin Specification</div>")
@@ -263,7 +264,11 @@ public final class UnifiedHtmlReportGenerator {
                     suitesHtml.append("<div class=\"lbl\" style=\"margin-top:10px;\">Captured Step Screenshots (")
                             .append(strip.frames().size()).append(" frames)</div><div class=\"shot-strip\">");
                     for (FilmstripFrame f : strip.frames()) {
-                        suitesHtml.append("<figure class=\"shot-card\"><img src=\"").append(esc(f.imageUrl()))
+                        String safeImg = sanitizeReportImageUrl(f.imageUrl());
+                        if (safeImg.isBlank()) {
+                            continue;
+                        }
+                        suitesHtml.append("<figure class=\"shot-card\"><img src=\"").append(esc(safeImg))
                                 .append("\" alt=\"").append(esc(f.stepDescription())).append("\"><figcaption>")
                                 .append(f.index()).append(". ").append(esc(f.stepDescription()))
                                 .append("</figcaption></figure>");
@@ -440,14 +445,14 @@ public final class UnifiedHtmlReportGenerator {
                 </html>
                 """.formatted(
                 esc(engineLabel),
-                esc(engineLabel),
+                esc(engineLabel) + " &bull; Aegis " + AppInfo.VERSION,
                 esc(targetUrl),
                 esc(Instant.now().toString()),
-                summary.failed() == 0 ? "ok" : "bad",
+                (summary.failed() + summary.broken()) == 0 ? "ok" : "bad",
                 passPct,
                 summary.total(),
                 summary.passed(),
-                summary.failed(),
+                summary.failed() + summary.broken(),
                 summary.pending(),
                 imported.totalDurationSeconds(),
                 suitesHtml.toString()
@@ -462,7 +467,8 @@ public final class UnifiedHtmlReportGenerator {
             List<ScenarioSpec> specs) {
         int passPct = summary.total() > 0
                 ? (int) Math.round((summary.passed() * 100.0) / summary.total()) : 0;
-        String verdict = summary.failed() == 0 ? "PASS — READY FOR RELEASE" : "ACTION REQUIRED — FAILURES DETECTED";
+        int totalFailures = summary.failed() + summary.broken();
+        String verdict = totalFailures == 0 ? "PASS — READY FOR RELEASE" : "ACTION REQUIRED — FAILURES DETECTED";
         StringBuilder rows = new StringBuilder();
         int idx = 1;
         for (OutcomeSummary o : summary.outcomes()) {
@@ -530,14 +536,14 @@ public final class UnifiedHtmlReportGenerator {
                 </html>
                 """,
                 esc(engineLabel),
-                summary.failed() == 0 ? "#15803d" : "#b91c1c",
+                totalFailures == 0 ? "#15803d" : "#b91c1c",
                 verdict,
-                esc(engineLabel),
+                esc(engineLabel) + " (Aegis v" + AppInfo.VERSION + ")",
                 esc(targetUrl),
                 esc(Instant.now().toString()),
                 passPct,
                 summary.passed(),
-                summary.failed(),
+                totalFailures,
                 imported.totalDurationSeconds(),
                 rows.toString()
         );
@@ -764,11 +770,28 @@ public final class UnifiedHtmlReportGenerator {
         return raw == null ? "" : raw.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", " ").trim();
     }
 
+    private static boolean isFailureResult(String result) {
+        if (result == null) {
+            return false;
+        }
+        String r = result.trim().toUpperCase(Locale.ROOT);
+        return "FAILURE".equals(r) || "ERROR".equals(r) || "COMPROMISED".equals(r) || "FAILED".equals(r);
+    }
+
+    private static String sanitizeReportImageUrl(String url) {
+        if (url == null) {
+            return "";
+        }
+        String trimmed = url.trim();
+        return trimmed.startsWith("/reports/") ? trimmed : "";
+    }
+
     private static String esc(String s) {
         return s == null ? "" : s
                 .replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
-                .replace("\"", "&quot;");
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 }

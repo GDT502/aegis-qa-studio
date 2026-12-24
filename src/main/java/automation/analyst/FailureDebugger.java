@@ -54,16 +54,29 @@ public final class FailureDebugger {
                         TestRunSummary.class
                 );
                 if (poly != null && poly.outcomes() != null) {
+                    List<FilmstripService.ScenarioFilmstrip> strips =
+                            new FilmstripService(projectRoot).scanFilmstrips();
                     List<FailureDiagnosis> polyFailures = new ArrayList<>();
                     for (OutcomeSummary o : poly.outcomes()) {
-                        if (!"SUCCESS".equalsIgnoreCase(o.result()) && !"PENDING".equalsIgnoreCase(o.result())) {
+                        String res = o.result() == null ? "" : o.result().trim().toUpperCase(Locale.ROOT);
+                        boolean isFail = "FAILURE".equals(res) || "ERROR".equals(res)
+                                || "COMPROMISED".equals(res) || "FAILED".equals(res);
+                        if (isFail) {
+                            String shotUrl = "";
+                            for (FilmstripService.ScenarioFilmstrip strip : strips) {
+                                if (UnifiedHtmlReportGenerator.namesMatch(o.name(), strip.scenarioName())
+                                        && !strip.frames().isEmpty()) {
+                                    shotUrl = strip.frames().get(strip.frames().size() - 1).imageUrl();
+                                    break;
+                                }
+                            }
                             polyFailures.add(classifyFailure(
                                     o.name(),
                                     o.featureName(),
                                     o.result(),
                                     o.errorMessage(),
                                     o.featureName() + " :: " + o.name(),
-                                    "",
+                                    shotUrl,
                                     List.of("Re-run in " + (poly.engine() == null ? "selected engine" : poly.engine()))
                             ));
                         }

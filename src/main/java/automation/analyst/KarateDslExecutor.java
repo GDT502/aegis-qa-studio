@@ -35,7 +35,7 @@ public final class KarateDslExecutor {
     private static final Pattern TIME_PAT = Pattern.compile(
             "responseTime\\s*<\\s*(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern METHOD_PAT = Pattern.compile(
-            "method\\s+(GET|POST|PUT|DELETE|HEAD)", Pattern.CASE_INSENSITIVE);
+            "method\\s+(GET|POST|PUT|PATCH|DELETE|HEAD)", Pattern.CASE_INSENSITIVE);
 
     private KarateDslExecutor() {
     }
@@ -154,36 +154,37 @@ public final class KarateDslExecutor {
         List<String> containsChecks = new ArrayList<>();
 
         for (String step : spec.steps()) {
-            String low = step.toLowerCase(Locale.ROOT);
-            if (low.contains("url ")) {
-                String q = firstQuoted(step);
+            String stripped = step.replaceFirst("^(?i)(?:Given|When|Then|And|But|\\*)\\s+", "").trim();
+            String low = stripped.toLowerCase(Locale.ROOT);
+            if (low.startsWith("url ")) {
+                String q = firstQuoted(stripped);
                 if (!q.isBlank()) {
                     url = q;
                 }
-            } else if (low.contains("path ")) {
-                path = firstQuoted(step);
-            } else if (low.contains("header ")) {
-                Matcher hm = HEADER_PAT.matcher(step);
+            } else if (low.startsWith("path ")) {
+                path = firstQuoted(stripped);
+            } else if (low.startsWith("header ")) {
+                Matcher hm = HEADER_PAT.matcher(stripped);
                 if (hm.find()) {
                     headers.put(hm.group(1), hm.group(2));
                 }
-            } else if (low.contains("method ")) {
-                Matcher mm = METHOD_PAT.matcher(step);
+            } else if (low.startsWith("method ")) {
+                Matcher mm = METHOD_PAT.matcher(stripped);
                 if (mm.find()) {
                     method = mm.group(1).toUpperCase(Locale.ROOT);
                 }
-            } else if (low.contains("status ")) {
-                Matcher sm = STATUS_PAT.matcher(step);
+            } else if (low.startsWith("status ")) {
+                Matcher sm = STATUS_PAT.matcher(stripped);
                 if (sm.find()) {
                     expectedStatus = Integer.parseInt(sm.group(1));
                 }
             } else if (low.contains("responsetime")) {
-                Matcher tm = TIME_PAT.matcher(step);
+                Matcher tm = TIME_PAT.matcher(stripped);
                 if (tm.find()) {
                     maxResponseMs = Long.parseLong(tm.group(1));
                 }
-            } else if (low.contains("match") && low.contains("contains")) {
-                String q = firstQuoted(step);
+            } else if (low.startsWith("match") && low.contains("contains")) {
+                String q = firstQuoted(stripped);
                 if (!q.isBlank()) {
                     containsChecks.add(q);
                 }
@@ -202,8 +203,12 @@ public final class KarateDslExecutor {
                 rb.POST(HttpRequest.BodyPublishers.ofString("{}"));
             } else if ("PUT".equals(method)) {
                 rb.PUT(HttpRequest.BodyPublishers.ofString("{}"));
+            } else if ("PATCH".equals(method)) {
+                rb.method("PATCH", HttpRequest.BodyPublishers.ofString("{}"));
             } else if ("DELETE".equals(method)) {
                 rb.DELETE();
+            } else if ("HEAD".equals(method)) {
+                rb.method("HEAD", HttpRequest.BodyPublishers.noBody());
             } else {
                 rb.GET();
             }
@@ -283,8 +288,13 @@ public final class KarateDslExecutor {
     }
 
     private static String escXml(String s) {
-        return s == null ? "" : s.replace("&", "&amp;")
-                .replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+        if (s == null) {
+            return "";
+        }
+        String cleaned = s.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]", "");
+        return cleaned.replace("&", "&amp;")
+                .replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&apos;");
     }
 
     private static void emit(Consumer<String> log, String line) {

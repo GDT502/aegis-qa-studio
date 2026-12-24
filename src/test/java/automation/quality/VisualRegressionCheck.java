@@ -100,8 +100,14 @@ public final class VisualRegressionCheck {
 
     public static double compareAndWriteDiff(BufferedImage baseline, BufferedImage current, Path diffOut)
             throws IOException {
+        if (baseline == null || current == null) {
+            throw new IOException("Could not decode baseline or current screenshot image.");
+        }
         int width = Math.min(baseline.getWidth(), current.getWidth());
         int height = Math.min(baseline.getHeight(), current.getHeight());
+        if (width <= 0 || height <= 0) {
+            return 0.0;
+        }
         long totalPixels = (long) Math.max(baseline.getWidth(), current.getWidth())
                 * Math.max(baseline.getHeight(), current.getHeight());
         long diffPixels = totalPixels - ((long) width * height);
@@ -122,7 +128,9 @@ public final class VisualRegressionCheck {
             }
         }
         if (diffOut != null) {
-            Files.createDirectories(diffOut.getParent());
+            if (diffOut.getParent() != null) {
+                Files.createDirectories(diffOut.getParent());
+            }
             ImageIO.write(diffImg, "png", diffOut.toFile());
         }
         if (totalPixels <= 0) {
@@ -157,15 +165,21 @@ public final class VisualRegressionCheck {
             Files.createDirectories(REPORT_FILE.getParent());
             List<VisualResult> existing = new ArrayList<>();
             if (Files.isRegularFile(REPORT_FILE)) {
-                String raw = Files.readString(REPORT_FILE, StandardCharsets.UTF_8);
-                List<VisualResult> parsed = GSON.fromJson(raw, LIST_TYPE);
-                if (parsed != null) {
-                    existing.addAll(parsed);
+                try {
+                    String raw = Files.readString(REPORT_FILE, StandardCharsets.UTF_8);
+                    List<VisualResult> parsed = GSON.fromJson(raw, LIST_TYPE);
+                    if (parsed != null) {
+                        parsed.stream().filter(r -> r != null && r.pageKey() != null).forEach(existing::add);
+                    }
+                } catch (com.google.gson.JsonParseException ignored) {
+                    // Recover cleanly from truncated concurrent read
                 }
             }
-            existing.removeIf(r -> r.pageKey().equalsIgnoreCase(result.pageKey()));
+            existing.removeIf(r -> result.pageKey() != null && r.pageKey().equalsIgnoreCase(result.pageKey()));
             existing.add(result);
-            Files.writeString(REPORT_FILE, GSON.toJson(existing) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Path tmp = REPORT_FILE.resolveSibling(REPORT_FILE.getFileName() + "." + ProcessHandle.current().pid());
+            Files.writeString(tmp, GSON.toJson(existing) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, REPORT_FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ignored) {
             // Best-effort persistence
         }

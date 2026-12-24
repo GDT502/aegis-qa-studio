@@ -38,10 +38,14 @@ import java.util.zip.ZipOutputStream;
 
 public final class StoryImportValidationService {
 
+    private static final int MAX_ZIP_ENTRIES = 200;
+    private static final int MAX_XML_ENTRY_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_XLSX_COLS = 256;
+    private static final int MAX_XLSX_ROWS = 10_000;
     private static final Gson GSON = new Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
     private StoryImportValidationService() {
@@ -217,15 +221,33 @@ public final class StoryImportValidationService {
 
     // ==================== 2. JIRA CONNECTOR & VALIDATION ====================
 
+    private static boolean canUseEnvJiraCredentials(String requestedBaseUrl, String resolvedUrl) {
+        if (requestedBaseUrl == null || requestedBaseUrl.isBlank()) {
+            return true;
+        }
+        String envBase = normalizeBaseUrl(System.getenv("JIRA_BASE_URL"));
+        return !envBase.isBlank() && envBase.equalsIgnoreCase(resolvedUrl);
+    }
+
     public static ImportValidationReport testJiraConnection(String baseUrl, String email, String apiToken) {
         String url = normalizeBaseUrl(firstNonBlank(baseUrl, System.getenv("JIRA_BASE_URL")));
-        String user = firstNonBlank(email, System.getenv("JIRA_EMAIL"));
-        String token = firstNonBlank(apiToken, System.getenv("JIRA_API_TOKEN"));
+        boolean allowEnvCreds = canUseEnvJiraCredentials(baseUrl, url);
+        String user = allowEnvCreds ? firstNonBlank(email, System.getenv("JIRA_EMAIL"))
+                : (email == null ? "" : email.trim());
+        String token = allowEnvCreds ? firstNonBlank(apiToken, System.getenv("JIRA_API_TOKEN"))
+                : (apiToken == null ? "" : apiToken.trim());
         List<ValidationCheck> checks = new ArrayList<>();
 
         if (url.isBlank() || (!url.startsWith("https://") && !url.startsWith("http://"))) {
             checks.add(new ValidationCheck("Jira Base URL", "FAIL",
                     "Enter a valid Jira URL starting with https:// (e.g. https://your-team.atlassian.net)."));
+            return new ImportValidationReport("JIRA", url, 0, "", false, "FAILED",
+                    Instant.now().toString(), checks, 0, 0, 0, 0, List.of());
+        }
+        try {
+            LivePageInspector.validateUrl(url);
+        } catch (IllegalArgumentException ex) {
+            checks.add(new ValidationCheck("Jira Base URL", "FAIL", ex.getMessage()));
             return new ImportValidationReport("JIRA", url, 0, "", false, "FAILED",
                     Instant.now().toString(), checks, 0, 0, 0, 0, List.of());
         }
@@ -275,8 +297,11 @@ public final class StoryImportValidationService {
             return buildDemoJiraReport();
         }
         String url = normalizeBaseUrl(firstNonBlank(baseUrl, System.getenv("JIRA_BASE_URL")));
-        String user = firstNonBlank(email, System.getenv("JIRA_EMAIL"));
-        String token = firstNonBlank(apiToken, System.getenv("JIRA_API_TOKEN"));
+        boolean allowEnvCreds = canUseEnvJiraCredentials(baseUrl, url);
+        String user = allowEnvCreds ? firstNonBlank(email, System.getenv("JIRA_EMAIL"))
+                : (email == null ? "" : email.trim());
+        String token = allowEnvCreds ? firstNonBlank(apiToken, System.getenv("JIRA_API_TOKEN"))
+                : (apiToken == null ? "" : apiToken.trim());
         String cleanQuery = query == null ? "" : query.trim();
         boolean isJql = "jql".equalsIgnoreCase(mode);
 
@@ -568,18 +593,37 @@ public final class StoryImportValidationService {
                 targetUrl, capability, stage, combinedStory, sourceStatus, status, issues);
     }
 
+    private static byte[] readLimitedZipEntry(ZipInputStream zis) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = zis.read(buf)) != -1) {
+            total += n;
+            if (total > MAX_XML_ENTRY_BYTES) {
+                throw new IllegalArgumentException("Spreadsheet XML entry exceeds 10 MB decompressed limit.");
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
     private static List<List<String>> parseXlsxBytes(byte[] bytes) throws Exception {
         byte[] sharedStringsXml = null;
         byte[] firstSheetXml = null;
+        int entryCount = 0;
         try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
+                if (++entryCount > MAX_ZIP_ENTRIES) {
+                    throw new IllegalArgumentException("Spreadsheet archive contains too many zip entries.");
+                }
                 String name = entry.getName().toLowerCase(Locale.ROOT);
                 if ("xl/sharedstrings.xml".equals(name)) {
-                    sharedStringsXml = zis.readAllBytes();
+                    sharedStringsXml = readLimitedZipEntry(zis);
                 } else if (name.equals("xl/worksheets/sheet1.xml")
                         || (firstSheetXml == null && name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml"))) {
-                    firstSheetXml = zis.readAllBytes();
+                    firstSheetXml = readLimitedZipEntry(zis);
                 }
             }
         }
@@ -591,7 +635,8 @@ public final class StoryImportValidationService {
         Document doc = parseXmlSecure(firstSheetXml);
         NodeList rowNodes = doc.getElementsByTagNameNS("*", "row");
         List<List<String>> rows = new ArrayList<>();
-        for (int i = 0; i < rowNodes.getLength(); i++) {
+        int rowLimit = Math.min(rowNodes.getLength(), MAX_XLSX_ROWS);
+        for (int i = 0; i < rowLimit; i++) {
             Element rowEl = (Element) rowNodes.item(i);
             NodeList cells = rowEl.getElementsByTagNameNS("*", "c");
             Map<Integer, String> indexed = new LinkedHashMap<>();
@@ -601,6 +646,9 @@ public final class StoryImportValidationService {
                 Element cellEl = (Element) cells.item(c);
                 String ref = cellEl.getAttribute("r");
                 int colIdx = ref.isBlank() ? fallbackCol : colIndexFromRef(ref);
+                if (colIdx < 0 || colIdx >= MAX_XLSX_COLS) {
+                    continue;
+                }
                 fallbackCol = colIdx + 1;
                 maxCol = Math.max(maxCol, colIdx);
                 indexed.put(colIdx, readCellValue(cellEl, sharedStrings));
@@ -661,9 +709,19 @@ public final class StoryImportValidationService {
     private static Document parseXmlSecure(byte[] bytes) throws Exception {
         DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
         dbf.setNamespaceAware(true);
+        dbf.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
         dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
         dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        dbf.setXIncludeAware(false);
+        dbf.setExpandEntityReferences(false);
+        try {
+            dbf.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            dbf.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        } catch (IllegalArgumentException ignored) {
+            // Parser implementation does not support these JAXP attributes
+        }
         DocumentBuilder builder = dbf.newDocumentBuilder();
         return builder.parse(new ByteArrayInputStream(bytes));
     }

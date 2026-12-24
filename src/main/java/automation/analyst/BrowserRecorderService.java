@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -230,9 +229,14 @@ public final class BrowserRecorderService {
             sb.append("    // Record clicks or inputs to generate Selenium Page Object locators\n");
         } else {
             for (Map.Entry<String, String> entry : uniqueTargets.entrySet()) {
+                String safeSelector = entry.getValue()
+                        .replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("\r", "")
+                        .replace("\n", "");
                 sb.append("    public static final By ").append(entry.getKey())
                         .append(" = By.cssSelector(\"")
-                        .append(entry.getValue().replace("\"", "\\\"")).append("\");\n\n");
+                        .append(safeSelector).append("\");\n\n");
             }
         }
         sb.append("}\n");
@@ -259,50 +263,45 @@ public final class BrowserRecorderService {
         } catch (IOException ignored) {
             // Stream closed on process stop.
         } finally {
-            recording.set(false);
-            activeProcess = null;
-            if (actions.isEmpty()) {
-                statusMessage = "Firefox recorder closed.";
-            } else {
-                statusMessage = "Recording finished — captured " + actions.size() + " step(s).";
+            if (proc.isAlive()) {
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
+                proc.destroyForcibly();
+            }
+            synchronized (this) {
+                if (this.activeProcess == proc) {
+                    recording.set(false);
+                    activeProcess = null;
+                    if (actions.isEmpty()) {
+                        statusMessage = "Firefox recorder closed.";
+                    } else {
+                        statusMessage = "Recording finished — captured " + actions.size() + " step(s).";
+                    }
+                }
             }
         }
     }
 
-    private void addAction(String action, String selector, String label, String tag, String value, String url) {
+    private synchronized void addAction(
+            String action, String selector, String label, String tag, String value, String url) {
+        if (actions.size() >= 500) {
+            return;
+        }
         int nextNum = actions.size() + 1;
         actions.add(new RecordedAction(
                 nextNum,
                 Instant.now().toString(),
                 action == null ? "CLICK" : action.toUpperCase(Locale.ROOT),
-                selector == null ? "" : selector,
-                label == null ? "" : label,
+                selector == null ? "" : selector.replace("\r", "").replace("\n", ""),
+                label == null ? "" : label.replace("\r", "").replace("\n", ""),
                 tag == null ? "element" : tag,
-                value == null ? "" : value,
-                url == null ? activeUrl : url
+                value == null ? "" : value.replace("\r", "").replace("\n", ""),
+                url == null ? activeUrl : url.replace("\r", "").replace("\n", "")
         ));
     }
 
     private String ensureTestClasspath() throws IOException, InterruptedException {
-        Path cpFile = projectRoot.resolve("target/test-classpath.txt");
-        Path mainClass = projectRoot.resolve("target/test-classes/automation/support/LiveRecorderMain.class");
-        if (!Files.isRegularFile(cpFile) || !Files.isRegularFile(mainClass)) {
-            ProcessBuilder pb = new ProcessBuilder(
-                    "mvn", "--batch-mode", "test-compile", "dependency:build-classpath",
-                    "-Dmdep.outputFile=target/test-classpath.txt",
-                    "-DincludeScope=test", "-Dcheckstyle.skip=true"
-            );
-            pb.directory(projectRoot.toFile());
-            pb.redirectErrorStream(true);
-            configureJavaEnv(pb);
-            Process p = pb.start();
-            p.getInputStream().readAllBytes();
-            p.waitFor(60, TimeUnit.SECONDS);
-        }
-        String deps = Files.readString(cpFile, StandardCharsets.UTF_8).trim();
-        String sep = File.pathSeparator;
-        return projectRoot.resolve("target/test-classes") + sep
-                + projectRoot.resolve("target/classes") + sep + deps;
+        return LivePageInspector.ensureSharedTestClasspath(
+                projectRoot, "target/test-classes/automation/support/LiveRecorderMain.class");
     }
 
     private static String cleanLabel(String label, String selector) {

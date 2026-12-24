@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 echo "==================================================================="
 echo "  Aegis QA Studio — All-in-One Polyglot Test Engine Installer"
 echo "  Sets up: TypeScript Playwright, Cypress JS, Python Pytest & Karate"
@@ -33,6 +35,7 @@ npm install
 echo ""
 echo "[2/4] Installing Playwright Firefox browser & verifying Cypress..."
 npx playwright install firefox
+unset ELECTRON_RUN_AS_NODE
 npx cypress verify
 
 echo ""

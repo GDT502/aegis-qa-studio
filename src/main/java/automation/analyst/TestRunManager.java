@@ -42,6 +42,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
@@ -60,6 +61,7 @@ public final class TestRunManager {
     private final Path projectRoot;
     private final WorkspaceScanner scanner;
     private final RunHistoryStore historyStore;
+    private volatile TestDataGraphService testDataGraphService;
     private volatile String activeBaseUrl = "https://www.saucedemo.com";
     private volatile String activeEnvName = "QA — SauceDemo";
     private final Deque<String> logBuffer = new ArrayDeque<>();
@@ -71,7 +73,7 @@ public final class TestRunManager {
     private final List<Consumer<RunStatus>> statusListeners = new CopyOnWriteArrayList<>();
 
     private volatile boolean stopRequested;
-    private boolean running;
+    private volatile boolean running;
     private Integer lastExitCode;
     private String lastCommand = "";
     private String startedAt = "";
@@ -119,6 +121,10 @@ public final class TestRunManager {
 
     public RunHistoryStore historyStore() {
         return historyStore;
+    }
+
+    public void setTestDataGraphService(TestDataGraphService testDataGraphService) {
+        this.testDataGraphService = testDataGraphService;
     }
 
     public void setActiveEnvironment(String envName, String baseUrl) {
@@ -680,6 +686,7 @@ public final class TestRunManager {
         scalingTimeline.add("[00:00] " + initReason);
         appendLog("[AEGIS] Unified Elastic Runner started: " + engineLabel + " -> " + activeBaseUrl);
         appendLog("[ELASTIC-RUNTIME] " + initReason);
+        synthesizeRuntimeTestData(engineLabel, request == null ? "" : request.tags());
         notifyListeners();
 
         int startCount = initialAnalysts;
@@ -689,6 +696,26 @@ public final class TestRunManager {
         runnerThread.setDaemon(true);
         runnerThread.start();
         return status();
+    }
+
+    private void synthesizeRuntimeTestData(String engineLabel, String tags) {
+        TestDataGraphService service = this.testDataGraphService;
+        if (service == null) {
+            return;
+        }
+        try {
+            TestDataGraphService.DataGraphResponse graph = service.synthesizeForWorkspaceTests(
+                    "Runtime Execution (" + engineLabel + ")", activeBaseUrl, tags);
+            if (graph != null && graph.nodeCount() > 0) {
+                String msg = "Auto-synthesized " + graph.datasetId() + " (" + graph.domain()
+                        + ", " + graph.nodeCount() + " nodes, "
+                        + graph.savedFixtures().size() + " fixture file(s))";
+                scalingTimeline.add("[00:00] " + msg);
+                appendLog("[SYNTHETIC-DATA] " + msg);
+            }
+        } catch (RuntimeException ignored) {
+            // Non-fatal synthetic data preparation
+        }
     }
 
     private void executePolyglotUnified(
@@ -955,12 +982,13 @@ public final class TestRunManager {
         };
     }
 
-    private void evaluatePolyglotAutoscaling(boolean simulateSurge) {
+    private synchronized void evaluatePolyglotAutoscaling(boolean simulateSurge) {
         if (executionPhaseStart == null || activePolyglotQueue == null) {
             return;
         }
         long elapsed = Math.max(0L, Duration.between(executionPhaseStart, Instant.now()).toSeconds());
-        long sinceClone = lastCloneInstant == null ? elapsed
+        long sinceClone = lastCloneInstant == null
+                ? RuntimeAutoscaler.CLONE_COOLDOWN_SECONDS
                 : Math.max(0L, Duration.between(lastCloneInstant, Instant.now()).toSeconds());
         int activeWorkers = workerStates.size();
         int queued = activePolyglotQueue.size();
@@ -970,15 +998,39 @@ public final class TestRunManager {
             notifyListeners();
             return;
         }
-        RuntimeMetrics metrics = new RuntimeMetrics(
-                elapsed, sinceClone, completedScenarios, Math.max(1, expectedScenarios),
-                queued, activeWorkers, maxAnalysts, slaSeconds, simulateSurge);
+        RuntimeMetrics metrics = buildPolyglotRuntimeMetrics(
+                elapsed, sinceClone, activeWorkers, maxAnalysts,
+                completedScenarios, Math.max(1, expectedScenarios),
+                queued, slaSeconds, simulateSurge);
         Optional<CloneTrigger> decision = RuntimeAutoscaler.evaluate(metrics);
         if (decision.isPresent()) {
-            spawnPolyglotWorker(activeWorkers + 1, true, decision.get().reason());
+            spawnPolyglotWorker(decision.get().newAnalystNumber(), true, decision.get().reason());
         } else {
             notifyListeners();
         }
+    }
+
+    static RuntimeMetrics buildPolyglotRuntimeMetrics(
+            long elapsedSeconds,
+            long secondsSinceLastClone,
+            int activeAnalysts,
+            int maxAnalysts,
+            int completedScenarios,
+            int totalScenarios,
+            int remainingQueueBatches,
+            int slaSeconds,
+            boolean simulateSurge) {
+        return new RuntimeMetrics(
+                elapsedSeconds,
+                secondsSinceLastClone,
+                activeAnalysts,
+                maxAnalysts,
+                completedScenarios,
+                totalScenarios,
+                remainingQueueBatches,
+                slaSeconds,
+                simulateSurge
+        );
     }
 
     private ImportedReportSummary runSingleManualPolyglotSpec(
@@ -1115,7 +1167,7 @@ public final class TestRunManager {
         };
     }
 
-    private void updatePolyglotLineProgress(String rawLine, WorkerState worker) {
+    private synchronized void updatePolyglotLineProgress(String rawLine, WorkerState worker) {
         String line = rawLine.trim();
         boolean sawPass = line.startsWith("✓") || line.contains("✔ PASS") || line.contains(" PASSED");
         boolean sawFail = line.startsWith("✘") || line.startsWith("×")
@@ -1319,6 +1371,7 @@ public final class TestRunManager {
         appendLog("[ELASTIC-RUNTIME] " + initReason);
         appendLog("[ELASTIC-RUNTIME] Queued " + batches.size() + " batch(es) covering "
                 + expectedScenarios + " executable scenario(s).");
+        synthesizeRuntimeTestData("Java • BDD", request == null ? "" : request.tags());
 
         int startCount = initialAnalysts;
         Thread orchestratorThread = new Thread(
@@ -1385,10 +1438,30 @@ public final class TestRunManager {
                 activePolyglotQueue.clear();
             }
             for (Process proc : activeProcesses) {
-                proc.destroy();
+                destroyProcessTree(proc);
             }
         }
         return status();
+    }
+
+    private static void destroyProcessTree(Process proc) {
+        if (proc == null) {
+            return;
+        }
+        try {
+            proc.descendants().forEach(ProcessHandle::destroy);
+            proc.destroy();
+            if (proc.isAlive() && !proc.waitFor(2, TimeUnit.SECONDS)) {
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
+                proc.destroyForcibly();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            proc.descendants().forEach(ProcessHandle::destroyForcibly);
+            proc.destroyForcibly();
+        } catch (RuntimeException ignored) {
+            // Best-effort cleanup
+        }
     }
 
     public synchronized RunStatus status() {
@@ -1446,11 +1519,11 @@ public final class TestRunManager {
         try {
             cleanPreviousRunArtifacts();
 
-            // Phase 1: Checkstyle, Compile, Unit Tests & Export Test Classpath (without deleting target/classes)
+            // Phase 1: Checkstyle, Compile & Export Test Classpath (without deleting target/classes)
             List<String> prepCmd = List.of(
                     "mvn",
                     "--batch-mode",
-                    "test",
+                    "test-compile",
                     "dependency:build-classpath",
                     "-Dmdep.outputFile=target/test-classpath.txt",
                     "-DincludeScope=test"
@@ -1660,6 +1733,7 @@ public final class TestRunManager {
                 if (exit != 0 && !stopRequested) {
                     workerProcessFailures.incrementAndGet();
                 }
+                recordJavaBatchProgress(worker, batch);
                 if (worker.clonedAtRuntime && worker.completed.get() > 0) {
                     worker.status = "Active (Clone)";
                 }
@@ -1746,6 +1820,32 @@ public final class TestRunManager {
         }
     }
 
+    private synchronized void recordJavaBatchProgress(WorkerState worker, WorkBatch batch) {
+        if (batch == null) {
+            return;
+        }
+        Path batchXml = projectRoot.resolve("target/universal-reports")
+                .resolve("java-bdd-" + batch.id().toLowerCase(Locale.ROOT) + ".xml");
+        if (!Files.isRegularFile(batchXml)) {
+            return;
+        }
+        try {
+            String xml = Files.readString(batchXml, StandardCharsets.UTF_8);
+            ImportedReportSummary summary = UniversalReportImporter.parseJunitXml(xml, "Java • BDD");
+            if (summary != null && summary.total() > 0) {
+                passedScenarios += summary.passed();
+                failedScenarios += summary.failed();
+                pendingScenarios += summary.skipped();
+                completedScenarios += summary.total();
+                worker.completed.addAndGet(summary.total());
+                recomputeScenarioProgress();
+                notifyListeners();
+            }
+        } catch (IOException | IllegalArgumentException ignored) {
+            // Best-effort live progress update
+        }
+    }
+
     private void waitForAllWorkers() throws InterruptedException {
         int idx = 0;
         while (idx < workerThreads.size()) {
@@ -1824,6 +1924,28 @@ public final class TestRunManager {
                 // Best-effort cleanup
             }
         }
+        Path universalDir = projectRoot.resolve("target/universal-reports");
+        if (Files.isDirectory(universalDir)) {
+            try (Stream<Path> files = Files.list(universalDir)) {
+                files.filter(p -> {
+                    String name = p.getFileName().toString();
+                    return name.startsWith("java-bdd-") && name.endsWith(".xml");
+                }).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException ignored) {
+                        // Best-effort cleanup
+                    }
+                });
+            } catch (IOException ignored) {
+                // Best-effort cleanup
+            }
+        }
+        try {
+            Files.createDirectories(universalDir);
+        } catch (IOException ignored) {
+            // Best-effort directory creation
+        }
         Path targetDir = projectRoot.resolve("target");
         if (Files.isDirectory(targetDir)) {
             try (Stream<Path> files = Files.list(targetDir)) {
@@ -1891,6 +2013,7 @@ public final class TestRunManager {
         cmd.add(classpath);
         cmd.add("-Denvironment=" + browser);
         cmd.add("-Dwebdriver.base.url=" + activeBaseUrl);
+        cmd.add("-Daegis.base.url=" + activeBaseUrl);
         cmd.add("-Dheadless.mode=" + (request == null || request.headless()));
         cmd.add("-Dtest.viewport=" + normalizeViewport(request == null ? "desktop" : request.viewport()));
         cmd.add("-Dself.healing.report.path=" + healingReportPath.toAbsolutePath());

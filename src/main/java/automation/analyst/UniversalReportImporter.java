@@ -85,10 +85,14 @@ public final class UniversalReportImporter {
                         .sorted()
                         .toList();
                 for (Path xmlFile : xmls) {
-                    String content = Files.readString(xmlFile, StandardCharsets.UTF_8);
-                    ImportedReportSummary single = parseJunitXml(content, xmlFile.getFileName().toString());
-                    allCases.addAll(single.cases());
-                    filesRead++;
+                    try {
+                        String content = Files.readString(xmlFile, StandardCharsets.UTF_8);
+                        ImportedReportSummary single = parseJunitXml(content, xmlFile.getFileName().toString());
+                        allCases.addAll(single.cases());
+                        filesRead++;
+                    } catch (IOException | IllegalArgumentException ignored) {
+                        // Skip malformed or unreadable XML reports
+                    }
                 }
             } catch (IOException ignored) {
                 // Skip unreadable directories.
@@ -100,11 +104,19 @@ public final class UniversalReportImporter {
     public static ImportedReportSummary parseJunitXml(String xml, String sourceLabel) {
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
             factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
             factory.setXIncludeAware(false);
             factory.setExpandEntityReferences(false);
+            try {
+                factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+                factory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            } catch (IllegalArgumentException ignored) {
+                // Parser implementation does not support these JAXP attributes
+            }
 
             DocumentBuilder builder = factory.newDocumentBuilder();
             Document doc = builder.parse(new InputSource(new StringReader(xml)));
@@ -168,18 +180,28 @@ public final class UniversalReportImporter {
                             continue;
                         }
                         JsonObject sc = scEl.getAsJsonObject();
+                        if ("background".equalsIgnoreCase(getStr(sc, "type", ""))) {
+                            continue;
+                        }
                         String name = getStr(sc, "name", "Scenario");
                         String status = "PASSED";
                         String failMsg = "";
                         long durNanos = 0L;
-                        JsonArray steps = sc.getAsJsonArray("steps");
+                        JsonArray steps = sc.has("steps") && sc.get("steps").isJsonArray()
+                                ? sc.getAsJsonArray("steps") : null;
                         if (steps != null) {
                             for (JsonElement stEl : steps) {
-                                JsonObject res = stEl.getAsJsonObject().getAsJsonObject("result");
+                                if (!stEl.isJsonObject()) {
+                                    continue;
+                                }
+                                JsonObject stObj = stEl.getAsJsonObject();
+                                JsonObject res = stObj.has("result") && stObj.get("result").isJsonObject()
+                                        ? stObj.getAsJsonObject("result") : null;
                                 if (res == null) {
                                     continue;
                                 }
-                                if (res.has("duration")) {
+                                if (res.has("duration") && res.get("duration").isJsonPrimitive()
+                                        && res.get("duration").getAsJsonPrimitive().isNumber()) {
                                     durNanos += res.get("duration").getAsLong();
                                 }
                                 String st = getStr(res, "status", "passed").toLowerCase(Locale.ROOT);
@@ -230,21 +252,44 @@ public final class UniversalReportImporter {
                     boolean ok = !sp.has("ok") || sp.get("ok").getAsBoolean();
                     double secs = 0.0;
                     String failMsg = "";
-                    JsonArray tests = sp.getAsJsonArray("tests");
+                    JsonArray tests = sp.has("tests") && sp.get("tests").isJsonArray()
+                            ? sp.getAsJsonArray("tests") : null;
                     if (tests != null && !tests.isEmpty()) {
-                        JsonObject firstTest = tests.get(0).getAsJsonObject();
-                        JsonArray results = firstTest.getAsJsonArray("results");
-                        if (results != null && !results.isEmpty()) {
-                            JsonObject r0 = results.get(0).getAsJsonObject();
-                            if (r0.has("duration")) {
-                                secs = r0.get("duration").getAsDouble() / 1000.0;
+                        for (JsonElement tEl : tests) {
+                            if (!tEl.isJsonObject()) {
+                                continue;
                             }
-                            if (r0.has("error") && r0.get("error").isJsonObject()) {
-                                failMsg = getStr(r0.getAsJsonObject("error"), "message", "Assertion failed");
+                            JsonObject testObj = tEl.getAsJsonObject();
+                            String projectName = getStr(testObj, "projectName", "");
+                            String testName = projectName.isBlank() ? name : name + " [" + projectName + "]";
+                            double tSecs = 0.0;
+                            String tFailMsg = "";
+                            String tStatus = ok ? "PASSED" : "FAILED";
+                            JsonArray results = testObj.has("results") && testObj.get("results").isJsonArray()
+                                    ? testObj.getAsJsonArray("results") : null;
+                            if (results != null && !results.isEmpty()) {
+                                JsonObject last = results.get(results.size() - 1).getAsJsonObject();
+                                if (last.has("duration") && last.get("duration").isJsonPrimitive()
+                                        && last.get("duration").getAsJsonPrimitive().isNumber()) {
+                                    tSecs = last.get("duration").getAsDouble() / 1000.0;
+                                }
+                                String lastSt = getStr(last, "status", "").toLowerCase(Locale.ROOT);
+                                if ("passed".equals(lastSt)) {
+                                    tStatus = "PASSED";
+                                } else if ("skipped".equals(lastSt)) {
+                                    tStatus = "SKIPPED";
+                                } else if (!lastSt.isBlank()) {
+                                    tStatus = "FAILED";
+                                }
+                                if ("FAILED".equals(tStatus) && last.has("error") && last.get("error").isJsonObject()) {
+                                    tFailMsg = getStr(last.getAsJsonObject("error"), "message", "Assertion failed");
+                                }
                             }
+                            sink.add(new ImportedTestCase(fullSuite, testName, tStatus, tSecs, tFailMsg));
                         }
+                    } else {
+                        sink.add(new ImportedTestCase(fullSuite, name, ok ? "PASSED" : "FAILED", secs, failMsg));
                     }
-                    sink.add(new ImportedTestCase(fullSuite, name, ok ? "PASSED" : "FAILED", secs, failMsg));
                 }
             }
             JsonArray nested = sObj.getAsJsonArray("suites");

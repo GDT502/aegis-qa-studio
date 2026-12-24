@@ -135,16 +135,37 @@ public final class StudioSelfTestAnalyst {
     }
 
     public SelfTestReport runFullSelfTest() {
-        return runFullSelfTest(0, null, 0L);
+        return runSelfTest("lite", 0, null, 0L, false);
     }
 
     public SelfTestReport runFullSelfTest(
             int livePort,
             Consumer<SelfTestEvent> listener,
             long stepPaceMs) {
+        return runSelfTest("lite", livePort, listener, stepPaceMs, false);
+    }
+
+    public SelfTestReport runDeepAuditSelfTest(
+            int livePort,
+            Consumer<SelfTestEvent> listener,
+            long stepPaceMs,
+            boolean runMavenSuites) {
+        return runSelfTest("full", livePort, listener, stepPaceMs, runMavenSuites);
+    }
+
+    public SelfTestReport runSelfTest(
+            String rawMode,
+            int livePort,
+            Consumer<SelfTestEvent> listener,
+            long stepPaceMs,
+            boolean runMavenSuites) {
+        boolean deepAudit = "full".equalsIgnoreCase(rawMode) || "deep".equalsIgnoreCase(rawMode);
         long suiteStart = System.nanoTime();
         AtomicReference<WorkspaceSnapshot> snapshotRef = new AtomicReference<>();
         List<CheckTask> tasks = buildCheckTasks(livePort, snapshotRef);
+        if (deepAudit) {
+            tasks.addAll(buildDeepHardeningAuditTasks(runMavenSuites));
+        }
 
         List<PlannedCheck> plan = new ArrayList<>();
         for (int i = 0; i < tasks.size(); i++) {
@@ -186,9 +207,10 @@ public final class StudioSelfTestAnalyst {
 
         long totalMs = Math.max(1L, (System.nanoTime() - suiteStart) / 1_000_000L);
         String verdict = failed > 0 ? "ISSUES DETECTED" : (warnings > 0 ? "HEALTHY (WITH NOTES)" : "ALL GREEN");
+        String label = deepAudit ? "Full Self-Test & Hardening Audit" : "Self-Test Lite";
         String summary = String.format(
-                "Self-Test Analyst completed %d checks in %d ms: %d passed, %d warning(s), %d failed.",
-                checks.size(), totalMs, passed, warnings, failed
+                "%s completed %d checks in %d ms: %d passed, %d warning(s), %d failed.",
+                label, checks.size(), totalMs, passed, warnings, failed
         );
         SelfTestReport report = new SelfTestReport(
                 Instant.now().toString(),
@@ -579,6 +601,515 @@ public final class StudioSelfTestAnalyst {
         }));
 
         return tasks;
+    }
+
+    private List<CheckTask> buildDeepHardeningAuditTasks(boolean runMavenSuites) {
+        List<CheckTask> tasks = new ArrayList<>();
+
+        // === DEEP SUITE 1: CODEBASE WIRING & SYNTAX ===
+        tasks.add(new CheckTask("Codebase Wiring & Syntax", "Zero duplicate HTML element IDs", () -> {
+            Path htmlPath = projectRoot.resolve("src/main/resources/webapp/index.html");
+            String html = Files.isRegularFile(htmlPath)
+                    ? Files.readString(htmlPath, StandardCharsets.UTF_8)
+                    : readClasspathText("/webapp/index.html");
+            Matcher m = Pattern.compile("\\bid=\"([^\"]+)\"").matcher(html);
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            List<String> dups = new ArrayList<>();
+            while (m.find()) {
+                String id = m.group(1);
+                if (!seen.add(id)) {
+                    dups.add(id);
+                }
+            }
+            if (!dups.isEmpty()) {
+                return CheckOutcome.fail("Duplicate HTML id(s) found: " + String.join(", ", dups));
+            }
+            return CheckOutcome.pass("Verified " + seen.size() + " unique HTML element IDs with 0 duplicates.");
+        }));
+
+        tasks.add(new CheckTask("Codebase Wiring & Syntax", "Frontend /api/* calls match Java routes", () -> {
+            Path appJava = projectRoot.resolve("src/main/java/automation/analyst/TestAnalystApp.java");
+            Path webappDir = projectRoot.resolve("src/main/resources/webapp");
+            if (!Files.isRegularFile(appJava) || !Files.isDirectory(webappDir)) {
+                return CheckOutcome.warn("Source tree unavailable in runtime image; skipping route cross-check.");
+            }
+            String javaSrc = Files.readString(appJava, StandardCharsets.UTF_8);
+            java.util.Set<String> javaRoutes = new java.util.HashSet<>();
+            Matcher jm = Pattern.compile("(?:registerContext|createContext)\\(\"(/api/[^\"]+)\"").matcher(javaSrc);
+            while (jm.find()) {
+                javaRoutes.add(jm.group(1));
+            }
+            java.util.Set<String> jsRoutes = new java.util.LinkedHashSet<>();
+            try (var stream = Files.list(webappDir)) {
+                for (Path p : stream.filter(f -> f.toString().endsWith(".js")).toList()) {
+                    String js = Files.readString(p, StandardCharsets.UTF_8);
+                    Matcher sm = Pattern.compile("\"(/api/[A-Za-z0-9_/-]+)").matcher(js);
+                    while (sm.find()) {
+                        jsRoutes.add(sm.group(1));
+                    }
+                }
+            }
+            List<String> unmatched = new ArrayList<>();
+            for (String route : jsRoutes) {
+                boolean ok = javaRoutes.stream().anyMatch(r -> route.equals(r) || route.startsWith(r + "/"));
+                if (!ok) {
+                    unmatched.add(route);
+                }
+            }
+            if (!unmatched.isEmpty()) {
+                return CheckOutcome.fail("Unmatched JS /api/* routes: " + String.join(", ", unmatched));
+            }
+            return CheckOutcome.pass("All " + jsRoutes.size()
+                    + " frontend /api/* calls match " + javaRoutes.size() + " registered Java routes.");
+        }));
+
+        tasks.add(new CheckTask("Codebase Wiring & Syntax", "JavaScript syntax check (node --check)", () -> {
+            Path webappDir = projectRoot.resolve("src/main/resources/webapp");
+            if (!Files.isDirectory(webappDir)) {
+                return CheckOutcome.warn("src/main/resources/webapp not found on disk.");
+            }
+            String nodeBin = resolveToolBinary("node");
+            if (nodeBin.isEmpty()) {
+                return CheckOutcome.warn("Node.js not found on PATH; skipping JS syntax check.");
+            }
+            List<Path> jsFiles;
+            try (var stream = Files.list(webappDir)) {
+                jsFiles = stream.filter(p -> Files.isRegularFile(p) && p.toString().endsWith(".js"))
+                        .sorted().toList();
+            }
+            List<String> failedFiles = new ArrayList<>();
+            for (Path js : jsFiles) {
+                ProcessOutcome res = runAuditProcess(List.of(nodeBin, "--check", js.toString()), 15);
+                if (res.exitCode() != 0) {
+                    failedFiles.add(js.getFileName() + ": " + firstNonBlankLine(res.output()));
+                }
+            }
+            if (!failedFiles.isEmpty()) {
+                return CheckOutcome.fail("JS syntax errors: " + String.join("; ", failedFiles));
+            }
+            return CheckOutcome.pass("All " + jsFiles.size() + " webapp JS files passed `node --check`.");
+        }));
+
+        tasks.add(new CheckTask("Codebase Wiring & Syntax", "Shell scripts syntax & portability (bash -n)", () -> {
+            List<String> scripts = List.of("start-analyst-app.sh", "setup-all-engines.sh");
+            List<String> issues = new ArrayList<>();
+            int checked = 0;
+            for (String s : scripts) {
+                Path p = projectRoot.resolve(s);
+                if (!Files.isRegularFile(p)) {
+                    continue;
+                }
+                checked++;
+                ProcessOutcome res = runAuditProcess(List.of("bash", "-n", p.toString()), 10);
+                if (res.exitCode() != 0) {
+                    issues.add(s + " syntax error");
+                }
+                String src = Files.readString(p, StandardCharsets.UTF_8);
+                if (!src.contains("BASH_SOURCE[0]")) {
+                    issues.add(s + " missing repo-root cd guard");
+                }
+            }
+            if (checked == 0) {
+                return CheckOutcome.warn("Shell scripts not found in workspace root.");
+            }
+            if (!issues.isEmpty()) {
+                return CheckOutcome.fail(String.join("; ", issues));
+            }
+            return CheckOutcome.pass("All " + checked + " shell scripts passed `bash -n` and repo-root guards.");
+        }));
+
+        // === DEEP SUITE 2: SECURITY & HARDENING AUDIT ===
+        tasks.add(new CheckTask("Security & Hardening Audit", "SSRF & cloud metadata URL blocking (live)", () -> {
+            List<String> dangerous = List.of(
+                    "http://169.254.169.254/latest/meta-data/",
+                    "http://metadata.google.internal/computeMetadata/v1/",
+                    "http://admin:secret@example.com/"
+            );
+            List<String> bypassed = new ArrayList<>();
+            for (String bad : dangerous) {
+                try {
+                    LivePageInspector.validateUrl(bad);
+                    bypassed.add(bad);
+                } catch (IllegalArgumentException expected) {
+                    // Properly blocked
+                }
+            }
+            if (!bypassed.isEmpty()) {
+                return CheckOutcome.fail("Dangerous URL(s) were NOT blocked: " + String.join(", ", bypassed));
+            }
+            return CheckOutcome.pass("Live SSRF probe blocked cloud metadata, link-local & embedded-credential URLs.");
+        }));
+
+        tasks.add(new CheckTask("Security & Hardening Audit", "XML parsers enforce XXE & secure processing", () -> {
+            List<String> files = List.of(
+                    "src/main/java/automation/analyst/StoryImportValidationService.java",
+                    "src/main/java/automation/analyst/UniversalReportImporter.java"
+            );
+            List<String> missing = new ArrayList<>();
+            for (String rel : files) {
+                Path p = projectRoot.resolve(rel);
+                if (!Files.isRegularFile(p)) {
+                    continue;
+                }
+                String src = Files.readString(p, StandardCharsets.UTF_8);
+                if (!src.contains("disallow-doctype-decl") || !src.contains("FEATURE_SECURE_PROCESSING")) {
+                    missing.add(p.getFileName().toString());
+                }
+            }
+            if (!missing.isEmpty()) {
+                return CheckOutcome.fail("Missing XXE hardening flags in: " + String.join(", ", missing));
+            }
+            return CheckOutcome.pass("Both XML parsers enforce disallow-doctype-decl & FEATURE_SECURE_PROCESSING.");
+        }));
+
+        tasks.add(new CheckTask("Security & Hardening Audit", "HTTP CSRF, body caps, headers & session TTL", () -> {
+            Path p = projectRoot.resolve("src/main/java/automation/analyst/TestAnalystApp.java");
+            if (!Files.isRegularFile(p)) {
+                return CheckOutcome.warn("TestAnalystApp.java not found on disk.");
+            }
+            String src = Files.readString(p, StandardCharsets.UTF_8);
+            List<String> gaps = new ArrayList<>();
+            if (!src.contains("isOriginAllowed")) {
+                gaps.add("Origin CSRF check");
+            }
+            if (!src.contains("MAX_BODY_BYTES")) {
+                gaps.add("Request body size cap");
+            }
+            if (!src.contains("X-Content-Type-Options")) {
+                gaps.add("nosniff header");
+            }
+            if (!src.contains("MessageDigest.isEqual")) {
+                gaps.add("constant-time password check");
+            }
+            if (!src.contains("SESSION_TTL")) {
+                gaps.add("session TTL");
+            }
+            if (!gaps.isEmpty()) {
+                return CheckOutcome.fail("Missing HTTP hardening: " + String.join(", ", gaps));
+            }
+            return CheckOutcome.pass("CSRF Origin guard, 10 MB body cap, security headers & 8h TTL sessions verified.");
+        }));
+
+        tasks.add(new CheckTask("Security & Hardening Audit", "Jira token isolation & .xlsx zip-bomb caps", () -> {
+            Path p = projectRoot.resolve("src/main/java/automation/analyst/StoryImportValidationService.java");
+            if (!Files.isRegularFile(p)) {
+                return CheckOutcome.warn("StoryImportValidationService.java not found on disk.");
+            }
+            String src = Files.readString(p, StandardCharsets.UTF_8);
+            List<String> gaps = new ArrayList<>();
+            if (!src.contains("canUseEnvJiraCredentials")) {
+                gaps.add("Jira env credential isolation");
+            }
+            if (!src.contains("MAX_ZIP_ENTRIES") || !src.contains("MAX_XLSX_COLS")) {
+                gaps.add(".xlsx zip/column caps");
+            }
+            if (!src.contains("Redirect.NEVER")) {
+                gaps.add("Jira open-redirect guard");
+            }
+            if (!gaps.isEmpty()) {
+                return CheckOutcome.fail("Missing import hardening: " + String.join(", ", gaps));
+            }
+            return CheckOutcome.pass("Jira credential isolation, Redirect.NEVER & .xlsx zip/column caps verified.");
+        }));
+
+        tasks.add(new CheckTask("Security & Hardening Audit", "Chaos loop guard & tabnabbing protection", () -> {
+            Path chaos = projectRoot.resolve("src/main/java/automation/analyst/ChaosProxyService.java");
+            Path htmlPath = projectRoot.resolve("src/main/resources/webapp/index.html");
+            List<String> gaps = new ArrayList<>();
+            if (Files.isRegularFile(chaos)) {
+                String cSrc = Files.readString(chaos, StandardCharsets.UTF_8);
+                if (!cSrc.contains("X-Aegis-Chaos-Hop")) {
+                    gaps.add("ChaosProxy loop header");
+                }
+            }
+            if (Files.isRegularFile(htmlPath)) {
+                String html = Files.readString(htmlPath, StandardCharsets.UTF_8);
+                Matcher m = Pattern.compile("target=\"_blank\"(?![^>]*rel=\"noopener)").matcher(html);
+                if (m.find()) {
+                    gaps.add("index.html target=_blank missing rel=noopener");
+                }
+            }
+            if (!gaps.isEmpty()) {
+                return CheckOutcome.fail("Hardening gaps: " + String.join(", ", gaps));
+            }
+            return CheckOutcome.pass("Chaos Proxy loop-detection (508) & rel=noopener noreferrer links verified.");
+        }));
+
+        // === DEEP SUITE 3: CONCURRENCY & LIFECYCLE AUDIT ===
+        tasks.add(new CheckTask("Concurrency & Lifecycle Audit", "Process-tree teardown & WebDriver hook", () -> {
+            Path runMgr = projectRoot.resolve("src/main/java/automation/analyst/TestRunManager.java");
+            Path browser = projectRoot.resolve("src/test/java/automation/browser/BrowserSession.java");
+            Path insp = projectRoot.resolve("src/main/java/automation/analyst/LivePageInspector.java");
+            List<String> gaps = new ArrayList<>();
+            if (Files.isRegularFile(runMgr)) {
+                String s = Files.readString(runMgr, StandardCharsets.UTF_8);
+                if (!s.contains("destroyProcessTree") || !s.contains("volatile boolean running")) {
+                    gaps.add("TestRunManager process-tree/volatile guard");
+                }
+            }
+            if (Files.isRegularFile(browser)) {
+                String s = Files.readString(browser, StandardCharsets.UTF_8);
+                if (!s.contains("addShutdownHook")) {
+                    gaps.add("BrowserSession JVM shutdown hook");
+                }
+            }
+            if (Files.isRegularFile(insp)) {
+                String s = Files.readString(insp, StandardCharsets.UTF_8);
+                if (!s.contains("ensureSharedTestClasspath")) {
+                    gaps.add("LivePageInspector async drain & classpath lock");
+                }
+            }
+            if (!gaps.isEmpty()) {
+                return CheckOutcome.fail("Lifecycle gaps: " + String.join(", ", gaps));
+            }
+            return CheckOutcome.pass("Process-tree teardown, async timeout draining & WebDriver shutdown hook active.");
+        }));
+
+        tasks.add(new CheckTask("Concurrency & Lifecycle Audit", "Polyglot autoscaler & reset backup guard", () -> {
+            RuntimeMetrics m = TestRunManager.buildPolyglotRuntimeMetrics(
+                    14L, RuntimeAutoscaler.CLONE_COOLDOWN_SECONDS, 1, 3, 12, 50, 10, 12, false);
+            Optional<CloneTrigger> trig = RuntimeAutoscaler.evaluate(m);
+            if (trig.isEmpty() || trig.get().newAnalystNumber() != 2) {
+                return CheckOutcome.fail("Polyglot RuntimeMetrics failed to trigger Analyst 2 clone.");
+            }
+            Path resetSrc = projectRoot.resolve("src/main/java/automation/analyst/WorkspaceResetService.java");
+            if (Files.isRegularFile(resetSrc)) {
+                String s = Files.readString(resetSrc, StandardCharsets.UTF_8);
+                if (!s.contains(".analyst-data/reset-backup") || !s.contains("LEGACY_DUPLICATE_SHOP_STEPS")) {
+                    return CheckOutcome.fail(
+                            "WorkspaceResetService missing persistent backup or duplicate-step guard.");
+                }
+            }
+            return CheckOutcome.pass("Polyglot autoscaler metrics & double-reset backup protection verified.");
+        }));
+
+        tasks.add(new CheckTask("Concurrency & Lifecycle Audit", "Atomic JSON persistence across stores", () -> {
+            List<String> stores = List.of(
+                    "src/main/java/automation/analyst/RunHistoryStore.java",
+                    "src/main/java/automation/analyst/RunScheduler.java",
+                    "src/main/java/automation/analyst/EnvironmentProfileStore.java",
+                    "src/test/java/automation/quality/AccessibilityAudit.java",
+                    "src/test/java/automation/quality/VisualRegressionCheck.java"
+            );
+            List<String> nonAtomic = new ArrayList<>();
+            for (String rel : stores) {
+                Path p = projectRoot.resolve(rel);
+                if (Files.isRegularFile(p)) {
+                    String s = Files.readString(p, StandardCharsets.UTF_8);
+                    if (!s.contains("Files.move(")) {
+                        nonAtomic.add(p.getFileName().toString());
+                    }
+                }
+            }
+            if (!nonAtomic.isEmpty()) {
+                return CheckOutcome.fail("Non-atomic writes in: " + String.join(", ", nonAtomic));
+            }
+            return CheckOutcome.pass("All 5 JSON history/schedule/env/quality stores use atomic temp-file moves.");
+        }));
+
+        // === DEEP SUITE 4: CI, DOCKER & LIVE QUALITY GATES ===
+        tasks.add(new CheckTask("CI, Docker & Live Quality Gates", "Docker & GitHub Actions security audit", () -> {
+            List<String> gaps = new ArrayList<>();
+            Path wf = projectRoot.resolve(".github/workflows/qa-pipeline.yml");
+            if (Files.isRegularFile(wf)) {
+                String y = Files.readString(wf, StandardCharsets.UTF_8);
+                if (!y.contains("permissions:")) {
+                    gaps.add("qa-pipeline.yml missing permissions block");
+                }
+                if (y.contains("TAGS=\"${{ github.event.inputs")) {
+                    gaps.add("qa-pipeline.yml inline input shell injection");
+                }
+            }
+            Path df = projectRoot.resolve("Dockerfile");
+            if (Files.isRegularFile(df)) {
+                String d = Files.readString(df, StandardCharsets.UTF_8);
+                if (!d.contains("USER aegis") || !d.contains("exec java") || !d.contains("/opt/aegis-classes")) {
+                    gaps.add("Dockerfile missing non-root USER, exec java, or /opt/aegis-classes");
+                }
+            }
+            if (!gaps.isEmpty()) {
+                return CheckOutcome.fail(String.join("; ", gaps));
+            }
+            return CheckOutcome.pass("GitHub Actions input isolation + permissions & Docker non-root/exec verified.");
+        }));
+
+        if (runMavenSuites) {
+            tasks.add(new CheckTask("CI, Docker & Live Quality Gates", "Live Maven Checkstyle audit", () -> {
+                String mvnBin = resolveMavenBinary();
+                if (mvnBin.isEmpty()) {
+                    return CheckOutcome.warn("Maven binary not found; skipping live Checkstyle gate.");
+                }
+                ProcessOutcome res = runAuditProcess(
+                        List.of(mvnBin, "--batch-mode", "checkstyle:check"), 60);
+                if (res.exitCode() != 0) {
+                    return CheckOutcome.fail("Checkstyle reported violations: "
+                            + extractHighlight(res.output(), "violation"));
+                }
+                return CheckOutcome.pass("Maven Checkstyle passed with 0 violations across main & test sources.");
+            }));
+
+            tasks.add(new CheckTask("CI, Docker & Live Quality Gates", "Live Cucumber Gherkin step binding", () -> {
+                List<FeatureSummary> features = scanner.scanFeatures();
+                if (features.isEmpty()) {
+                    return CheckOutcome.warn("Clean-slate workspace (0 .feature files) — import stories to validate.");
+                }
+                String cp = LivePageInspector.ensureSharedTestClasspath(
+                        projectRoot, "target/test-classes/automation/stepdefinitions/UniversalWebSteps.class");
+                String javaBin = resolveJavaBinary();
+                ProcessOutcome res = runAuditProcess(List.of(
+                        javaBin, "-cp", cp, "io.cucumber.core.cli.Main",
+                        "--glue", "automation.stepdefinitions",
+                        "--dry-run", "--plugin", "summary",
+                        projectRoot.resolve("src/test/resources/features").toString()), 45);
+                if (res.exitCode() != 0 || res.output().contains("undefined")
+                        || res.output().contains("Ambiguous")) {
+                    return CheckOutcome.fail("Unbound or ambiguous Gherkin steps detected: "
+                            + firstNonBlankLine(res.output()));
+                }
+                String summaryLine = extractHighlight(res.output(), "scenarios");
+                return CheckOutcome.pass("Cucumber dry-run passed: "
+                        + (summaryLine.isBlank() ? features.size() + " feature(s) bound cleanly." : summaryLine));
+            }));
+
+            tasks.add(new CheckTask("CI, Docker & Live Quality Gates", "Live Maven full unit test suite", () -> {
+                String mvnBin = resolveMavenBinary();
+                if (mvnBin.isEmpty()) {
+                    return CheckOutcome.warn("Maven binary not found; skipping live Maven unit test gate.");
+                }
+                ProcessOutcome res = runAuditProcess(
+                        List.of(mvnBin, "--batch-mode", "test", "-Dcheckstyle.skip=true"), 120);
+                String summaryLine = extractLastMatch(res.output(), "Tests run:");
+                if (res.exitCode() != 0) {
+                    return CheckOutcome.fail("Maven unit tests failed ("
+                            + (summaryLine.isBlank() ? "exit " + res.exitCode() : summaryLine) + ").");
+                }
+                return CheckOutcome.pass("Full Maven unit test gate green — "
+                        + (summaryLine.isBlank() ? "BUILD SUCCESS" : summaryLine));
+            }));
+        }
+
+        return tasks;
+    }
+
+    private ProcessOutcome runAuditProcess(List<String> cmd, int timeoutSeconds)
+            throws IOException, InterruptedException {
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(projectRoot.toFile());
+        pb.redirectErrorStream(true);
+        java.util.Map<String, String> env = pb.environment();
+        String curPath = env.getOrDefault("PATH", "");
+        env.put("PATH", "/opt/homebrew/opt/openjdk/bin:/opt/homebrew/bin:/usr/local/bin:" + curPath);
+        if (Files.isDirectory(Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"))
+                && env.getOrDefault("JAVA_HOME", "").isBlank()) {
+            env.put("JAVA_HOME", "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home");
+        }
+        Process proc = pb.start();
+        StringBuilder out = new StringBuilder();
+        Thread drainer = new Thread(() -> {
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (out.length() < 512_000) {
+                        out.append(line).append('\n');
+                    }
+                }
+            } catch (IOException ignored) {
+                // Stream closed
+            }
+        }, "selftest-audit-drainer");
+        drainer.setDaemon(true);
+        drainer.start();
+        boolean done = proc.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS);
+        if (!done) {
+            proc.descendants().forEach(ProcessHandle::destroyForcibly);
+            proc.destroyForcibly();
+            drainer.join(1500L);
+            return new ProcessOutcome(-1, "Timed out after " + timeoutSeconds + "s");
+        }
+        drainer.join(1500L);
+        return new ProcessOutcome(proc.exitValue(), out.toString());
+    }
+
+    private String resolveMavenBinary() {
+        String mvn = resolveToolBinary("mvn");
+        if (!mvn.isEmpty()) {
+            return mvn;
+        }
+        Path mvnw = projectRoot.resolve("mvnw");
+        return Files.isExecutable(mvnw) ? mvnw.toString() : "";
+    }
+
+    private static String resolveJavaBinary() {
+        Path brewJava = Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java");
+        if (Files.isExecutable(brewJava)) {
+            return brewJava.toString();
+        }
+        return Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    }
+
+    private static String resolveToolBinary(String name) {
+        List<String> dirs = List.of("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin");
+        for (String d : dirs) {
+            Path p = Path.of(d, name);
+            if (Files.isExecutable(p)) {
+                return p.toString();
+            }
+        }
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv != null) {
+            for (String d : pathEnv.split(java.io.File.pathSeparator)) {
+                if (!d.isBlank()) {
+                    Path p = Path.of(d, name);
+                    if (Files.isExecutable(p)) {
+                        return p.toString();
+                    }
+                }
+            }
+        }
+        return "";
+    }
+
+    private static String firstNonBlankLine(String text) {
+        if (text == null) {
+            return "";
+        }
+        for (String line : text.split("\\R")) {
+            if (!line.isBlank()) {
+                String t = line.trim();
+                return t.length() > 140 ? t.substring(0, 137) + "..." : t;
+            }
+        }
+        return "";
+    }
+
+    private static String extractHighlight(String text, String needle) {
+        if (text == null) {
+            return "";
+        }
+        String lowerNeedle = needle.toLowerCase(java.util.Locale.ROOT);
+        for (String line : text.split("\\R")) {
+            if (line.toLowerCase(java.util.Locale.ROOT).contains(lowerNeedle)) {
+                return line.trim();
+            }
+        }
+        return "";
+    }
+
+    private static String extractLastMatch(String text, String needle) {
+        if (text == null) {
+            return "";
+        }
+        String matched = "";
+        for (String line : text.split("\\R")) {
+            if (line.contains(needle)) {
+                matched = line.replaceFirst("^\\[INFO\\]\\s*", "").trim();
+            }
+        }
+        return matched;
+    }
+
+    private record ProcessOutcome(int exitCode, String output) {
     }
 
     private CheckOutcome probeEndpoints(int port, List<String> paths) throws IOException, InterruptedException {

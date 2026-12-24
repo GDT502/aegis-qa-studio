@@ -48,9 +48,20 @@ class StudioSelfTestAnalystTest {
                 .map(c -> "[" + c.suite() + "] " + c.name() + " -> " + c.detail())
                 .collect(Collectors.joining("\n"));
 
-        assertTrue(report.totalChecks() >= 15, "Expected at least 15 self-test checks");
-        assertEquals(0, report.failed(), "Studio Self-Test detected failures:\n" + failureDetails);
+        assertTrue(report.totalChecks() >= 15, "Expected at least 15 self-test lite checks");
+        assertEquals(0, report.failed(), "Studio Self-Test Lite detected failures:\n" + failureDetails);
         assertFalse(report.checks().isEmpty());
         assertTrue(report.checks().stream().anyMatch(c -> "PASS".equals(c.status())));
+        assertTrue(report.summary().contains("Self-Test Lite"));
+
+        SelfTestReport deep = selfTest.runDeepAuditSelfTest(0, null, 0L, false);
+        String deepFailures = deep.checks().stream()
+                .filter(c -> "FAIL".equals(c.status()))
+                .map(c -> "[" + c.suite() + "] " + c.name() + " -> " + c.detail())
+                .collect(Collectors.joining("\n"));
+        assertTrue(deep.totalChecks() > report.totalChecks() + 10,
+                "Expected Full Hardening Audit to run at least 10 additional deep checks");
+        assertEquals(0, deep.failed(), "Full Self-Test & Hardening Audit detected failures:\n" + deepFailures);
+        assertTrue(deep.summary().contains("Full Self-Test & Hardening Audit"));
     }
 }

@@ -180,9 +180,13 @@ public final class MultiAnalystOrchestrator {
             return client.localFallbackStoryAnalysis(request, workspace, "Local Elastic Team");
         }
 
-        String capability = request.capability() == null || request.capability().isBlank()
+        String rawCap = request.capability() == null || request.capability().isBlank()
                 ? "shopping"
                 : request.capability().trim().toLowerCase(Locale.ROOT);
+        String capability = rawCap.replaceAll("[^a-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        if (capability.isBlank()) {
+            capability = "shopping";
+        }
         boolean readyForQa = "ready-for-qa".equalsIgnoreCase(
                 request.stage() == null ? "" : request.stage().trim());
         String stageTag = readyForQa ? "@automated @stage:Ready_in_QA" : "@pending @stage:In_Dev_Backlog";
@@ -462,7 +466,9 @@ public final class MultiAnalystOrchestrator {
             String secondaryFeature,
             String secondaryAuthor) {
         StringBuilder merged = new StringBuilder();
-        String trimmedPrimary = primaryFeature == null ? "" : primaryFeature.trim();
+        String trimmedPrimary = primaryFeature == null
+                ? ""
+                : primaryFeature.replace("\r\n", "\n").replace("\r", "\n").trim();
         int firstScenarioIdx = findFirstScenarioStart(trimmedPrimary);
         if (firstScenarioIdx > 0) {
             merged.append(trimmedPrimary, 0, firstScenarioIdx).append("\n");
@@ -472,7 +478,10 @@ public final class MultiAnalystOrchestrator {
             merged.append(trimmedPrimary).append("\n");
         }
 
-        String secondaryScenarios = extractScenarioSection(secondaryFeature);
+        String normalizedSecondary = secondaryFeature == null
+                ? ""
+                : secondaryFeature.replace("\r\n", "\n").replace("\r", "\n");
+        String secondaryScenarios = extractScenarioSection(normalizedSecondary);
         if (!secondaryScenarios.isBlank()) {
             merged.append("\n  # === Authored by ").append(secondaryAuthor).append(" ===\n");
             merged.append(secondaryScenarios).append("\n");

@@ -40,6 +40,10 @@ public final class PerformanceMonitorService {
 
     private final WorkspaceScanner scanner;
     private final TestRunManager runManager;
+    private final java.util.concurrent.atomic.AtomicBoolean started =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean probeActive =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Deque<SystemSample> samples = new ArrayDeque<>();
     private final ScheduledExecutorService sampler;
     private volatile LoadProbeResult latestProbe;
@@ -123,7 +127,9 @@ public final class PerformanceMonitorService {
     }
 
     public void start() {
-        sampler.scheduleAtFixedRate(this::recordSample, 2, 2, TimeUnit.SECONDS);
+        if (started.compareAndSet(false, true)) {
+            sampler.scheduleAtFixedRate(this::recordSample, 2, 2, TimeUnit.SECONDS);
+        }
     }
 
     public void stop() {
@@ -148,10 +154,17 @@ public final class PerformanceMonitorService {
 
     public LoadProbeResult runHttpLoadProbe(String rawUrl, int rawVus, int rawRequests) {
         String url = LivePageInspector.validateUrl(rawUrl);
+        if (!probeActive.compareAndSet(false, true)) {
+            throw new IllegalStateException("An HTTP load probe is already running.");
+        }
         int vus = Math.max(1, Math.min(MAX_VUS, rawVus <= 0 ? 5 : rawVus));
         int totalRequests = Math.max(1, Math.min(MAX_REQUESTS, rawRequests <= 0 ? 20 : rawRequests));
 
-        ExecutorService pool = Executors.newFixedThreadPool(vus);
+        ExecutorService pool = Executors.newFixedThreadPool(vus, r -> {
+            Thread t = new Thread(r, "aegis-load-probe");
+            t.setDaemon(true);
+            return t;
+        });
         List<Long> latencies = Collections.synchronizedList(new ArrayList<>());
         Map<String, Integer> statusCounts = Collections.synchronizedMap(new LinkedHashMap<>());
 
@@ -185,6 +198,7 @@ public final class PerformanceMonitorService {
             CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
         } finally {
             pool.shutdownNow();
+            probeActive.set(false);
         }
 
         double totalSec = Math.max(0.05, (System.nanoTime() - suiteStart) / 1_000_000_000.0);
@@ -225,12 +239,16 @@ public final class PerformanceMonitorService {
     }
 
     synchronized void recordSample() {
-        SystemSample sample = captureNow();
-        synchronized (samples) {
-            if (samples.size() >= MAX_SAMPLES) {
-                samples.removeFirst();
+        try {
+            SystemSample sample = captureNow();
+            synchronized (samples) {
+                if (samples.size() >= MAX_SAMPLES) {
+                    samples.removeFirst();
+                }
+                samples.addLast(sample);
             }
-            samples.addLast(sample);
+        } catch (RuntimeException ignored) {
+            // Keep scheduled telemetry alive on transient OS metric errors
         }
     }
 

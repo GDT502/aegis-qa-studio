@@ -81,7 +81,9 @@ public final class RunHistoryStore {
         }
         try {
             Files.createDirectories(historyFile.getParent());
-            Files.writeString(historyFile, GSON.toJson(entries) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Path tmp = historyFile.resolveSibling(historyFile.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(entries) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, historyFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ignored) {
             // Non-fatal history persistence error
         }
@@ -94,7 +96,8 @@ public final class RunHistoryStore {
         try {
             String raw = Files.readString(historyFile, StandardCharsets.UTF_8);
             List<RunHistoryEntry> parsed = GSON.fromJson(raw, LIST_TYPE);
-            return parsed == null ? List.of() : List.copyOf(parsed);
+            return parsed == null ? List.of()
+                    : parsed.stream().filter(java.util.Objects::nonNull).toList();
         } catch (IOException | JsonParseException ignored) {
             return List.of();
         }

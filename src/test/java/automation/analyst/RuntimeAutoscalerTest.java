@@ -69,4 +69,44 @@ class RuntimeAutoscalerTest {
         assertEquals(2, surge.get().newAnalystNumber());
         assertTrue(surge.get().reason().toLowerCase().contains("surge"));
     }
+
+    @Test
+    void polyglotRuntimeMetricsMapsFieldsInCorrectOrderAfterFourCompletedScenarios() {
+        RuntimeMetrics metrics = TestRunManager.buildPolyglotRuntimeMetrics(
+                14L,
+                RuntimeAutoscaler.CLONE_COOLDOWN_SECONDS,
+                1,
+                3,
+                12,
+                50,
+                10,
+                12,
+                false
+        );
+
+        assertEquals(1, metrics.activeAnalysts());
+        assertEquals(3, metrics.maxAnalysts());
+        assertEquals(12, metrics.completedScenarios());
+        assertEquals(50, metrics.totalScenarios());
+        assertEquals(10, metrics.remainingQueueBatches());
+
+        Optional<CloneTrigger> trigger = RuntimeAutoscaler.evaluate(metrics);
+        assertTrue(trigger.isPresent());
+        assertEquals(2, trigger.get().newAnalystNumber());
+
+        RuntimeMetrics earlySurge = TestRunManager.buildPolyglotRuntimeMetrics(
+                2L,
+                RuntimeAutoscaler.CLONE_COOLDOWN_SECONDS,
+                1,
+                3,
+                0,
+                20,
+                5,
+                12,
+                true
+        );
+        Optional<CloneTrigger> surgeTrigger = RuntimeAutoscaler.evaluate(earlySurge);
+        assertTrue(surgeTrigger.isPresent());
+        assertEquals(2, surgeTrigger.get().newAnalystNumber());
+    }
 }

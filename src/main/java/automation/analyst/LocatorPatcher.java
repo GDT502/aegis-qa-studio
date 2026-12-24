@@ -76,7 +76,8 @@ public final class LocatorPatcher {
                 "Locator `" + failedJava + "` was not found in src/test/java/automation (may already be fixed).");
     }
 
-    public PatchResult applyFix(String targetName, String failedLocator, String healedLocator) throws IOException {
+    public synchronized PatchResult applyFix(
+            String targetName, String failedLocator, String healedLocator) throws IOException {
         PatchPreview preview = previewFix(targetName, failedLocator, healedLocator);
         if (!preview.found()) {
             return new PatchResult(false, "", 0, "", preview.note());
@@ -84,7 +85,8 @@ public final class LocatorPatcher {
 
         Path targetPath = projectRoot.resolve(preview.relativePath()).normalize();
         Path allowedRoot = projectRoot.resolve("src/test/java/automation").normalize();
-        if (!targetPath.startsWith(allowedRoot) || !Files.isRegularFile(targetPath)) {
+        if (!targetPath.startsWith(allowedRoot) || !Files.isRegularFile(targetPath)
+                || !targetPath.toRealPath().startsWith(allowedRoot.toRealPath())) {
             throw new IllegalArgumentException("Refusing to modify file outside src/test/java/automation.");
         }
 
@@ -97,7 +99,9 @@ public final class LocatorPatcher {
 
         lines.set(idx, lines.get(idx).replace(preview.failedJavaExpr(), preview.healedJavaExpr()));
         String updated = String.join(System.lineSeparator(), lines) + System.lineSeparator();
-        Files.writeString(targetPath, updated, StandardCharsets.UTF_8);
+        Path tmp = targetPath.resolveSibling(targetPath.getFileName() + ".tmp");
+        Files.writeString(tmp, updated, StandardCharsets.UTF_8);
+        Files.move(tmp, targetPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 
         return new PatchResult(
                 true,

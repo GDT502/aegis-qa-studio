@@ -29,12 +29,21 @@ class TestAnalystAppTest {
             assertEquals(200, htmlRes.statusCode());
             assertTrue(htmlRes.body().contains("Aegis QA Studio"));
 
+            HttpResponse<String> aboutRes = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/about")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, aboutRes.statusCode());
+            assertTrue(aboutRes.body().contains("\"version\": \"" + AppInfo.VERSION + "\""));
+            assertTrue(aboutRes.body().contains("\"engines\""));
+            assertTrue(aboutRes.body().contains("\"javaVersion\""));
+
             HttpResponse<String> wsRes = client.send(
                     HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/workspace")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, wsRes.statusCode());
-            assertTrue(wsRes.body().contains("login.feature"));
+            assertTrue(wsRes.body().contains("\"features\""));
             assertTrue(wsRes.body().contains("stepPatterns"));
 
             HttpResponse<String> canvasRes = client.send(

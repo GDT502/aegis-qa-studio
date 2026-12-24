@@ -120,12 +120,12 @@
         </nav>
 
         <div class="sidebar-footer">
-            <button id="self-test-trigger-btn" type="button" class="sidebar-action" title="Run Aegis Studio Self-Test Analyst">
+            <button id="self-test-trigger-btn" type="button" class="sidebar-action" title="Run Full Self-Test &amp; Codebase Hardening Audit (Security, Concurrency, Checkstyle, Dry-Run &amp; Unit Tests)">
                 <span class="sidebar-action-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
                 </span>
-                <span class="nav-label">Studio Self-Test</span>
-                <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">QA</span>
+                <span class="nav-label">Full Self-Test</span>
+                <span id="sidebar-selftest-badge" class="nav-badge nav-badge-cyan">AUDIT</span>
             </button>
             <div class="sidebar-footer-grid">
                 <button id="cmd-palette-trigger" type="button" class="sidebar-action sidebar-action-compact" title="Quick Commands &amp; Search (Cmd+K)">
@@ -153,6 +153,7 @@
             </div>
             <div class="sidebar-user-line">
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
+                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v1226.1</button>
             </div>
         </div>
         <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
@@ -215,13 +216,22 @@
         <main class="workspace-content">
             <!-- TAB 1: TEST ANALYST WORKBENCH -->
             <section id="tab-workbench" class="tab-panel active">
-                <details id="story-import-drawer" class="card" style="margin-bottom: 14px;">
-                    <summary style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:12px;">
-                        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                            <strong style="font-size:15px;">Import Requirements: Excel (.xlsx / .csv) &amp; Jira Tickets</strong>
-                            <span class="feature-meta" style="margin:0;">Upload spreadsheets or connect live Jira with automatic completion &amp; quality validation</span>
+                <details id="story-import-drawer" class="card import-drawer-card">
+                    <summary class="import-drawer-summary">
+                        <div class="import-drawer-lead">
+                            <span class="import-drawer-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                            </span>
+                            <div class="import-drawer-copy">
+                                <strong style="font-size:15px;">Import Requirements: Excel (.xlsx / .csv) &amp; Jira Tickets</strong>
+                                <span class="feature-meta" style="margin:0;">Upload spreadsheets or connect live Jira with automatic completion &amp; quality validation</span>
+                            </div>
                         </div>
-                        <span id="import-drawer-pill" class="pill pill-indigo">Click to Import</span>
+                        <span id="import-drawer-pill" class="import-cta-btn">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                            <span id="import-drawer-pill-label">Click to Import</span>
+                            <svg class="import-cta-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" width="14" height="14" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                        </span>
                     </summary>
 
                     <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:14px;">
@@ -554,10 +564,10 @@ Acceptance Criteria:
                             <button id="runner-open-reporting-btn" type="button" class="btn btn-primary btn-sm">
                                 Reporting Hub &rarr;
                             </button>
-                            <a id="link-interactive-report" href="/reports/index.html" target="_blank" class="btn btn-secondary btn-sm">
+                            <a id="link-interactive-report" href="/reports/index.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">
                                 Full Report &#8599;
                             </a>
-                            <a id="link-summary-report" href="/reports/executive-summary.html" target="_blank" class="btn btn-secondary btn-sm">
+                            <a id="link-summary-report" href="/reports/executive-summary.html" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">
                                 Summary &#8599;
                             </a>
                         </div>
@@ -1236,7 +1246,7 @@ STORY-302: As a shopper..."></textarea>
                             </div>
                             <div class="header-controls">
                                 <button id="rep-reload-full-btn" type="button" class="btn btn-secondary btn-sm">Reload Report</button>
-                                <a href="/reports/index.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
+                                <a href="/reports/index.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
                             </div>
                         </div>
                         <iframe id="full-report-iframe" class="report-iframe report-iframe-tall" title="Interactive Test Report"></iframe>
@@ -1253,7 +1263,7 @@ STORY-302: As a shopper..."></textarea>
                             </div>
                             <div class="header-controls">
                                 <button id="refresh-report-iframe-btn" type="button" class="btn btn-secondary btn-sm">Reload Summary</button>
-                                <a href="/reports/executive-summary.html" target="_blank" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
+                                <a href="/reports/executive-summary.html" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Open Full Screen &#8599;</a>
                             </div>
                         </div>
                         <iframe id="summary-report-iframe" class="report-iframe report-iframe-tall" title="Single-Page Executive Test Summary"></iframe>
@@ -1891,7 +1901,7 @@ STORY-302: As a shopper..."></textarea>
                             </p>
                         </div>
                         <div class="header-controls">
-                            <a id="pg-open-app-link" href="/playground" target="_blank" class="btn btn-secondary btn-sm">Open Practice App &#8599;</a>
+                            <a id="pg-open-app-link" href="/playground" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Open Practice App &#8599;</a>
                             <button id="pg-reset-btn" type="button" class="btn btn-danger btn-sm">Reset Playground</button>
                         </div>
                     </div>
@@ -2021,19 +2031,20 @@ STORY-302: As a shopper..."></textarea>
                         <div class="card-header" style="margin-bottom:8px;">
                             <div>
                                 <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                                    <h1 style="margin:0; font-size:22px;">Aegis Studio Self-Test Dashboard</h1>
+                                    <h1 style="margin:0; font-size:22px;">Aegis Studio Self-Test Lite</h1>
                                     <span id="std-verdict-pill" class="pill pill-green">ALL GREEN</span>
                                 </div>
                                 <p id="std-summary-text" class="subtitle" style="margin:6px 0 0;">
-                                    Startup diagnostic audit complete. Select any module from the left-hand menu to begin working.
+                                    Startup Self-Test Lite complete. Use Full Self-Test in the left-hand menu to run the complete Codebase Hardening &amp; Quality Gate Audit.
                                 </p>
                             </div>
                             <div class="header-controls">
                                 <span id="std-user-pill" class="pill pill-indigo">Signed in</span>
-                                <button id="std-rerun-btn" type="button" class="btn btn-secondary btn-sm">Re-Run Self-Test</button>
+                                <button id="std-rerun-btn" type="button" class="btn btn-secondary btn-sm">Re-Run Lite</button>
+                                <button id="std-full-audit-btn" type="button" class="btn btn-primary btn-sm" title="Run Full Codebase Hardening Audit (Security, Concurrency, Checkstyle, Dry-Run &amp; Unit Tests)">Full Hardening Audit</button>
                                 <button id="std-live-browser-btn" type="button" class="btn btn-success btn-sm" title="Launch real Headless Firefox Self-Test &amp; publish Full Report + Filmstrip">Live Browser Check</button>
                                 <button id="std-open-playground-btn" type="button" class="btn btn-secondary btn-sm">Playground</button>
-                                <button id="std-enter-workbench-btn" type="button" class="btn btn-primary btn-sm">Story-to-Gherkin &rarr;</button>
+                                <button id="std-enter-workbench-btn" type="button" class="btn btn-secondary btn-sm">Story-to-Gherkin &rarr;</button>
                             </div>
                         </div>
 
@@ -2090,7 +2101,7 @@ STORY-302: As a shopper..."></textarea>
                                 </p>
                             </div>
                             <div class="header-controls std-quick-btns">
-                                <a id="std-pg-open-app-link" href="/playground" target="_blank" class="btn btn-secondary btn-sm">Practice App &#8599;</a>
+                                <a id="std-pg-open-app-link" href="/playground" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Practice App &#8599;</a>
                                 <button id="std-pg-launch-btn" type="button" class="btn btn-success btn-sm">Launch Playground &rarr;</button>
                             </div>
                         </div>
@@ -2226,12 +2237,13 @@ STORY-302: As a shopper..."></textarea>
     <div class="cmd-modal st-modal" role="dialog" aria-label="Aegis QA Studio Self-Test Analyst">
         <div class="st-header">
             <div>
-                <h2 style="margin:0; font-size:17px;">Aegis QA Studio Self-Test Analyst</h2>
-                <p class="subtitle" style="margin:2px 0 0;">Live streaming audit across UI, BDD glue, autoscaling, data lineage, HTTP APIs &amp; reports</p>
+                <h2 id="st-modal-title" style="margin:0; font-size:17px;">Aegis QA Studio — Full Self-Test &amp; Hardening Audit</h2>
+                <p id="st-modal-subtitle" class="subtitle" style="margin:2px 0 0;">Full codebase audit: UI wiring, JS/bash syntax, SSRF/XXE/CSRF security, concurrency, Docker/CI, Checkstyle, Cucumber dry-run &amp; Maven unit tests</p>
             </div>
             <div class="header-controls">
                 <span id="st-verdict-pill" class="pill pill-muted">Ready</span>
-                <button id="st-rerun-btn" type="button" class="btn btn-primary btn-sm">Run Live Self-Test</button>
+                <button id="st-rerun-btn" type="button" class="btn btn-primary btn-sm">Run Full Audit</button>
+                <button id="st-lite-btn" type="button" class="btn btn-secondary btn-sm">Self-Test Lite</button>
                 <button id="st-browser-run-btn" type="button" class="btn btn-success btn-sm" title="Launch real Headless Firefox Self-Test &amp; publish Full Report + Filmstrip">Live Browser Check</button>
                 <button id="st-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Report</button>
                 <button id="st-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
@@ -2353,6 +2365,54 @@ STORY-302: As a shopper..."></textarea>
     </div>
 </div>
 
+<!-- ABOUT AEGIS QA STUDIO MODAL -->
+<div id="about-modal-backdrop" class="cmd-backdrop hidden">
+    <div class="cmd-modal about-modal" role="dialog" aria-label="About Aegis QA Studio">
+        <div class="about-hero">
+            <div style="display:flex; align-items:center; gap:14px;">
+                <div class="about-shield">AQ</div>
+                <div>
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <h2 id="about-app-name" style="margin:0; font-size:19px;">Aegis QA Studio</h2>
+                        <span id="about-version-badge" class="pill pill-indigo">v1226.1</span>
+                    </div>
+                    <p id="about-tagline" class="subtitle" style="margin:3px 0 0;">Autonomous Quality Command Center</p>
+                    <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">December 2026 &bull; Iteration 1</div>
+                </div>
+            </div>
+            <button id="about-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
+        </div>
+
+        <div class="about-section">
+            <div class="about-section-title">Runtime &amp; Build Diagnostics</div>
+            <div id="about-runtime-grid" class="about-grid">
+                <div class="about-kv"><span>Status</span><strong>Loading...</strong></div>
+            </div>
+        </div>
+
+        <div class="about-section">
+            <div class="about-section-title">5-Engine Automation Readiness</div>
+            <div id="about-engines-strip" class="about-engines-strip"></div>
+        </div>
+
+        <div class="about-section">
+            <div class="about-section-title">Core Capabilities &amp; Stack</div>
+            <div id="about-capabilities-list" class="about-tags-wrap"></div>
+            <div id="about-stack-list" class="about-tags-wrap" style="margin-top:8px;"></div>
+        </div>
+
+        <div class="about-footer">
+            <div id="about-author-line" class="feature-meta" style="margin:0;">
+                Built by Graham Thomson &bull; MIT / Enterprise Internal
+            </div>
+            <div class="header-controls">
+                <button id="about-copy-diag-btn" type="button" class="btn btn-secondary btn-sm">Copy Diagnostics</button>
+                <button id="about-run-selftest-btn" type="button" class="btn btn-primary btn-sm">Run Full Self-Test</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- LOGIN GATE SCREEN -->
 <div id="aegis-login-screen" class="aegis-gate-overlay">
     <div class="aegis-login-card" role="dialog" aria-label="Aegis QA Studio Sign In">
@@ -2379,7 +2439,7 @@ STORY-302: As a shopper..."></textarea>
             </button>
         </form>
         <div class="aegis-login-footer">
-            <span>Demo credentials: <code>admin</code> / <code>aegis2026</code></span>
+            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v1226.1</strong></span>
             <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
         </div>
     </div>

@@ -62,7 +62,8 @@ public final class GeminiLocatorHealer {
         String primaryModel = HealingConfig.geminiModel();
         String requestBody = buildRequestPayload(targetName, failedLocator, candidates);
 
-        Optional<HealingResult> primaryResult = callModel(primaryModel, apiKey, requestBody, targetName);
+        Optional<HealingResult> primaryResult = callModel(primaryModel, apiKey, requestBody, targetName)
+                .filter(r -> isCandidateSelector(r, candidates));
         if (primaryResult.isPresent()) {
             return primaryResult;
         }
@@ -72,9 +73,21 @@ public final class GeminiLocatorHealer {
                     targetName,
                     FALLBACK_LITE_MODEL
             );
-            return callModel(FALLBACK_LITE_MODEL, apiKey, requestBody, targetName);
+            return callModel(FALLBACK_LITE_MODEL, apiKey, requestBody, targetName)
+                    .filter(r -> isCandidateSelector(r, candidates));
         }
         return Optional.empty();
+    }
+
+    private static boolean isCandidateSelector(HealingResult result, List<DomCandidate> candidates) {
+        if (result == null || result.locator() == null) {
+            return false;
+        }
+        String locatorStr = result.locator().toString();
+        String selector = locatorStr.startsWith("By.cssSelector: ")
+                ? locatorStr.substring("By.cssSelector: ".length()).trim()
+                : locatorStr.trim();
+        return candidates.stream().anyMatch(c -> selector.equals(c.cssSelector()));
     }
 
     private static Optional<HealingResult> callModel(

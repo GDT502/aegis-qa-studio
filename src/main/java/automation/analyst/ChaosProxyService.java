@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,12 +26,15 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class ChaosProxyService {
 
     private static final int MAX_LOG_ENTRIES = 30;
+    private static final String LOOP_HEADER = "X-Aegis-Chaos-Hop";
+    private static final com.google.gson.Gson GSON = new com.google.gson.Gson();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(6))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
     private volatile HttpServer proxyServer;
+    private volatile ExecutorService proxyExecutor;
     private volatile int proxyPort;
     private volatile ChaosConfig config = new ChaosConfig(
             false,
@@ -132,6 +136,10 @@ public final class ChaosProxyService {
             proxyServer = null;
             proxyPort = 0;
         }
+        if (proxyExecutor != null) {
+            proxyExecutor.shutdownNow();
+            proxyExecutor = null;
+        }
         ChaosConfig cur = this.config;
         this.config = new ChaosConfig(
                 false,
@@ -163,13 +171,15 @@ public final class ChaosProxyService {
     public ChaosProbeResult runResilienceProbe(int requestedCount) {
         int count = Math.max(1, Math.min(12, requestedCount));
         boolean startedTemporarily = false;
+        int activePort;
         synchronized (this) {
             if (proxyServer == null) {
                 ensureProxyRunning();
                 startedTemporarily = true;
             }
+            activePort = this.proxyPort;
         }
-        String baseUrl = "http://127.0.0.1:" + proxyPort;
+        String baseUrl = "http://127.0.0.1:" + activePort;
         int faults = 0;
         int ok = 0;
         long totalMs = 0L;
@@ -233,9 +243,15 @@ public final class ChaosProxyService {
         try {
             HttpServer srv = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             srv.createContext("/", this::handleProxiedRequest);
-            srv.setExecutor(Executors.newCachedThreadPool());
+            ExecutorService exec = Executors.newFixedThreadPool(16, r -> {
+                Thread t = new Thread(r, "aegis-chaos-proxy");
+                t.setDaemon(true);
+                return t;
+            });
+            srv.setExecutor(exec);
             srv.start();
             this.proxyServer = srv;
+            this.proxyExecutor = exec;
             this.proxyPort = srv.getAddress().getPort();
         } catch (IOException e) {
             throw new IllegalStateException("Unable to bind Chaos Proxy: " + e.getMessage(), e);
@@ -248,6 +264,14 @@ public final class ChaosProxyService {
         String path = exchange.getRequestURI().getRawPath();
         if (path == null || path.isBlank()) {
             path = "/";
+        }
+        if (exchange.getRequestHeaders().containsKey(LOOP_HEADER)) {
+            byte[] loopBody = GSON.toJson(java.util.Map.of(
+                    "chaos", "LOOP_DETECTED",
+                    "message", "Chaos Proxy blocked self-forwarding request loop")).getBytes(StandardCharsets.UTF_8);
+            sendRaw(exchange, 508, "application/json", loopBody);
+            recordLog(method, path, 508, elapsedMs(start), "LOOP_BLOCKED", "Blocked recursive proxy loop");
+            return;
         }
         ChaosConfig cur = this.config;
         totalRequests.incrementAndGet();
@@ -276,8 +300,10 @@ public final class ChaosProxyService {
                 && ThreadLocalRandom.current().nextInt(100) < cur.errorRatePercent()) {
             injectedFaults.incrementAndGet();
             int code = cur.faultStatusCode();
-            byte[] body = ("{\"chaos\":\"FAULT_INJECTED\",\"status\":" + code
-                    + ",\"path\":\"" + path + "\"}").getBytes(StandardCharsets.UTF_8);
+            byte[] body = GSON.toJson(java.util.Map.of(
+                    "chaos", "FAULT_INJECTED",
+                    "status", code,
+                    "path", path)).getBytes(StandardCharsets.UTF_8);
             sendRaw(exchange, code, "application/json", body);
             recordLog(method, path, code, elapsedMs(start), "FAULT_INJECTED",
                     "Injected HTTP " + code + " (" + cur.errorRatePercent() + "% rate)");
@@ -298,6 +324,7 @@ public final class ChaosProxyService {
             String target = cur.upstreamBaseUrl() + path;
             HttpRequest upstreamReq = HttpRequest.newBuilder(URI.create(target))
                     .timeout(Duration.ofSeconds(8))
+                    .header(LOOP_HEADER, "1")
                     .GET()
                     .build();
             HttpResponse<byte[]> upstreamRes = HTTP.send(upstreamReq, HttpResponse.BodyHandlers.ofByteArray());
@@ -306,13 +333,15 @@ public final class ChaosProxyService {
             sendRaw(exchange, upstreamRes.statusCode(), ctype, upstreamRes.body());
             recordLog(method, path, upstreamRes.statusCode(), elapsedMs(start), "PASS_THROUGH",
                     "Forwarded to " + cur.upstreamBaseUrl());
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException | InterruptedException | IllegalArgumentException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             passedThrough.incrementAndGet();
-            byte[] fallback = ("{\"status\":\"UPSTREAM_UNREACHABLE\",\"detail\":\""
-                    + e.getMessage() + "\"}").getBytes(StandardCharsets.UTF_8);
+            byte[] fallback = GSON.toJson(java.util.Map.of(
+                    "status", "UPSTREAM_UNREACHABLE",
+                    "detail", e.getMessage() == null ? "Upstream request failed" : e.getMessage()))
+                    .getBytes(StandardCharsets.UTF_8);
             sendRaw(exchange, 200, "application/json", fallback);
             recordLog(method, path, 200, elapsedMs(start), "LOCAL_FALLBACK",
                     "Upstream offline; returned synthetic 200");
@@ -324,7 +353,7 @@ public final class ChaosProxyService {
         recentLogs.addFirst(new ChaosLogEntry(
                 Instant.now().toString(), method, path, status, durationMs, action, note));
         while (recentLogs.size() > MAX_LOG_ENTRIES) {
-            recentLogs.removeLast();
+            recentLogs.pollLast();
         }
     }
 

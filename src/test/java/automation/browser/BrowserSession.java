@@ -11,10 +11,26 @@ import org.openqa.selenium.firefox.FirefoxOptions;
 
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class BrowserSession {
 
     private static final ThreadLocal<WebDriver> DRIVER = new ThreadLocal<>();
+    private static final Set<WebDriver> ACTIVE_DRIVERS = ConcurrentHashMap.newKeySet();
+
+    static {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            for (WebDriver d : ACTIVE_DRIVERS) {
+                try {
+                    d.quit();
+                } catch (RuntimeException ignored) {
+                    // Best-effort driver teardown on JVM exit
+                }
+            }
+            ACTIVE_DRIVERS.clear();
+        }, "aegis-webdriver-shutdown"));
+    }
 
     private BrowserSession() {
     }
@@ -34,7 +50,10 @@ public final class BrowserSession {
         }
         String browser = System.getProperty("environment",
                 System.getProperty("aegis.browser", "firefox")).trim().toLowerCase(Locale.ROOT);
-        boolean headless = Boolean.parseBoolean(System.getProperty("headless.mode", "true"));
+        String headlessDefault = System.getenv("HEADLESS");
+        boolean headless = Boolean.parseBoolean(System.getProperty(
+                "headless.mode",
+                (headlessDefault == null || headlessDefault.isBlank()) ? "true" : headlessDefault));
         WebDriver created = switch (browser) {
             case "chrome", "chromium" -> {
                 ChromeOptions opts = new ChromeOptions();
@@ -60,10 +79,21 @@ public final class BrowserSession {
                 yield new FirefoxDriver(opts);
             }
         };
-        created.manage().timeouts().implicitlyWait(Duration.ofSeconds(8));
-        applyViewport(created);
-        DRIVER.set(created);
-        return created;
+        try {
+            created.manage().timeouts().implicitlyWait(Duration.ofSeconds(2));
+            created.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(30));
+            applyViewport(created);
+            ACTIVE_DRIVERS.add(created);
+            DRIVER.set(created);
+            return created;
+        } catch (RuntimeException ex) {
+            try {
+                created.quit();
+            } catch (RuntimeException ignored) {
+                // Ignore cleanup failure
+            }
+            throw ex;
+        }
     }
 
     public static void applyViewport(WebDriver driver) {
@@ -87,6 +117,7 @@ public final class BrowserSession {
         WebDriver active = DRIVER.get();
         DRIVER.remove();
         if (active != null) {
+            ACTIVE_DRIVERS.remove(active);
             try {
                 active.quit();
             } catch (RuntimeException ignored) {

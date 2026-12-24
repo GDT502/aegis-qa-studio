@@ -70,9 +70,13 @@ public final class DomSimilarityHealer {
                 .filter(token -> candidateTokens.contains(token)
                         || candidateTokens.stream().anyMatch(ct -> ct.contains(token) || token.contains(ct)))
                 .count();
+        long matchedCandidateTokens = candidateTokens.stream()
+                .filter(ct -> queryTokens.contains(ct)
+                        || queryTokens.stream().anyMatch(token -> ct.contains(token) || token.contains(ct)))
+                .count();
 
         double recall = (double) matchedQueryTokens / queryTokens.size();
-        double precision = (double) matchedQueryTokens / candidateTokens.size();
+        double precision = Math.min(1.0, (double) matchedCandidateTokens / candidateTokens.size());
         double baseScore = (0.75 * recall) + (0.25 * precision);
 
         double tagBonus = computeTagAffinity(candidate, normalizedTarget);

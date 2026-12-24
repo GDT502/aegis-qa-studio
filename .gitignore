@@ -1,5 +1,9 @@
 target/
 .analyst-data/
+.env
+.env.*
+*.key
+*.pem
 node_modules/
 .venv/
 __pycache__/

@@ -18,16 +18,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WorkspaceScannerTest {
 
     @Test
-    void scansProjectFeaturesAndStepDefinitions() {
-        WorkspaceScanner scanner = new WorkspaceScanner(Path.of(""));
+    void scansProjectFeaturesAndStepDefinitions(@TempDir Path tempDir) throws IOException {
+        WorkspaceScanner projectScanner = new WorkspaceScanner(Path.of(""));
+        List<StepPattern> steps = projectScanner.scanStepDefinitions();
 
-        List<FeatureSummary> features = scanner.scanFeatures();
-        List<StepPattern> steps = scanner.scanStepDefinitions();
-
-        assertTrue(features.size() >= 3);
         assertFalse(steps.isEmpty());
-        assertTrue(features.stream().anyMatch(f -> f.relativePath().endsWith("login.feature")));
         assertTrue(steps.stream().anyMatch(s -> "Given".equals(s.keyword())));
+
+        WorkspaceScanner tempScanner = new WorkspaceScanner(tempDir);
+        tempScanner.saveFeatureFile("authentication", "login.feature",
+                "@smoke\nFeature: User Login\n  Scenario: Valid user signs in\n    Given Sarah opens \"/\"\n");
+        tempScanner.saveFeatureFile("shopping", "checkout.feature",
+                "@checkout\nFeature: Checkout\n  Scenario: Shopper completes order\n    Given Sarah opens \"/cart\"\n");
+        tempScanner.saveFeatureFile("api", "health.feature",
+                "@api\nFeature: API Health\n  Scenario: Endpoint responds 200\n"
+                        + "    When the API client sends a GET request to \"/health\"\n");
+
+        List<FeatureSummary> features = tempScanner.scanFeatures();
+        assertTrue(features.size() >= 3);
+        assertTrue(features.stream().anyMatch(f -> f.relativePath().endsWith("login.feature")));
     }
 
     @Test

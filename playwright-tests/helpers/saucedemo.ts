@@ -55,6 +55,26 @@ export function loadSyntheticEcommerceFixture(): {
     const raw = JSON.parse(fs.readFileSync(fixturePath, 'utf-8'));
     const validCustomers: SyntheticCustomer[] = [];
     const fuzzCustomers: SyntheticCustomer[] = [];
+    if (Array.isArray(raw.records)) {
+      for (const rec of raw.records) {
+        if (!rec || typeof rec !== 'object') continue;
+        const isFuzz = String(rec.type || '').toLowerCase().includes('boundary')
+          || String(rec.lastName || '').includes('<script');
+        if (!isFuzz && rec.firstName && rec.postalCode) {
+          validCustomers.push({
+            firstName: String(rec.firstName),
+            lastName: String(rec.lastName || 'Shopper'),
+            postalCode: String(rec.postalCode)
+          });
+        } else if (rec.postalCode === '') {
+          fuzzCustomers.push({
+            firstName: String(rec.firstName || 'Edge'),
+            lastName: String(rec.lastName || 'Case'),
+            postalCode: ''
+          });
+        }
+      }
+    }
     const nodes = Array.isArray(raw.nodes) ? raw.nodes : [];
     for (const node of nodes) {
       const attrs = node.attributes || {};

@@ -78,9 +78,20 @@ public final class TestAnalystApp {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
     private static final Gson COMPACT_GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final int DEFAULT_PORT = 8080;
+    private static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_SESSIONS = 256;
+    private static final java.time.Duration SESSION_TTL = java.time.Duration.ofHours(8);
+    private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
+
+    private record SessionRecord(String username, java.time.Instant expiresAt) {
+    }
 
     private final Path projectRoot;
-    private final Map<String, String> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, SessionRecord> activeSessions = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean stopping =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private volatile java.time.Instant serverStartedAt = java.time.Instant.now();
+    private java.util.concurrent.ExecutorService httpExecutor;
     private final WorkspaceScanner scanner;
     private final GeminiAnalystClient analystClient;
     private final MultiAnalystOrchestrator orchestrator;
@@ -156,12 +167,14 @@ public final class TestAnalystApp {
         );
         EnvironmentProfile active = this.environmentStore.activeProfile();
         this.runManager.setActiveEnvironment(active.name(), active.baseUrl());
+        this.runManager.setTestDataGraphService(this.testDataGraphService);
     }
 
     public static void main(String[] args) throws IOException {
         int port = resolvePort();
         Path root = Path.of("").toAbsolutePath().normalize();
         TestAnalystApp app = new TestAnalystApp(root);
+        Runtime.getRuntime().addShutdownHook(new Thread(app::stop, "aegis-shutdown"));
         int boundPort = app.start(port);
         System.out.println("=================================================================");
         System.out.println("  Aegis QA Studio running at http://localhost:" + boundPort);
@@ -173,94 +186,171 @@ public final class TestAnalystApp {
         System.out.println("=================================================================");
     }
 
+    private static String resolveBindHost() {
+        String host = System.getProperty("analyst.host");
+        if (host == null || host.isBlank()) {
+            host = System.getenv("ANALYST_HOST");
+        }
+        return (host == null || host.isBlank()) ? "127.0.0.1" : host.trim();
+    }
+
+    private com.sun.net.httpserver.HttpHandler guarded(com.sun.net.httpserver.HttpHandler delegate) {
+        return exchange -> {
+            try {
+                if (!isOriginAllowed(exchange)) {
+                    sendJson(exchange, 403, Map.of("error", "Cross-origin state-changing request rejected."));
+                    return;
+                }
+                delegate.handle(exchange);
+            } catch (IllegalArgumentException e) {
+                sendJson(exchange, 400, Map.of("error",
+                        e.getMessage() == null ? "Invalid request" : e.getMessage()));
+            } catch (RuntimeException e) {
+                sendJson(exchange, 500, Map.of("error", "Internal server error"));
+            }
+        };
+    }
+
+    private static boolean isOriginAllowed(HttpExchange exchange) {
+        String method = exchange.getRequestMethod();
+        if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method)
+                || "OPTIONS".equalsIgnoreCase(method)) {
+            return true;
+        }
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (origin == null || origin.isBlank()) {
+            return true;
+        }
+        try {
+            java.net.URI uri = java.net.URI.create(origin.trim());
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            return "localhost".equals(host) || "127.0.0.1".equals(host) || "::1".equals(host);
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
+    }
+
     public int start(int port) throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
-        server.createContext("/api/auth/login", this::handleAuthLogin);
-        server.createContext("/api/auth/logout", this::handleAuthLogout);
-        server.createContext("/api/auth/session", this::handleAuthSession);
-        server.createContext("/api/workspace/reset", this::handleWorkspaceReset);
-        server.createContext("/playground", this::handlePlaygroundPage);
-        server.createContext("/api/playground/state", this::handlePlaygroundState);
-        server.createContext("/api/playground/translate", this::handlePlaygroundTranslate);
-        server.createContext("/api/playground/products", this::handlePlaygroundProducts);
-        server.createContext("/api/playground/orders", this::handlePlaygroundOrders);
-        server.createContext("/api/workspace", this::handleWorkspace);
-        server.createContext("/api/analyze-story", this::handleAnalyzeStory);
-        server.createContext("/api/autopilot/batch", this::handleAutopilotBatch);
-        server.createContext("/api/autopilot", this::handleAutopilot);
-        server.createContext("/api/import/template", this::handleImportTemplate);
-        server.createContext("/api/import/spreadsheet", this::handleImportSpreadsheet);
-        server.createContext("/api/import/jira/status", this::handleJiraStatus);
-        server.createContext("/api/import/jira", this::handleImportJira);
-        server.createContext("/api/inspect-url", this::handleInspectUrl);
-        server.createContext("/api/features/save", this::handleSaveFeature);
-        server.createContext("/api/steps/save", this::handleSaveSteps);
-        server.createContext("/api/runs/start", this::handleStartRun);
-        server.createContext("/api/runs/rerun-failed", this::handleRerunFailed);
-        server.createContext("/api/runs/status", this::handleRunStatus);
-        server.createContext("/api/runs/stream", this::handleRunStream);
-        server.createContext("/api/runs/clone", this::handleCloneAnalyst);
-        server.createContext("/api/runs/stop", this::handleStopRun);
-        server.createContext("/api/triage", this::handleTriage);
-        server.createContext("/api/healing/preview-fix", this::handlePreviewFix);
-        server.createContext("/api/healing/apply-fix", this::handleApplyFix);
-        server.createContext("/api/insights", this::handleInsights);
-        server.createContext("/api/quality/accept-baseline", this::handleAcceptBaseline);
-        server.createContext("/api/backlog/import", this::handleBacklogImport);
-        server.createContext("/api/export/summary", this::handleExportSummary);
-        server.createContext("/api/impact/analyze", this::handleImpactAnalyze);
-        server.createContext("/api/filmstrip", this::handleFilmstrip);
-        server.createContext("/api/schedules/test-webhook", this::handleTestWebhook);
-        server.createContext("/api/schedules", this::handleSchedules);
-        server.createContext("/api/generate-test-data", this::handleGenerateTestData);
-        server.createContext("/api/performance/probe", this::handlePerformanceProbe);
-        server.createContext("/api/performance", this::handlePerformanceSnapshot);
-        server.createContext("/api/environments", this::handleEnvironments);
-        server.createContext("/api/copilot/chat", this::handleCopilotChat);
-        server.createContext("/api/testdata/graph", this::handleTestDataGraph);
-        server.createContext("/api/testdata/generate", this::handleTestDataGenerate);
-        server.createContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
-        server.createContext("/api/recorder", this::handleRecorder);
-        server.createContext("/api/chaos/probe", this::handleChaosProbe);
-        server.createContext("/api/chaos", this::handleChaos);
-        server.createContext("/api/security/audit", this::handleSecurityAudit);
-        server.createContext("/api/ci-pack", this::handleCiPack);
-        server.createContext("/api/rtm/export", this::handleRtmExport);
-        server.createContext("/api/rtm", this::handleRtm);
-        server.createContext("/api/quality-audit", this::handleQualityAudit);
-        server.createContext("/api/contracts/validate", this::handleContractValidate);
-        server.createContext("/api/exploratory", this::handleExploratory);
-        server.createContext("/api/wallboard", this::handleWallboard);
-        server.createContext("/api/codegen/convert", this::handleCodegenConvert);
-        server.createContext("/api/cloud-grids", this::handleCloudGrids);
-        server.createContext("/api/reports/universal", this::handleUniversalReports);
-        server.createContext("/api/cloud-blueprints", this::handleCloudBlueprints);
-        server.createContext("/api/polyglot/status", this::handlePolyglotStatus);
-        server.createContext("/api/polyglot/save", this::handlePolyglotSave);
-        server.createContext("/api/polyglot/run", this::handlePolyglotRun);
-        server.createContext("/api/polyglot/install", this::handlePolyglotInstall);
-        server.createContext("/api/polyglot/stop", this::handlePolyglotStop);
-        server.createContext("/api/self-test/run", this::handleSelfTest);
-        server.createContext("/api/self-test/stream", this::handleSelfTestStream);
-        server.createContext("/api/self-test/live-browser", this::handleLiveBrowserSelfTest);
-        server.createContext("/reports", this::handleTestReports);
-        server.createContext("/", this::handleStaticWebApp);
-        server.setExecutor(Executors.newCachedThreadPool());
+        stopping.set(false);
+        serverStartedAt = java.time.Instant.now();
+        server = HttpServer.create(new InetSocketAddress(resolveBindHost(), port), 0);
+        registerContext("/api/about", this::handleAbout);
+        registerContext("/api/auth/login", this::handleAuthLogin);
+        registerContext("/api/auth/logout", this::handleAuthLogout);
+        registerContext("/api/auth/session", this::handleAuthSession);
+        registerContext("/api/workspace/reset", this::handleWorkspaceReset);
+        registerContext("/playground", this::handlePlaygroundPage);
+        registerContext("/api/playground/state", this::handlePlaygroundState);
+        registerContext("/api/playground/translate", this::handlePlaygroundTranslate);
+        registerContext("/api/playground/products", this::handlePlaygroundProducts);
+        registerContext("/api/playground/orders", this::handlePlaygroundOrders);
+        registerContext("/api/workspace", this::handleWorkspace);
+        registerContext("/api/analyze-story", this::handleAnalyzeStory);
+        registerContext("/api/autopilot/batch", this::handleAutopilotBatch);
+        registerContext("/api/autopilot", this::handleAutopilot);
+        registerContext("/api/import/template", this::handleImportTemplate);
+        registerContext("/api/import/spreadsheet", this::handleImportSpreadsheet);
+        registerContext("/api/import/jira/status", this::handleJiraStatus);
+        registerContext("/api/import/jira", this::handleImportJira);
+        registerContext("/api/inspect-url", this::handleInspectUrl);
+        registerContext("/api/features/save", this::handleSaveFeature);
+        registerContext("/api/steps/save", this::handleSaveSteps);
+        registerContext("/api/runs/start", this::handleStartRun);
+        registerContext("/api/runs/rerun-failed", this::handleRerunFailed);
+        registerContext("/api/runs/status", this::handleRunStatus);
+        registerContext("/api/runs/stream", this::handleRunStream);
+        registerContext("/api/runs/clone", this::handleCloneAnalyst);
+        registerContext("/api/runs/stop", this::handleStopRun);
+        registerContext("/api/triage", this::handleTriage);
+        registerContext("/api/healing/preview-fix", this::handlePreviewFix);
+        registerContext("/api/healing/apply-fix", this::handleApplyFix);
+        registerContext("/api/insights", this::handleInsights);
+        registerContext("/api/quality/accept-baseline", this::handleAcceptBaseline);
+        registerContext("/api/backlog/import", this::handleBacklogImport);
+        registerContext("/api/export/summary", this::handleExportSummary);
+        registerContext("/api/impact/analyze", this::handleImpactAnalyze);
+        registerContext("/api/filmstrip", this::handleFilmstrip);
+        registerContext("/api/schedules/test-webhook", this::handleTestWebhook);
+        registerContext("/api/schedules", this::handleSchedules);
+        registerContext("/api/generate-test-data", this::handleGenerateTestData);
+        registerContext("/api/performance/probe", this::handlePerformanceProbe);
+        registerContext("/api/performance", this::handlePerformanceSnapshot);
+        registerContext("/api/environments", this::handleEnvironments);
+        registerContext("/api/copilot/chat", this::handleCopilotChat);
+        registerContext("/api/testdata/graph", this::handleTestDataGraph);
+        registerContext("/api/testdata/generate", this::handleTestDataGenerate);
+        registerContext("/api/testdata/save-fixture", this::handleTestDataSaveFixture);
+        registerContext("/api/recorder", this::handleRecorder);
+        registerContext("/api/chaos/probe", this::handleChaosProbe);
+        registerContext("/api/chaos", this::handleChaos);
+        registerContext("/api/security/audit", this::handleSecurityAudit);
+        registerContext("/api/ci-pack", this::handleCiPack);
+        registerContext("/api/rtm/export", this::handleRtmExport);
+        registerContext("/api/rtm", this::handleRtm);
+        registerContext("/api/quality-audit", this::handleQualityAudit);
+        registerContext("/api/contracts/validate", this::handleContractValidate);
+        registerContext("/api/exploratory", this::handleExploratory);
+        registerContext("/api/wallboard", this::handleWallboard);
+        registerContext("/api/codegen/convert", this::handleCodegenConvert);
+        registerContext("/api/cloud-grids", this::handleCloudGrids);
+        registerContext("/api/reports/universal", this::handleUniversalReports);
+        registerContext("/api/cloud-blueprints", this::handleCloudBlueprints);
+        registerContext("/api/polyglot/status", this::handlePolyglotStatus);
+        registerContext("/api/polyglot/save", this::handlePolyglotSave);
+        registerContext("/api/polyglot/run", this::handlePolyglotRun);
+        registerContext("/api/polyglot/install", this::handlePolyglotInstall);
+        registerContext("/api/polyglot/stop", this::handlePolyglotStop);
+        registerContext("/api/self-test/run", this::handleSelfTest);
+        registerContext("/api/self-test/stream", this::handleSelfTestStream);
+        registerContext("/api/self-test/live-browser", this::handleLiveBrowserSelfTest);
+        registerContext("/reports", this::handleTestReports);
+        registerContext("/", this::handleStaticWebApp);
+        httpExecutor = Executors.newFixedThreadPool(32, r -> {
+            Thread t = new Thread(r, "aegis-http-worker");
+            t.setDaemon(true);
+            return t;
+        });
+        server.setExecutor(httpExecutor);
         server.start();
         runScheduler.start();
         performanceMonitor.start();
         return server.getAddress().getPort();
     }
 
+    private void registerContext(String path, com.sun.net.httpserver.HttpHandler handler) {
+        server.createContext(path, guarded(handler));
+    }
+
     public void stop() {
+        stopping.set(true);
         runScheduler.stop();
         performanceMonitor.stop();
         recorderService.stopRecording();
         chaosProxyService.stopProxy();
         polyglotRunner.stopRun();
+        runManager.stopRun();
         if (server != null) {
             server.stop(0);
         }
+        if (httpExecutor != null) {
+            httpExecutor.shutdownNow();
+            httpExecutor = null;
+        }
+    }
+
+    private void handleAbout(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        AppInfo.AboutSnapshot info = AppInfo.buildSnapshot(
+                projectRoot,
+                serverStartedAt,
+                analystClient,
+                environmentStore,
+                polyglotRunner,
+                scanner
+        );
+        sendJson(exchange, 200, info);
     }
 
     private void handleAuthLogin(HttpExchange exchange) throws IOException {
@@ -271,19 +361,32 @@ public final class TestAnalystApp {
             AuthLoginRequest req = readJson(exchange, AuthLoginRequest.class);
             String user = req == null || req.username() == null ? "" : req.username().trim();
             String pass = req == null || req.password() == null ? "" : req.password();
-            String expectedUser = System.getenv().getOrDefault("AEGIS_LOGIN_USER", "admin").trim();
-            String expectedPass = System.getenv().getOrDefault("AEGIS_LOGIN_PASSWORD", "aegis2026");
+            String envUser = System.getenv("AEGIS_LOGIN_USER");
+            String envPass = System.getenv("AEGIS_LOGIN_PASSWORD");
+            String expectedUser = (envUser == null || envUser.isBlank()) ? "admin" : envUser.trim();
+            String expectedPass = (envPass == null || envPass.isBlank()) ? "aegis2026" : envPass;
 
-            boolean validUser = user.equalsIgnoreCase(expectedUser) || user.equalsIgnoreCase("qa-lead");
-            if (user.isBlank() || pass.isBlank() || !validUser || !expectedPass.equals(pass)) {
+            boolean demoMode = envUser == null || envUser.isBlank();
+            boolean validUser = user.equalsIgnoreCase(expectedUser)
+                    || (demoMode && user.equalsIgnoreCase("qa-lead"));
+            boolean validPass = java.security.MessageDigest.isEqual(
+                    expectedPass.getBytes(StandardCharsets.UTF_8),
+                    pass.getBytes(StandardCharsets.UTF_8));
+            if (user.isBlank() || pass.isBlank() || !validUser || !validPass) {
+                String errMsg = (envPass == null || envPass.isBlank())
+                        ? "Invalid username or password. Try admin / aegis2026."
+                        : "Invalid username or password.";
                 sendJson(exchange, 401, Map.of(
                         "authenticated", false,
-                        "error", "Invalid username or password. Try admin / aegis2026."
+                        "error", errMsg
                 ));
                 return;
             }
-            String token = UUID.randomUUID().toString();
-            activeSessions.put(token, user);
+            pruneExpiredSessions();
+            byte[] tokenBytes = new byte[32];
+            SECURE_RANDOM.nextBytes(tokenBytes);
+            String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
+            activeSessions.put(token, new SessionRecord(user, java.time.Instant.now().plus(SESSION_TTL)));
             exchange.getResponseHeaders().add(
                     "Set-Cookie", "aegis_session=" + token + "; Path=/; HttpOnly; SameSite=Lax");
             sendJson(exchange, 200, Map.of(
@@ -294,6 +397,14 @@ public final class TestAnalystApp {
             ));
         } catch (IllegalArgumentException | JsonParseException e) {
             sendJson(exchange, 400, Map.of("authenticated", false, "error", e.getMessage()));
+        }
+    }
+
+    private void pruneExpiredSessions() {
+        java.time.Instant now = java.time.Instant.now();
+        activeSessions.entrySet().removeIf(e -> e.getValue() == null || e.getValue().expiresAt().isBefore(now));
+        if (activeSessions.size() >= MAX_SESSIONS) {
+            activeSessions.clear();
         }
     }
 
@@ -315,14 +426,18 @@ public final class TestAnalystApp {
             return;
         }
         String token = extractSessionToken(exchange);
-        String user = token.isBlank() ? null : activeSessions.get(token);
-        if (user != null) {
+        SessionRecord rec = token.isBlank() ? null : activeSessions.get(token);
+        if (rec != null && rec.expiresAt().isAfter(java.time.Instant.now())) {
+            String user = rec.username();
             sendJson(exchange, 200, Map.of(
                     "authenticated", true,
                     "username", user,
                     "displayName", user.equalsIgnoreCase("admin") ? "QA Admin" : user
             ));
             return;
+        }
+        if (rec != null) {
+            activeSessions.remove(token);
         }
         String demoUser = System.getenv().getOrDefault("AEGIS_LOGIN_USER", "admin").trim();
         sendJson(exchange, 200, Map.of(
@@ -479,6 +594,8 @@ public final class TestAnalystApp {
                     ? "runtime-auto" : req.analystMode().trim();
             int maxClones = req.maxAnalysts() != null && req.maxAnalysts() > 0
                     ? req.maxAnalysts() : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+            DataGraphResponse synthGraph = testDataGraphService.synthesizeForWorkspaceTests(
+                    "Autopilot Pre-Run (" + engine + ")", targetUrl, uniqueTag);
             boolean shouldRun = req.autoRun() == null || req.autoRun();
             TestRunManager.RunStatus runStatus = shouldRun
                     ? runManager.startRun(new RunRequest(
@@ -494,6 +611,7 @@ public final class TestAnalystApp {
             payload.put("featurePath", savedFeature.toString().replace('\\', '/'));
             payload.put("stepPath", savedSteps);
             payload.put("liveScanned", liveScanned);
+            payload.put("syntheticDatasetId", synthGraph.datasetId());
             payload.put("analysis", analysis);
             payload.put("runStatus", runStatus);
             sendJson(exchange, 200, payload);
@@ -573,6 +691,8 @@ public final class TestAnalystApp {
                     ? "runtime-auto" : req.analystMode().trim();
             int maxClones = req.maxAnalysts() != null && req.maxAnalysts() > 0
                     ? req.maxAnalysts() : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+            DataGraphResponse synthGraph = testDataGraphService.synthesizeForWorkspaceTests(
+                    "Batch Autopilot Pre-Run (" + savedFeatures.size() + " stories)", activeUrl, batchTag);
             boolean shouldRun = req.autoRun() == null || req.autoRun();
             RunStatus runStatus = shouldRun
                     ? runManager.startRun(new RunRequest(
@@ -587,6 +707,7 @@ public final class TestAnalystApp {
             payload.put("savedCount", savedFeatures.size());
             payload.put("skippedCount", skipped);
             payload.put("savedFeatures", savedFeatures);
+            payload.put("syntheticDatasetId", synthGraph.datasetId());
             payload.put("runStatus", runStatus);
             sendJson(exchange, 200, payload);
         } catch (IllegalArgumentException | JsonParseException e) {
@@ -602,7 +723,8 @@ public final class TestAnalystApp {
             return acText == null ? "" : acText;
         }
         String base = targetUrl.trim().replaceAll("/+$", "");
-        return acText.replaceAll("\"(/[^\"\\s]*)\"", "\"" + base + "$1\"");
+        String quotedBase = java.util.regex.Matcher.quoteReplacement(base);
+        return acText.replaceAll("\"(/[^\"\\s]*)\"", "\"" + quotedBase + "$1\"");
     }
 
     static String ensureAutopilotExecutable(String rawFeature, String uniqueTag) {
@@ -701,9 +823,15 @@ public final class TestAnalystApp {
         try {
             SaveFeatureRequest req = readJson(exchange, SaveFeatureRequest.class);
             Path savedRelative = scanner.saveFeatureFile(req.capability(), req.filename(), req.content());
+            EnvironmentProfile activeEnv = environmentStore.activeProfile();
+            DataGraphResponse synth = testDataGraphService.synthesizeForWorkspaceTests(
+                    "Feature Saved: " + savedRelative.getFileName(),
+                    activeEnv == null ? "" : activeEnv.baseUrl(),
+                    "");
             sendJson(exchange, 200, Map.of(
                     "saved", true,
-                    "path", savedRelative.toString().replace('\\', '/')
+                    "path", savedRelative.toString().replace('\\', '/'),
+                    "syntheticDatasetId", synth.datasetId()
             ));
         } catch (IllegalArgumentException | JsonParseException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
@@ -1513,8 +1641,12 @@ public final class TestAnalystApp {
             sendJson(exchange, 405, Map.of("error", "Method not allowed"));
             return;
         }
+        String query = exchange.getRequestURI().getQuery();
+        boolean fullMode = query != null && (query.contains("mode=full") || query.contains("mode=deep"));
         int livePort = server != null ? server.getAddress().getPort() : 0;
-        SelfTestReport report = selfTestAnalyst.runFullSelfTest(livePort, null, 0L);
+        SelfTestReport report = fullMode
+                ? selfTestAnalyst.runDeepAuditSelfTest(livePort, null, 0L, true)
+                : selfTestAnalyst.runFullSelfTest(livePort, null, 0L);
         sendJson(exchange, 200, report);
     }
 
@@ -1524,7 +1656,8 @@ public final class TestAnalystApp {
         }
         String query = exchange.getRequestURI().getQuery();
         boolean fast = query != null && query.contains("fast=1");
-        long paceMs = fast ? 0L : 140L;
+        boolean fullMode = query != null && (query.contains("mode=full") || query.contains("mode=deep"));
+        long paceMs = fast ? 0L : (fullMode ? 60L : 140L);
         int livePort = server != null ? server.getAddress().getPort() : 0;
 
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=UTF-8");
@@ -1534,7 +1667,7 @@ public final class TestAnalystApp {
         exchange.sendResponseHeaders(200, 0);
 
         try (OutputStream out = exchange.getResponseBody()) {
-            selfTestAnalyst.runFullSelfTest(livePort, event -> {
+            Consumer<StudioSelfTestAnalyst.SelfTestEvent> emitter = event -> {
                 try {
                     String payload = "data: " + COMPACT_GSON.toJson(event) + "\n\n";
                     out.write(payload.getBytes(StandardCharsets.UTF_8));
@@ -1542,7 +1675,12 @@ public final class TestAnalystApp {
                 } catch (IOException ignored) {
                     // Client disconnected mid-stream.
                 }
-            }, paceMs);
+            };
+            if (fullMode) {
+                selfTestAnalyst.runDeepAuditSelfTest(livePort, emitter, paceMs, true);
+            } else {
+                selfTestAnalyst.runFullSelfTest(livePort, emitter, paceMs);
+            }
         }
     }
 
@@ -1655,12 +1793,12 @@ public final class TestAnalystApp {
     }
 
     private String resolveOriginUrl(HttpExchange exchange) {
+        int bound = server != null ? server.getAddress().getPort() : DEFAULT_PORT;
         String host = exchange.getRequestHeaders().getFirst("Host");
-        if (host != null && !host.isBlank()) {
+        if (host != null && host.trim().matches("^(localhost|127\\.0\\.0\\.1)(:\\d{1,5})?$")) {
             return "http://" + host.trim();
         }
-        int bound = server != null ? server.getAddress().getPort() : DEFAULT_PORT;
-        return "http://localhost:" + bound;
+        return "http://127.0.0.1:" + bound;
     }
 
     private void handleLiveBrowserSelfTest(HttpExchange exchange) throws IOException {
@@ -1711,8 +1849,25 @@ public final class TestAnalystApp {
         return true;
     }
 
+    private static String readLimitedBody(HttpExchange exchange) throws IOException {
+        try (InputStream in = exchange.getRequestBody()) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = in.read(chunk)) != -1) {
+                total += read;
+                if (total > MAX_BODY_BYTES) {
+                    throw new IllegalArgumentException("Request payload exceeds maximum allowed size (10 MB).");
+                }
+                buf.write(chunk, 0, read);
+            }
+            return buf.toString(StandardCharsets.UTF_8);
+        }
+    }
+
     private static <T> T readJson(HttpExchange exchange, Class<T> type) throws IOException {
-        String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        String body = readLimitedBody(exchange);
         if (body.isBlank()) {
             throw new IllegalArgumentException("Request body must not be empty");
         }
@@ -1737,6 +1892,9 @@ public final class TestAnalystApp {
             throws IOException {
         exchange.getResponseHeaders().set("Content-Type", contentType);
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+        exchange.getResponseHeaders().set("X-Frame-Options", "SAMEORIGIN");
+        exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         exchange.sendResponseHeaders(status, bytes.length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(bytes);

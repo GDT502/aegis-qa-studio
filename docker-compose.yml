@@ -5,12 +5,13 @@ services:
     ports:
       - "8080:8080"
     environment:
+      ANALYST_HOST: "0.0.0.0"
       ANALYST_PORT: "8080"
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
     volumes:
-      - ./target:/workspace/target
+      - ./target/site/aegis-reports:/workspace/target/site/aegis-reports
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/self-test/run"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/auth/session"]
       interval: 30s
       timeout: 5s
       retries: 3

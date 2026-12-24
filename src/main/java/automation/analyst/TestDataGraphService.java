@@ -126,22 +126,120 @@ public final class TestDataGraphService {
     }
 
     public DataGraphResponse currentGraph() {
+        List<FeatureSummary> features = scanner.scanFeatures();
         if (isCleared()) {
-            return emptyGraph();
+            if (features.isEmpty()) {
+                return emptyGraph();
+            }
+            return synthesizeForWorkspaceTests("Workspace Auto-Sync", "", "");
         }
-        return currentOrGenerate();
-    }
-
-    public DataGraphResponse currentOrGenerate() {
         if (latestGraph == null) {
+            if (!features.isEmpty()) {
+                return synthesizeForWorkspaceTests("Workspace Auto-Sync", "", "");
+            }
             return generate("ecommerce", 3, true, "");
         }
         return withSavedFixtures(latestGraph);
     }
 
+    public DataGraphResponse currentOrGenerate() {
+        if (latestGraph == null) {
+            List<FeatureSummary> features = scanner.scanFeatures();
+            if (!features.isEmpty()) {
+                return synthesizeForWorkspaceTests("Workspace Auto-Sync", "", "");
+            }
+            return generate("ecommerce", 3, true, "");
+        }
+        return withSavedFixtures(latestGraph);
+    }
+
+    /**
+     * Synthesizes fresh synthetic test data tailored to the workspace's active features
+     * (either pre-run when stories/features are saved or at runtime when a suite starts),
+     * persists JSON fixtures under src/test/resources/testdata/, and updates the lineage graph.
+     */
+    public synchronized DataGraphResponse synthesizeForWorkspaceTests(
+            String triggerSource,
+            String targetUrl,
+            String tagFilter) {
+        List<FeatureSummary> allFeatures = scanner.scanFeatures();
+        if (allFeatures.isEmpty()) {
+            return emptyGraph();
+        }
+        List<FeatureSummary> scoped = filterFeaturesByTag(allFeatures, tagFilter);
+        if (scoped.isEmpty()) {
+            scoped = allFeatures;
+        }
+
+        boolean needsAuth = false;
+        boolean needsApi = false;
+        boolean needsEcommerce = false;
+        for (FeatureSummary f : scoped) {
+            String hay = (f.relativePath() + " " + f.capability() + " "
+                    + f.featureTitle() + " " + String.join(" ", f.tags())).toLowerCase(Locale.ROOT);
+            if (hay.contains("auth") || hay.contains("login") || hay.contains("password")
+                    || hay.contains("portal") || hay.contains("security")) {
+                needsAuth = true;
+            }
+            if (hay.contains("api") || hay.contains("microservice") || hay.contains("endpoint")
+                    || hay.contains("pokemon") || hay.contains("jsonplaceholder")) {
+                needsApi = true;
+            }
+            if (hay.contains("shop") || hay.contains("checkout") || hay.contains("cart")
+                    || hay.contains("catalog") || hay.contains("book") || hay.contains("product")
+                    || hay.contains("saucedemo") || hay.contains("order") || hay.contains("ui_controls")) {
+                needsEcommerce = true;
+            }
+        }
+
+        int activeDomains = (needsAuth ? 1 : 0) + (needsApi ? 1 : 0) + (needsEcommerce ? 1 : 0);
+        String sourceNote = (triggerSource == null || triggerSource.isBlank())
+                ? "Auto-synthesized for workspace tests"
+                : triggerSource.trim();
+        String prompt = sourceNote + " (" + scoped.size() + " feature(s))";
+
+        String resolvedDomain;
+        if (activeDomains > 1) {
+            resolvedDomain = "multi-domain";
+        } else if (needsAuth) {
+            resolvedDomain = "authentication";
+        } else if (needsApi) {
+            resolvedDomain = "api";
+        } else {
+            resolvedDomain = "ecommerce";
+        }
+
+        DataGraphResponse generated = generateInternal(
+                resolvedDomain, 3, true, prompt, targetUrl, scoped, needsAuth, needsApi, needsEcommerce);
+        persistAutoFixtures(generated, needsAuth, needsApi, needsEcommerce);
+        DataGraphResponse refreshed = withSavedFixtures(generated);
+        this.latestGraph = refreshed;
+        return refreshed;
+    }
+
     public DataGraphResponse generate(String rawDomain, int rawCount, boolean includeFuzz, String customPrompt) {
-        resetClearedFlag();
         String domain = normalizeDomain(rawDomain);
+        List<FeatureSummary> allFeatures = scanner.scanFeatures();
+        boolean multi = "multi-domain".equals(domain);
+        return generateInternal(
+                domain, rawCount, includeFuzz, customPrompt, "", allFeatures,
+                multi || "authentication".equals(domain),
+                multi || "api".equals(domain),
+                multi || "ecommerce".equals(domain)
+        );
+    }
+
+    private DataGraphResponse generateInternal(
+            String domain,
+            int rawCount,
+            boolean includeFuzz,
+            String customPrompt,
+            String targetUrl,
+            List<FeatureSummary> candidateFeatures,
+            boolean includeAuth,
+            boolean includeApi,
+            boolean includeEcommerce) {
+        resetClearedFlag();
         int count = Math.max(1, Math.min(6, rawCount <= 0 ? 3 : rawCount));
         long seed = System.currentTimeMillis() % 100_000L;
         Random rng = new Random(seed);
@@ -150,6 +248,10 @@ public final class TestDataGraphService {
         List<DataRelationship> rels = new ArrayList<>();
         List<Map<String, Object>> fixtureRecords = new ArrayList<>();
         StringBuilder gherkin = new StringBuilder();
+
+        String resolvedUrl = (targetUrl == null || targetUrl.isBlank())
+                ? "https://www.saucedemo.com"
+                : targetUrl.trim();
 
         // === TIER 1: UPSTREAM SOURCES & RULES ===
         String promptNote = customPrompt == null || customPrompt.isBlank()
@@ -170,8 +272,8 @@ public final class TestDataGraphService {
                 ":Environment",
                 "UPSTREAM",
                 "#06b6d4",
-                "Target Storefront",
-                orderedMap("baseUrl", "https://www.saucedemo.com", "locale", "en-US", "currency", "USD")
+                "Target Environment",
+                orderedMap("baseUrl", resolvedUrl, "locale", "en-US", "currency", "USD")
         ));
         if (includeFuzz) {
             nodes.add(new DataNode(
@@ -190,7 +292,94 @@ public final class TestDataGraphService {
         List<String> coreOrderOrPayloadIds = new ArrayList<>();
         List<String> fuzzNodeIds = new ArrayList<>();
 
-        if ("authentication".equals(domain)) {
+        if ("multi-domain".equals(domain)) {
+            gherkin.append("    Examples:\n");
+            gherkin.append("      | domain         | synthetic_key       | payload_or_user        "
+                    + "| expected_outcome |\n");
+
+            if (includeAuth) {
+                String synthUser = "qa_" + FIRST_NAMES[rng.nextInt(FIRST_NAMES.length)].toLowerCase(Locale.ROOT)
+                        + "_" + (100 + rng.nextInt(899));
+                Map<String, Object> authProps = orderedMap(
+                        "domain", "authentication",
+                        "persona", "Synthetic Auth User",
+                        "username", synthUser,
+                        "password", "P@ss_" + (1000 + rng.nextInt(8999)),
+                        "expectedOutcome", "Authenticated or Rejected per scenario");
+                nodes.add(new DataNode("data-acc-1", "Synth Auth User", ":Account", "DATA",
+                        "#818cf8", synthUser, authProps));
+                rels.add(new DataRelationship("r" + relSeq++, "up-schema", "data-acc-1", "SYNTHESIZES"));
+                rels.add(new DataRelationship("r" + relSeq++, "up-env", "data-acc-1", "SEEDS"));
+                coreOrderOrPayloadIds.add("data-acc-1");
+                fixtureRecords.add(authProps);
+                gherkin.append(String.format("      | %-14s | %-19s | %-22s | %-16s |%n",
+                        "authentication", synthUser, "valid+negative matrix", "Verified"));
+            }
+
+            if (includeApi) {
+                String cid = "CID-" + (1000 + rng.nextInt(8999));
+                Map<String, Object> apiProps = orderedMap(
+                        "domain", "api",
+                        "method", "GET",
+                        "endpoint", "/api/v2/pokemon/pikachu",
+                        "expectedStatus", 200,
+                        "correlationId", cid,
+                        "profile", "synthetic-contract-probe");
+                nodes.add(new DataNode("data-api-1", "Synthetic API Probe", ":ApiPayload", "DATA",
+                        "#38bdf8", cid + " (200)", apiProps));
+                rels.add(new DataRelationship("r" + relSeq++, "up-schema", "data-api-1", "GENERATES"));
+                rels.add(new DataRelationship("r" + relSeq++, "up-env", "data-api-1", "TARGETS"));
+                coreOrderOrPayloadIds.add("data-api-1");
+                fixtureRecords.add(apiProps);
+                gherkin.append(String.format("      | %-14s | %-19s | %-22s | %-16s |%n",
+                        "api", cid, "GET /api/v2/pokemon", "HTTP 200"));
+            }
+
+            if (includeEcommerce) {
+                String fn = FIRST_NAMES[rng.nextInt(FIRST_NAMES.length)];
+                String ln = LAST_NAMES[rng.nextInt(LAST_NAMES.length)];
+                String zip = POSTCODES[rng.nextInt(POSTCODES.length)];
+                String[] pr = PRODUCTS[rng.nextInt(PRODUCTS.length)];
+                double price = Double.parseDouble(pr[1]);
+                double tax = Math.round(price * 0.08 * 100.0) / 100.0;
+                double total = Math.round((price + tax) * 100.0) / 100.0;
+                String orderCode = "ORD-" + (1000 + rng.nextInt(8999));
+
+                Map<String, Object> custProps = orderedMap(
+                        "domain", "ecommerce", "firstName", fn, "lastName", ln, "postalCode", zip,
+                        "email", (fn + "." + ln).toLowerCase(Locale.ROOT).replaceAll("[^a-z.]", "") + "@test.qa");
+                Map<String, Object> ordProps = orderedMap(
+                        "domain", "ecommerce", "orderId", orderCode,
+                        "firstName", fn, "lastName", ln, "postalCode", zip,
+                        "customer", fn + " " + ln, "item", pr[0],
+                        "subtotal", price, "tax", tax, "total", total);
+
+                nodes.add(new DataNode("data-cust-1", fn + " " + ln, ":Customer", "DATA",
+                        "#a855f7", "ZIP " + zip, custProps));
+                nodes.add(new DataNode("data-ord-1", orderCode, ":Order", "DATA",
+                        "#10b981", "$" + String.format("%.2f", total), ordProps));
+                rels.add(new DataRelationship("r" + relSeq++, "up-schema", "data-cust-1", "SYNTHESIZES"));
+                rels.add(new DataRelationship("r" + relSeq++, "data-cust-1", "data-ord-1", "PLACES_ORDER"));
+                coreOrderOrPayloadIds.add("data-ord-1");
+                fixtureRecords.add(ordProps);
+                gherkin.append(String.format("      | %-14s | %-19s | %-22s | $%-15.2f |%n",
+                        "ecommerce", orderCode, fn + " " + ln, total));
+            }
+
+            if (includeFuzz) {
+                Map<String, Object> sqli = orderedMap(
+                        "case", "SQLi/XSS Boundary", "username", "admin' OR '1'='1'",
+                        "password", "bad_pwd", "firstName", "Renée-José", "postalCode", "SW1A 1AA",
+                        "expectedOutcome", "Rejected safely");
+                nodes.add(new DataNode("data-fuzz-multi", "Adversarial Fuzz Set", ":FuzzBoundary", "DATA",
+                        "#f43f5e", "SQLi + UTF-8 + Blank", sqli));
+                rels.add(new DataRelationship("r" + relSeq++, "up-fuzz", "data-fuzz-multi", "MUTATES"));
+                fuzzNodeIds.add("data-fuzz-multi");
+                fixtureRecords.add(sqli);
+                gherkin.append("      | security-fuzz  | FUZZ-SQLI-UTF8      | admin' OR '1'='1'      "
+                        + "| Rejected safely  |\n");
+            }
+        } else if ("authentication".equals(domain)) {
             gherkin.append("    Examples:\n");
             gherkin.append("      | persona         | username             | password       | expected_outcome |\n");
             String[][] accounts = {
@@ -337,7 +526,9 @@ public final class TestDataGraphService {
         }
 
         // === TIER 3: DOWNSTREAM CONSUMERS (LIVE FEATURES, FIXTURE, AEGIS REPORT) ===
-        List<FeatureSummary> features = scanner.scanFeatures();
+        List<FeatureSummary> features = (candidateFeatures == null || candidateFeatures.isEmpty())
+                ? scanner.scanFeatures()
+                : candidateFeatures;
         List<FeatureSummary> matchedFeatures = matchDownstreamFeatures(features, domain);
         List<String> downstreamFeatureIds = new ArrayList<>();
 
@@ -365,12 +556,12 @@ public final class TestDataGraphService {
 
         nodes.add(new DataNode(
                 "down-fixture",
-                domain + "_fixture.json",
+                fixtureBaseName(domain) + ".json",
                 ":JsonFixture",
                 "DOWNSTREAM",
                 "#eab308",
                 fixtureRecords.size() + " records",
-                orderedMap("targetPath", "src/test/resources/testdata/" + domain + "_fixture.json",
+                orderedMap("targetPath", "src/test/resources/testdata/" + fixtureBaseName(domain) + ".json",
                         "recordCount", fixtureRecords.size())
         ));
         for (String coreId : coreOrderOrPayloadIds) {
@@ -463,21 +654,95 @@ public final class TestDataGraphService {
         );
     }
 
+    private void persistAutoFixtures(
+            DataGraphResponse primary,
+            boolean includeAuth,
+            boolean includeApi,
+            boolean includeEcommerce) {
+        try {
+            saveFixture(fixtureBaseName(primary.domain()), primary.jsonFixture());
+            if ("multi-domain".equals(primary.domain())) {
+                if (includeEcommerce) {
+                    DataGraphResponse ecom = generateInternal(
+                            "ecommerce", 2, true, "Auto-synced ecommerce fixture", "",
+                            List.of(), false, false, true);
+                    saveFixture("ecommerce_fixture", ecom.jsonFixture());
+                }
+                if (includeAuth) {
+                    DataGraphResponse auth = generateInternal(
+                            "authentication", 2, true, "Auto-synced auth fixture", "",
+                            List.of(), true, false, false);
+                    saveFixture("authentication_fixture", auth.jsonFixture());
+                }
+                if (includeApi) {
+                    DataGraphResponse api = generateInternal(
+                            "api", 2, true, "Auto-synced api fixture", "",
+                            List.of(), false, true, false);
+                    saveFixture("api_fixture", api.jsonFixture());
+                }
+            }
+        } catch (IOException ignored) {
+            // Non-fatal auto-persistence error
+        }
+    }
+
+    private static List<FeatureSummary> filterFeaturesByTag(List<FeatureSummary> all, String tagFilter) {
+        if (tagFilter == null || tagFilter.isBlank()) {
+            return all;
+        }
+        String cleaned = tagFilter.trim();
+        if (cleaned.startsWith("not ") || cleaned.contains(" and ") || cleaned.contains(" or ")) {
+            return all;
+        }
+        String needle = cleaned.toLowerCase(Locale.ROOT);
+        List<FeatureSummary> matched = new ArrayList<>();
+        for (FeatureSummary f : all) {
+            boolean hit = f.tags().stream().anyMatch(t -> t.equalsIgnoreCase(needle));
+            if (hit) {
+                matched.add(f);
+            }
+        }
+        return matched;
+    }
+
     private static List<FeatureSummary> matchDownstreamFeatures(List<FeatureSummary> all, String domain) {
         List<FeatureSummary> matched = new ArrayList<>();
+        int limit = "multi-domain".equals(domain) ? 6 : 3;
+        if ("multi-domain".equals(domain)) {
+            Map<String, Boolean> seenCap = new LinkedHashMap<>();
+            for (FeatureSummary f : all) {
+                String cap = f.capability() == null ? "general" : f.capability().toLowerCase(Locale.ROOT);
+                if (!seenCap.containsKey(cap)) {
+                    seenCap.put(cap, Boolean.TRUE);
+                    matched.add(f);
+                    if (matched.size() >= limit) {
+                        return matched;
+                    }
+                }
+            }
+            for (FeatureSummary f : all) {
+                if (!matched.contains(f)) {
+                    matched.add(f);
+                    if (matched.size() >= limit) {
+                        break;
+                    }
+                }
+            }
+            return matched;
+        }
         for (FeatureSummary f : all) {
             String hay = (f.relativePath() + " " + f.capability() + " " + f.featureTitle()).toLowerCase(Locale.ROOT);
             boolean hit = switch (domain) {
                 case "authentication" -> hay.contains("auth") || hay.contains("login")
-                        || hay.contains("password") || hay.contains("synthetic_data");
-                case "api" -> hay.contains("api") || hay.contains("microservice");
+                        || hay.contains("password") || hay.contains("portal") || hay.contains("synthetic_data");
+                case "api" -> hay.contains("api") || hay.contains("microservice") || hay.contains("pokemon");
                 default -> hay.contains("synthetic_data") || hay.contains("purchase")
-                        || hay.contains("catalog") || hay.contains("self_healing");
+                        || hay.contains("catalog") || hay.contains("shop") || hay.contains("self_healing");
             };
             if (hit) {
                 matched.add(f);
             }
-            if (matched.size() >= 3) {
+            if (matched.size() >= limit) {
                 break;
             }
         }
@@ -487,11 +752,18 @@ public final class TestDataGraphService {
         return matched;
     }
 
+    private static String fixtureBaseName(String domain) {
+        return "multi-domain".equals(domain) ? "active_synthetic_dataset" : domain + "_fixture";
+    }
+
     private static String normalizeDomain(String raw) {
         if (raw == null || raw.isBlank()) {
             return "ecommerce";
         }
         String lower = raw.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("multi") || lower.contains("all") || lower.contains("auto")) {
+            return "multi-domain";
+        }
         if (lower.contains("auth") || lower.contains("pass") || lower.contains("login")) {
             return "authentication";
         }
@@ -503,6 +775,7 @@ public final class TestDataGraphService {
 
     private static String domainTitle(String domain) {
         return switch (domain) {
+            case "multi-domain" -> "Multi-Domain Suite";
             case "authentication" -> "Auth & Security";
             case "api" -> "API & Microservices";
             default -> "E-Commerce Checkout";

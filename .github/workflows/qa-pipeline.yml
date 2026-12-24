@@ -1,5 +1,8 @@
 name: Aegis QA Studio Pipeline & Self-Test
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ main ]
@@ -54,20 +57,23 @@ jobs:
       - name: Run Java BDD Acceptance Tests (Headless Firefox)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TAG_FILTER: ${{ github.event.inputs.tag_filter || 'not @pending and not @wip' }}
         run: |
-          TAGS="${{ github.event.inputs.tag_filter || 'not @pending and not @wip' }}"
           mvn --batch-mode verify \
             -Denvironment=firefox \
             -Dself.healing.strategy=heuristic-first \
-            -Dcucumber.filter.tags="$TAGS"
+            -Dcucumber.filter.tags="$TAG_FILTER"
 
       - name: Upload Aegis Interactive & Summary Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: aegis-qa-reports
+          if-no-files-found: warn
           path: |
             target/site/aegis-reports/
+            target/universal-reports/
+            target/failsafe-reports/
             target/healing-report.json
           retention-days: 14
 

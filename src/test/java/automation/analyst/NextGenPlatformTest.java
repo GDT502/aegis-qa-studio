@@ -20,8 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NextGenPlatformTest {
 
     @Test
-    void mapsChangedFilesToImpactedFeatures() {
-        ImpactAnalyzer analyzer = new ImpactAnalyzer(Path.of(""));
+    void mapsChangedFilesToImpactedFeatures(@TempDir Path tempDir) throws IOException {
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        scanner.saveFeatureFile("shopping", "purchase_products.feature", """
+                @checkout @shopping
+                Feature: Purchase products through checkout
+                  Scenario: Complete checkout flow
+                    Given Sarah is logged in as "a standard user"
+                    When she proceeds to checkout
+                    Then she should see the order confirmation "Thank you"
+                """);
+        scanner.saveFeatureFile("authentication", "login.feature", """
+                @auth
+                Feature: Login authentication
+                  Scenario: Standard login
+                    Given Colin is on the SauceDemo login page
+                """);
+
+        ImpactAnalyzer analyzer = new ImpactAnalyzer(tempDir);
         ImpactAnalysisResult res = analyzer.analyze("""
                 +++ b/src/test/java/automation/ui/CheckoutPage.java
                 """);
@@ -29,8 +45,7 @@ class NextGenPlatformTest {
         assertEquals(1, res.changedFiles().size());
         assertFalse(res.impactedFeatures().isEmpty());
         assertTrue(res.impactedFeatures().stream()
-                .anyMatch(f -> f.relativePath().contains("purchase_products.feature")
-                        || f.relativePath().contains("self_healing")));
+                .anyMatch(f -> f.relativePath().contains("purchase_products.feature")));
         assertFalse(res.recommendedTagExpression().isBlank());
     }
 
@@ -168,5 +183,48 @@ class NextGenPlatformTest {
         assertEquals(graph.datasetId(), loaded.datasetId());
         assertFalse(loaded.customer().firstName().isBlank());
         assertFalse(loaded.itemName().isBlank());
+    }
+
+    @Test
+    void autoSynthesizesMultiDomainSyntheticDataForWorkspaceTests(@TempDir Path tempDir) throws IOException {
+        TestDataGraphService service = new TestDataGraphService(tempDir);
+        service.clearGraph();
+        assertEquals("EMPTY", service.currentGraph().datasetId());
+        assertEquals(0, service.currentGraph().nodeCount());
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        scanner.saveFeatureFile("authentication", "portal_login.feature", """
+                @authentication @smoke
+                Feature: Portal login verification
+                  Scenario: Valid user signs in
+                    Given Sarah opens "https://practicetestautomation.com/practice-test-login/"
+                """);
+        scanner.saveFeatureFile("api", "pokemon_api.feature", """
+                @api
+                Feature: Pokemon API health
+                  Scenario: GET pikachu
+                    When the API client sends a GET request to "https://pokeapi.co/api/v2/pokemon/pikachu"
+                """);
+        scanner.saveFeatureFile("shopping", "saucedemo_checkout.feature", """
+                @shopping
+                Feature: SauceDemo checkout confirmation
+                  Scenario: Shopper completes checkout
+                    Given Sarah is logged in as "a standard user"
+                """);
+
+        TestDataGraphService.DataGraphResponse graph = service.synthesizeForWorkspaceTests(
+                "Runtime Execution (Java • BDD)", "https://www.saucedemo.com", "");
+
+        assertEquals("multi-domain", graph.domain());
+        assertFalse(service.isCleared());
+        assertTrue(graph.nodeCount() >= 8);
+        assertTrue(graph.nodes().stream().anyMatch(n -> ":Account".equals(n.neoLabel())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> ":ApiPayload".equals(n.neoLabel())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> ":Order".equals(n.neoLabel())));
+        assertTrue(graph.nodes().stream().anyMatch(n -> ":Feature".equals(n.neoLabel())));
+        assertTrue(graph.savedFixtures().contains("active_synthetic_dataset.json"));
+        assertTrue(graph.savedFixtures().contains("ecommerce_fixture.json"));
+        assertTrue(graph.savedFixtures().contains("authentication_fixture.json"));
+        assertTrue(graph.savedFixtures().contains("api_fixture.json"));
     }
 }

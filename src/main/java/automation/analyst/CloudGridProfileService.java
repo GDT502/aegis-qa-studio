@@ -75,7 +75,11 @@ public final class CloudGridProfileService {
             this.activeMatrixId = matrixId.trim();
         }
         if (remoteUrl != null && !remoteUrl.isBlank()) {
-            this.customRemoteHubUrl = LivePageInspector.validateUrl(remoteUrl);
+            String validated = LivePageInspector.validateUrl(remoteUrl);
+            if (!validated.matches("^https?://[A-Za-z0-9._:/-]+$")) {
+                throw new IllegalArgumentException("Remote Grid Hub URL contains disallowed shell characters.");
+            }
+            this.customRemoteHubUrl = validated;
         }
         persistState();
         return snapshot();

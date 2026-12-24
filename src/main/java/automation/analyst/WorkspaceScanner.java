@@ -40,7 +40,11 @@ public final class WorkspaceScanner {
     private static final Set<String> PROTECTED_STEP_CLASSES = Set.of(
             "AuthenticationSteps",
             "ShoppingSteps",
+            "UniversalWebSteps",
+            "UniversalApiSteps",
+            "UniversalShopSteps",
             "ParameterDefinitions",
+            "ViewportHooks",
             "SelfHealingSteps"
     );
 

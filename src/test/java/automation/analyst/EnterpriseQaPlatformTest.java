@@ -12,6 +12,7 @@ import automation.analyst.TraceabilityService.RtmSnapshot;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +24,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class EnterpriseQaPlatformTest {
 
     @Test
-    void buildsTraceabilityMatrixCsvAndAuditHtml() {
-        WorkspaceScanner scanner = new WorkspaceScanner(Path.of(""));
+    void buildsTraceabilityMatrixCsvAndAuditHtml(@TempDir Path tempDir) throws IOException {
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        for (int i = 1; i <= 4; i++) {
+            scanner.saveFeatureFile("shopping", "story_" + i + ".feature", """
+                    @story:STORY-%d @shopping
+                    Feature: Story %d Coverage
+                      Scenario: Happy path %d
+                        Given Sarah opens "/"
+                        Then Sarah should see "Store"
+                      Scenario: Negative path %d
+                        Given Sarah opens "/bad"
+                        Then Sarah should see "Error"
+                      Scenario: Edge case %d
+                        Given Sarah opens "/edge"
+                        Then Sarah should see "OK"
+                    """.formatted(i, i, i, i, i));
+        }
         WorkspaceSnapshot ws = scanner.scan(false, "local");
         RtmSnapshot rtm = TraceabilityService.buildMatrix(ws);
 
@@ -38,13 +54,30 @@ class EnterpriseQaPlatformTest {
     }
 
     @Test
-    void testQualityAuditorEvaluatesFeaturesAndAssertions() {
-        TestQualityAuditorService auditor = new TestQualityAuditorService(Path.of(""));
-        TestQualityReport report = auditor.auditSuite();
+    void testQualityAuditorEvaluatesFeaturesAndAssertions(@TempDir Path tempDir) throws IOException {
+        TestQualityAuditorService projectAuditor = new TestQualityAuditorService(Path.of(""));
+        TestQualityReport projectReport = projectAuditor.auditSuite();
+        assertTrue(projectReport.stepFilesAnalyzed() >= 4);
+        assertTrue(projectReport.totalAssertionsFound() > 0);
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        for (int i = 1; i <= 4; i++) {
+            scanner.saveFeatureFile("shopping", "feature_" + i + ".feature", """
+                    @smoke
+                    Feature: Feature %d
+                      Scenario: Positive check %d
+                        Given Sarah opens "/"
+                        Then Sarah should see "Welcome"
+                      @negative
+                      Scenario: Negative check %d
+                        Given Sarah opens "/error"
+                        Then Sarah should see "Error"
+                    """.formatted(i, i, i));
+        }
+        TestQualityAuditorService tempAuditor = new TestQualityAuditorService(tempDir);
+        TestQualityReport report = tempAuditor.auditSuite();
 
         assertTrue(report.featuresAnalyzed() >= 4);
-        assertTrue(report.stepFilesAnalyzed() >= 4);
-        assertTrue(report.totalAssertionsFound() > 0);
         assertTrue(report.overallScore() >= 50);
         assertFalse(report.featureScores().isEmpty());
     }

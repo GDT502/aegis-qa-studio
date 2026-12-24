@@ -129,6 +129,41 @@ class WorkspaceResetServiceTest {
         }
     }
 
+    @Test
+    void preservesBackupOnRepeatedEmptyResetsAndSkipsLegacyDuplicateShopSteps(@TempDir Path tempRoot)
+            throws Exception {
+        seedWorkspace(tempRoot);
+        write(tempRoot.resolve("src/test/java/automation/stepdefinitions/UniversalShopSteps.java"),
+                "package automation.stepdefinitions; public class UniversalShopSteps {}");
+        WorkspaceResetService svc = new WorkspaceResetService(tempRoot);
+
+        // First clean-slate backs up 2 features into .analyst-data/reset-backup (survives mvn clean)
+        ResetResult first = svc.fullCleanSlateReset();
+        assertTrue(first.backupCreated());
+        assertEquals(0, first.status().totalFeatures());
+        assertEquals(2, first.status().backupFeatureCount());
+        assertTrue(Files.isRegularFile(tempRoot.resolve(".analyst-data/reset-backup/backup-meta.json")));
+
+        // Second clean-slate & flush on an empty workspace must NOT overwrite the valid backup
+        ResetResult second = svc.fullCleanSlateReset();
+        assertFalse(second.backupCreated());
+        assertEquals(2, second.status().backupFeatureCount());
+
+        ResetResult third = svc.flushGeneratedOnly();
+        assertFalse(third.backupCreated());
+        assertEquals(2, third.status().backupFeatureCount());
+
+        // Restore recovers features and skips legacy AuthenticationSteps.java because UniversalShopSteps.java exists
+        ResetResult restored = svc.restoreLastBackup();
+        assertEquals(2, restored.status().totalFeatures());
+        assertTrue(Files.exists(
+                tempRoot.resolve("src/test/java/automation/stepdefinitions/UniversalShopSteps.java")));
+        assertFalse(Files.exists(
+                tempRoot.resolve("src/test/java/automation/stepdefinitions/AuthenticationSteps.java")));
+        assertTrue(Files.exists(
+                tempRoot.resolve("src/test/java/automation/stepdefinitions/CustomGeneratedSteps.java")));
+    }
+
     private static void seedWorkspace(Path root) throws Exception {
         write(root.resolve("src/test/resources/features/authentication/login.feature"),
                 "Feature: Login\n  Scenario: S1\n    Given x\n");

@@ -127,15 +127,22 @@ public final class AccessibilityAudit {
             Files.createDirectories(REPORT_FILE.getParent());
             List<AuditSummary> existing = new ArrayList<>();
             if (Files.isRegularFile(REPORT_FILE)) {
-                String raw = Files.readString(REPORT_FILE, StandardCharsets.UTF_8);
-                List<AuditSummary> parsed = GSON.fromJson(raw, LIST_TYPE);
-                if (parsed != null) {
-                    existing.addAll(parsed);
+                try {
+                    String raw = Files.readString(REPORT_FILE, StandardCharsets.UTF_8);
+                    List<AuditSummary> parsed = GSON.fromJson(raw, LIST_TYPE);
+                    if (parsed != null) {
+                        parsed.stream().filter(i -> i != null && i.pageName() != null).forEach(existing::add);
+                    }
+                } catch (com.google.gson.JsonParseException ignored) {
+                    // Recover cleanly from truncated concurrent read
                 }
             }
-            existing.removeIf(item -> item.pageName().equalsIgnoreCase(summary.pageName()));
+            existing.removeIf(item -> summary.pageName() != null
+                    && item.pageName().equalsIgnoreCase(summary.pageName()));
             existing.add(summary);
-            Files.writeString(REPORT_FILE, GSON.toJson(existing) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Path tmp = REPORT_FILE.resolveSibling(REPORT_FILE.getFileName() + "." + ProcessHandle.current().pid());
+            Files.writeString(tmp, GSON.toJson(existing) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, REPORT_FILE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ignored) {
             // Best-effort persistence
         }

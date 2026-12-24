@@ -330,6 +330,7 @@ public final class GeminiAnalystClient {
                 return Optional.empty();
             }
 
+            StringBuilder combined = new StringBuilder();
             String fallbackText = "";
             for (JsonElement element : parts) {
                 if (!element.isJsonObject()) {
@@ -344,13 +345,15 @@ public final class GeminiAnalystClient {
                     continue;
                 }
                 if (!isThought) {
-                    return Optional.of(extractJsonObject(stripMarkdownFences(text)));
+                    combined.append(text);
+                } else if (fallbackText.isBlank()) {
+                    fallbackText = text;
                 }
-                fallbackText = text;
             }
-            return fallbackText.isBlank()
+            String chosen = combined.length() > 0 ? combined.toString() : fallbackText;
+            return chosen.isBlank()
                     ? Optional.empty()
-                    : Optional.of(extractJsonObject(stripMarkdownFences(fallbackText)));
+                    : Optional.of(extractJsonObject(stripMarkdownFences(chosen)));
         } catch (JsonParseException | IllegalStateException | NullPointerException e) {
             return Optional.empty();
         }
@@ -400,7 +403,10 @@ public final class GeminiAnalystClient {
             }
             String stepClass = stringField(obj, "recommendedStepClassName");
             String stepJava = stringField(obj, "stepDefinitionJava");
-            if (!newSteps.isEmpty() && stepJava.isBlank()) {
+            if (newSteps.isEmpty()) {
+                stepClass = "";
+                stepJava = "";
+            } else if (stepJava.isBlank()) {
                 stepClass = StepDefinitionScaffolder.toStepClassName(
                         stepClass.isBlank() ? filename : stepClass);
                 stepJava = StepDefinitionScaffolder.scaffoldClass(
@@ -510,13 +516,12 @@ public final class GeminiAnalystClient {
                 Existing Cucumber step definitions (reuse exact phrasing ONLY where it truly fits an AC):
                 %s
 
-                Available Screenplay UI classes you may import if writing UI steps:
-                - automation.ui.LoginForm (USERNAME_FIELD, PASSWORD_FIELD, LOGIN_BUTTON, ERROR_BANNER)
-                - automation.ui.InventoryPage (PAGE_TITLE, PRODUCT_NAMES, PRODUCT_PRICES, PRODUCT_TITLE_LINK_FOR)
-                - automation.ui.ProductDetailPage (PRODUCT_NAME, PRODUCT_DESCRIPTION, PRODUCT_PRICE, ADD_TO_CART_BUTTON)
-                - automation.ui.CartPage (CART_ITEM_NAMES, CHECKOUT_BUTTON, CONTINUE_SHOPPING_BUTTON)
-                - automation.ui.CheckoutPage (FIRST_NAME_FIELD, LAST_NAME_FIELD, POSTAL_CODE_FIELD, FINISH_BUTTON)
-                - automation.ui.HeaderBar (MENU_BUTTON, LOGOUT_LINK, CART_LINK, CART_BADGE)
+                Available Aegis QA Studio Java 17 / Selenium 4 classes you may import if writing UI steps:
+                - automation.browser.BrowserSession (BrowserSession.getOrCreate() returns thread-local WebDriver)
+                - automation.healing.SelfHealingBy (SelfHealingBy.located(name, primaryBy, fallbackBys...))
+                - automation.support.FeatureAvailability (FeatureAvailability.requireNotYetBuilt(name, reason))
+                - org.openqa.selenium.By, org.openqa.selenium.WebDriver, org.openqa.selenium.support.ui.WebDriverWait
+                - org.junit.jupiter.api.Assertions (assertTrue, assertEquals, assertFalse)
 
                 CRITICAL TEST ANALYST RULES:
                 1. COVER EVERY ACCEPTANCE CRITERION explicitly! Include the Sprint/Story tag (%s) on the Feature if set.
@@ -526,9 +531,9 @@ public final class GeminiAnalystClient {
                 3. Stage behavior:
                    - In 'IN REFINEMENT / IN DEV' stage: tag unbuilt scenarios @pending and use
                      automation.support.FeatureAvailability.requireNotYetBuilt(featureName, reason) in Java steps.
-                   - In 'READY IN QA ENV' stage: tag scenarios @automated and wire REAL Selenium WebDriver BDD code
-                     (SelfHealingTarget, Click, Enter, WaitUntil, Ensure) targeting the exact selectors from Dev Context
-                     and existing automation.ui.* classes!
+                   - In 'READY IN QA ENV' stage: tag scenarios @automated and wire REAL Selenium 4 WebDriver BDD code
+                     (BrowserSession.getOrCreate(), WebDriverWait, By / SelfHealingBy, JUnit Assertions) targeting the
+                     exact selectors from Dev Context (never import Serenity Screenplay or removed automation.ui.*)!
                 4. Generated Java step definitions must be compilable Java 17 in package automation.stepdefinitions
                    (max line length 120 chars, no star/unused imports, 4-space indentation, PascalCase *Steps).
                 5. If ALL steps reuse existing definitions, set newStepsNeeded to [] and stepDefinitionJava to "".

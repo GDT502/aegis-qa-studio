@@ -21,16 +21,25 @@ public final class DomInspector {
 
             function buildSelector(el) {
               const dt = el.getAttribute('data-test');
-              if (dt && document.querySelectorAll(`[data-test="${CSS.escape(dt)}"]`).length === 1) {
-                return `[data-test='${dt}']`;
+              if (dt) {
+                const dtSel = `[data-test="${CSS.escape(dt)}"]`;
+                if (document.querySelectorAll(dtSel).length === 1) {
+                  return dtSel;
+                }
               }
-              if (el.id && document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1) {
-                return `#${el.id}`;
+              if (el.id) {
+                const idSel = `#${CSS.escape(el.id)}`;
+                if (document.querySelectorAll(idSel).length === 1) {
+                  return idSel;
+                }
               }
               const name = el.getAttribute('name');
               const tag = el.tagName.toLowerCase();
-              if (name && document.querySelectorAll(`${tag}[name="${CSS.escape(name)}"]`).length === 1) {
-                return `${tag}[name='${name}']`;
+              if (name) {
+                const nameSel = `${tag}[name="${CSS.escape(name)}"]`;
+                if (document.querySelectorAll(nameSel).length === 1) {
+                  return nameSel;
+                }
               }
               return '';
             }

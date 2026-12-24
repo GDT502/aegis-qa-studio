@@ -29,7 +29,7 @@ public final class SelfHealingBy extends By {
 
     @Override
     public List<WebElement> findElements(SearchContext context) {
-        List<WebElement> primaryMatches = primary.findElements(context);
+        List<WebElement> primaryMatches = safeFind(primary, context);
         if (!primaryMatches.isEmpty() || !HealingConfig.isEnabled()) {
             return primaryMatches;
         }

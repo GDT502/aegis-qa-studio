@@ -33,6 +33,9 @@ public final class WorkspaceResetService {
     private static final Set<String> CORE_STARTER_STEPS = Set.of(
             "AuthenticationSteps.java",
             "ShoppingSteps.java",
+            "UniversalWebSteps.java",
+            "UniversalApiSteps.java",
+            "UniversalShopSteps.java",
             "SelfHealingSteps.java",
             "QualityGateSteps.java",
             "SyntheticTestDataSteps.java",
@@ -45,8 +48,19 @@ public final class WorkspaceResetService {
 
     private static final Set<String> INFRA_KEEP_STEPS = Set.of(
             "ParameterDefinitions.java",
-            "ViewportHooks.java"
+            "ViewportHooks.java",
+            "UniversalWebSteps.java",
+            "UniversalApiSteps.java",
+            "UniversalShopSteps.java"
     );
+
+    private static final Set<String> LEGACY_DUPLICATE_SHOP_STEPS = Set.of(
+            "AuthenticationSteps.java",
+            "ShoppingSteps.java"
+    );
+
+    private static final String BACKUP_DIR_REL = ".analyst-data/reset-backup";
+    private static final String LEGACY_BACKUP_DIR_REL = "target/aegis-reset-backup";
 
     private final Path projectRoot;
 
@@ -171,6 +185,9 @@ public final class WorkspaceResetService {
 
         int artifacts = clearRunArtifacts(true);
         ResetStatus updated = inspectStatus();
+        String backupNote = backedUp
+                ? " Backup saved in " + BACKUP_DIR_REL + "."
+                : " Existing backup preserved.";
         return new ResetResult(
                 "clean-slate",
                 removedFeatures,
@@ -180,15 +197,15 @@ public final class WorkspaceResetService {
                 backedUp,
                 "Clean-slate reset complete: removed " + removedFeatures + " feature(s), " + removedSteps
                         + " step file(s), Test Data Graph, Insights, Quality Gates & " + artifacts
-                        + " artifact(s). Backup saved in target/aegis-reset-backup.",
+                        + " artifact(s)." + backupNote,
                 updated
         );
     }
 
     public ResetResult restoreLastBackup() throws IOException {
-        Path backupRoot = projectRoot.resolve("target/aegis-reset-backup");
-        BackupMeta meta = readBackupMeta();
-        if (meta == null || !Files.isDirectory(backupRoot)) {
+        Path backupRoot = resolveActiveBackupRoot();
+        BackupMeta meta = readBackupMeta(backupRoot);
+        if (meta == null || backupRoot == null || !Files.isDirectory(backupRoot)) {
             throw new IllegalStateException("No reset backup found to restore.");
         }
 
@@ -196,19 +213,22 @@ public final class WorkspaceResetService {
         Path backupFeatures = backupRoot.resolve("features");
         Path targetFeatures = projectRoot.resolve("src/test/resources/features");
         if (Files.isDirectory(backupFeatures)) {
-            restored += copyTree(backupFeatures, targetFeatures);
+            restored += copyTree(backupFeatures, targetFeatures, Set.of());
         }
 
         Path backupSteps = backupRoot.resolve("stepdefinitions");
         Path targetSteps = projectRoot.resolve("src/test/java/automation/stepdefinitions");
         if (Files.isDirectory(backupSteps)) {
-            restored += copyTree(backupSteps, targetSteps);
+            boolean hasUniversalShop = Files.isRegularFile(targetSteps.resolve("UniversalShopSteps.java"))
+                    || Files.isRegularFile(backupSteps.resolve("UniversalShopSteps.java"));
+            Set<String> skipFiles = hasUniversalShop ? LEGACY_DUPLICATE_SHOP_STEPS : Set.of();
+            restored += copyTree(backupSteps, targetSteps, skipFiles);
         }
 
         Path backupTestData = backupRoot.resolve("testdata");
         Path targetTestData = projectRoot.resolve("src/test/resources/testdata");
         if (Files.isDirectory(backupTestData)) {
-            restored += copyTree(backupTestData, targetTestData);
+            restored += copyTree(backupTestData, targetTestData, Set.of());
         }
         Files.deleteIfExists(projectRoot.resolve(".analyst-data/.testdata-cleared"));
 
@@ -230,28 +250,56 @@ public final class WorkspaceResetService {
         Path stepsDir = projectRoot.resolve("src/test/java/automation/stepdefinitions");
         List<Path> features = listFilesWithSuffix(featuresDir, ".feature");
         List<Path> steps = listFilesWithSuffix(stepsDir, ".java");
-        if (features.isEmpty() && steps.isEmpty()) {
+        boolean hasNonInfraSteps = steps.stream()
+                .anyMatch(s -> !INFRA_KEEP_STEPS.contains(s.getFileName().toString()));
+        // Never overwrite an existing backup when the workspace has no features or custom steps left
+        if (features.isEmpty() && !hasNonInfraSteps) {
             return false;
         }
 
-        Path backupRoot = projectRoot.resolve("target/aegis-reset-backup");
-        deleteTree(backupRoot);
-        Files.createDirectories(backupRoot);
+        Path backupRoot = projectRoot.resolve(BACKUP_DIR_REL);
+        Path stagingRoot = projectRoot.resolve(BACKUP_DIR_REL + "-staging");
+        deleteTree(stagingRoot);
+        Files.createDirectories(stagingRoot);
 
-        int fCount = Files.isDirectory(featuresDir) ? copyTree(featuresDir, backupRoot.resolve("features")) : 0;
-        int sCount = Files.isDirectory(stepsDir) ? copyTree(stepsDir, backupRoot.resolve("stepdefinitions")) : 0;
+        int fCount = Files.isDirectory(featuresDir)
+                ? copyTree(featuresDir, stagingRoot.resolve("features"), Set.of()) : 0;
+        int sCount = Files.isDirectory(stepsDir)
+                ? copyTree(stepsDir, stagingRoot.resolve("stepdefinitions"), Set.of()) : 0;
         Path testDataDir = projectRoot.resolve("src/test/resources/testdata");
         if (Files.isDirectory(testDataDir)) {
-            copyTree(testDataDir, backupRoot.resolve("testdata"));
+            copyTree(testDataDir, stagingRoot.resolve("testdata"), Set.of());
         }
 
         BackupMeta meta = new BackupMeta(Instant.now().toString(), reason, fCount, sCount);
-        Files.writeString(backupRoot.resolve("backup-meta.json"), GSON.toJson(meta), StandardCharsets.UTF_8);
+        Files.writeString(stagingRoot.resolve("backup-meta.json"), GSON.toJson(meta), StandardCharsets.UTF_8);
+
+        deleteTree(backupRoot);
+        Files.move(stagingRoot, backupRoot, StandardCopyOption.REPLACE_EXISTING);
         return true;
     }
 
+    private Path resolveActiveBackupRoot() {
+        Path primary = projectRoot.resolve(BACKUP_DIR_REL);
+        if (Files.isRegularFile(primary.resolve("backup-meta.json"))) {
+            return primary;
+        }
+        Path legacy = projectRoot.resolve(LEGACY_BACKUP_DIR_REL);
+        if (Files.isRegularFile(legacy.resolve("backup-meta.json"))) {
+            return legacy;
+        }
+        return null;
+    }
+
     private BackupMeta readBackupMeta() {
-        Path metaFile = projectRoot.resolve("target/aegis-reset-backup/backup-meta.json");
+        return readBackupMeta(resolveActiveBackupRoot());
+    }
+
+    private BackupMeta readBackupMeta(Path backupRoot) {
+        if (backupRoot == null) {
+            return null;
+        }
+        Path metaFile = backupRoot.resolve("backup-meta.json");
         if (!Files.isRegularFile(metaFile)) {
             return null;
         }
@@ -330,10 +378,13 @@ public final class WorkspaceResetService {
         }
     }
 
-    private static int copyTree(Path srcRoot, Path destRoot) throws IOException {
+    private static int copyTree(Path srcRoot, Path destRoot, Set<String> skipFilenames) throws IOException {
         int count = 0;
         try (Stream<Path> walk = Files.walk(srcRoot)) {
             for (Path src : walk.filter(Files::isRegularFile).toList()) {
+                if (skipFilenames.contains(src.getFileName().toString())) {
+                    continue;
+                }
                 Path rel = srcRoot.relativize(src);
                 Path dest = destRoot.resolve(rel);
                 if (dest.getParent() != null) {

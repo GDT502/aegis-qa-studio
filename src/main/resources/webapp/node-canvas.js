@@ -618,7 +618,8 @@
             const y2 = b.y + b.h / 2;
             const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
             const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-            const dimEdge = highlightedIds && (!highlightedIds.has(edge.from) || !highlightedIds.has(edge.to));
+            const hasHighlight = highlightedIds instanceof Set;
+            const dimEdge = hasHighlight && (!highlightedIds.has(edge.from) || !highlightedIds.has(edge.to));
             const cls = "flow-edge"
                 + (edge.animated ? " animated" : "")
                 + (edge.dashed ? " dashed" : "")
@@ -901,7 +902,7 @@
                     splitter.classList.toggle("hidden", hidden);
                 }
                 toggleInspectorBtn.textContent = hidden ? "Show Inspector" : "Hide Inspector";
-                requestAnimationFrame(drawEdges);
+                requestAnimationFrame(() => drawEdges(computeHighlightedNodeIds()));
             });
         }
         if (expandBtn) {
@@ -1101,7 +1102,7 @@
                     if (expandBtn) {
                         expandBtn.textContent = "Expand Full View";
                     }
-                    requestAnimationFrame(drawEdges);
+                    requestAnimationFrame(() => drawEdges(computeHighlightedNodeIds()));
                 }
             }
         });

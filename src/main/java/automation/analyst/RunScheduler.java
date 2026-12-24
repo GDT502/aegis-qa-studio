@@ -180,7 +180,13 @@ public final class RunScheduler {
                     ));
                     persist();
                     return;
-                } catch (IllegalStateException ignored) {
+                } catch (RuntimeException ex) {
+                    schedules.set(i, new ScheduleEntry(
+                            s.id(), s.name(), s.tags(), s.viewport(), s.intervalMinutes(),
+                            s.enabled(), s.webhookUrl(), now.toString(),
+                            "Skipped: " + (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage())
+                    ));
+                    persist();
                     return;
                 }
             }
@@ -205,7 +211,9 @@ public final class RunScheduler {
     private void persist() {
         try {
             Files.createDirectories(schedulesFile.getParent());
-            Files.writeString(schedulesFile, GSON.toJson(schedules) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Path tmp = schedulesFile.resolveSibling(schedulesFile.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(schedules) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, schedulesFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ignored) {
             // Best-effort persistence
         }

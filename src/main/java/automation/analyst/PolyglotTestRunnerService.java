@@ -24,7 +24,10 @@ public final class PolyglotTestRunnerService {
 
     private final Path projectRoot;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicLong runSequence =
+            new java.util.concurrent.atomic.AtomicLong(0L);
     private final Deque<String> consoleLines = new ConcurrentLinkedDeque<>();
+    private volatile boolean stopRequested;
     private volatile Process activeProcess;
     private volatile String activeEngine = "";
     private volatile String activeAction = "IDLE";
@@ -185,6 +188,8 @@ public final class PolyglotTestRunnerService {
         }
         String engine = normalizeEngine(rawEngine);
         running.set(true);
+        stopRequested = false;
+        long myRunId = runSequence.incrementAndGet();
         activeEngine = engine;
         activeAction = "RUN";
         lastExitCode = 0;
@@ -192,7 +197,8 @@ public final class PolyglotTestRunnerService {
         consoleLines.clear();
         statusMessage = "Running " + engine + " tests...";
 
-        Thread worker = new Thread(() -> executeEngineRun(engine, specFile, baseUrl), "polyglot-runner-" + engine);
+        Thread worker = new Thread(
+                () -> executeEngineRun(engine, specFile, baseUrl, myRunId), "polyglot-runner-" + engine);
         worker.setDaemon(true);
         worker.start();
         return status();
@@ -209,6 +215,8 @@ public final class PolyglotTestRunnerService {
             return status();
         }
         running.set(true);
+        stopRequested = false;
+        long myRunId = runSequence.incrementAndGet();
         activeEngine = engine;
         activeAction = "INSTALL";
         lastExitCode = 0;
@@ -217,23 +225,28 @@ public final class PolyglotTestRunnerService {
                 ? "Setting up ALL polyglot engines (Playwright TS, Cypress JS, Pytest & Karate)..."
                 : "Installing runtime dependencies for " + engine + "...";
 
-        Thread worker = new Thread(() -> executeEngineInstall(engine), "polyglot-install-" + engine);
+        Thread worker = new Thread(
+                () -> executeEngineInstall(engine, myRunId), "polyglot-install-" + engine);
         worker.setDaemon(true);
         worker.start();
         return status();
     }
 
     public synchronized PolyglotRunStatus stopRun() {
+        stopRequested = true;
         Process proc = activeProcess;
         activeProcess = null;
         if (proc != null && proc.isAlive()) {
+            proc.descendants().forEach(ProcessHandle::destroy);
             proc.destroy();
             try {
                 if (!proc.waitFor(2, TimeUnit.SECONDS)) {
+                    proc.descendants().forEach(ProcessHandle::destroyForcibly);
                     proc.destroyForcibly();
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
                 proc.destroyForcibly();
             }
         }
@@ -267,7 +280,7 @@ public final class PolyglotTestRunnerService {
         );
     }
 
-    private void executeEngineRun(String engine, String specFile, String baseUrl) {
+    private void executeEngineRun(String engine, String specFile, String baseUrl, long myRunId) {
         String safeBase = (baseUrl == null || baseUrl.isBlank()) ? "https://www.saucedemo.com" : baseUrl.trim();
         Path reportsDir = projectRoot.resolve("target/universal-reports");
         try {
@@ -338,6 +351,7 @@ public final class PolyglotTestRunnerService {
                 default -> throw new IllegalArgumentException("Unknown engine: " + engine);
             }
 
+            Files.deleteIfExists(junitPath);
             log("[AEGIS] Executing: " + String.join(" ", cmd));
             int code = runExternalProcess(cmd, safeBase);
             lastExitCode = code;
@@ -355,13 +369,17 @@ public final class PolyglotTestRunnerService {
             log("[AEGIS] Error: " + e.getMessage());
             statusMessage = "Execution error: " + e.getMessage();
         } finally {
-            activeProcess = null;
-            running.set(false);
-            lastFinishedAt = Instant.now().toString();
+            synchronized (this) {
+                if (runSequence.get() == myRunId) {
+                    activeProcess = null;
+                    running.set(false);
+                    lastFinishedAt = Instant.now().toString();
+                }
+            }
         }
     }
 
-    private void executeEngineInstall(String engine) {
+    private void executeEngineInstall(String engine, long myRunId) {
         try {
             if ("all".equals(engine)) {
                 executeInstallAll();
@@ -389,9 +407,13 @@ public final class PolyglotTestRunnerService {
             log("[AEGIS] Install failed: " + e.getMessage());
             statusMessage = "Install failed: " + e.getMessage();
         } finally {
-            activeProcess = null;
-            running.set(false);
-            lastFinishedAt = Instant.now().toString();
+            synchronized (this) {
+                if (runSequence.get() == myRunId) {
+                    activeProcess = null;
+                    running.set(false);
+                    lastFinishedAt = Instant.now().toString();
+                }
+            }
         }
     }
 
@@ -403,6 +425,9 @@ public final class PolyglotTestRunnerService {
         statusMessage = "[1/4] Installing Node & Playwright TypeScript...";
         int pwCode = runExternalProcess(List.of("/bin/sh", "-c",
                 "npm install && npx playwright install firefox"), "");
+        if (stopRequested) {
+            return;
+        }
         if (pwCode != 0) {
             failures++;
             log("[AEGIS SETUP 1/4] WARN: Playwright setup exited with code " + pwCode);
@@ -415,6 +440,9 @@ public final class PolyglotTestRunnerService {
         statusMessage = "[2/4] Verifying Cypress JavaScript runtime...";
         int cyCode = runExternalProcess(List.of("/bin/sh", "-c",
                 "npx cypress install --force && npx cypress verify"), "");
+        if (stopRequested) {
+            return;
+        }
         if (cyCode != 0) {
             failures++;
             log("[AEGIS SETUP 2/4] WARN: Cypress verification exited with code " + cyCode);
@@ -429,6 +457,9 @@ public final class PolyglotTestRunnerService {
                 "python3 -m venv .venv && .venv/bin/pip install --upgrade pip "
                         + "&& .venv/bin/pip install -r pytest-tests/requirements.txt "
                         + "&& .venv/bin/playwright install firefox"), "");
+        if (stopRequested) {
+            return;
+        }
         if (pyCode != 0) {
             failures++;
             log("[AEGIS SETUP 3/4] WARN: Python Pytest setup exited with code " + pyCode);

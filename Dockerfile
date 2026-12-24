@@ -16,12 +16,19 @@ COPY src ./src
 COPY start-analyst-app.sh .
 
 RUN mvn --batch-mode test-compile dependency:build-classpath \
-    -Dmdep.outputFile=target/test-classpath.txt -DincludeScope=test
+    -Dmdep.outputFile=/opt/aegis-classpath.txt -DincludeScope=test \
+    && mkdir -p /opt/aegis-classes \
+    && cp -r target/classes/. /opt/aegis-classes/ \
+    && useradd -m -u 10001 aegis \
+    && chown -R aegis:aegis /workspace /opt/aegis-classes /opt/aegis-classpath.txt
+
+USER aegis
 
 EXPOSE 8080
 
+ENV ANALYST_HOST=0.0.0.0
 ENV ANALYST_PORT=8080
 ENV HEADLESS=true
 
-# Default: launch Aegis QA Studio
-CMD ["sh", "-c", "java -cp target/classes:$(cat target/test-classpath.txt) automation.analyst.TestAnalystApp"]
+# Default: launch Aegis QA Studio (exec forwards SIGTERM directly to Java)
+CMD ["sh", "-c", "exec java -Dheadless.mode=${HEADLESS:-true} -cp /opt/aegis-classes:$(cat /opt/aegis-classpath.txt) automation.analyst.TestAnalystApp"]

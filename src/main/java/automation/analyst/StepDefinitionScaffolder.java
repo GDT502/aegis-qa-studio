@@ -384,9 +384,11 @@ public final class StepDefinitionScaffolder {
         if (used.add(candidate)) {
             return candidate;
         }
-        String numbered = candidate + fallbackIndex;
-        used.add(numbered);
-        return numbered;
+        int suffix = Math.max(2, fallbackIndex);
+        while (!used.add(candidate + suffix)) {
+            suffix++;
+        }
+        return candidate + suffix;
     }
 
     private static void appendWrappedAnnotation(StringBuilder java, String keyword, String escapedExpr) {
@@ -401,6 +403,9 @@ public final class StepDefinitionScaffolder {
         } else {
             splitAt += 1;
         }
+        while (splitAt > 1 && escapedExpr.charAt(splitAt - 1) == '\\') {
+            splitAt--;
+        }
         String first = escapedExpr.substring(0, splitAt);
         String rest = escapedExpr.substring(splitAt);
         java.append("    @").append(keyword).append("(\"").append(first).append("\"\n");
@@ -408,14 +413,18 @@ public final class StepDefinitionScaffolder {
     }
 
     private static String escapeCucumberAndJava(String value) {
-        String escapedParens = value
+        String escapedSpecial = value
                 .replace("(", "\\(")
-                .replace(")", "\\)");
-        return escapeJava(escapedParens);
+                .replace(")", "\\)")
+                .replace("/", "\\/");
+        return escapeJava(escapedSpecial);
     }
 
     private static String escapeJava(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+        return value.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\r", " ")
+                .replace("\n", " ");
     }
 
     private static String truncate(String text, int maxLen) {

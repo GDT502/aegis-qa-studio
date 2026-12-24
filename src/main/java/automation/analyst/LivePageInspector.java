@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit;
 public final class LivePageInspector {
 
     private static final Gson GSON = new Gson();
+    private static final Object CLASSPATH_LOCK = new Object();
+    private static final int MAX_SCAN_OUTPUT_CHARS = 2_000_000;
     private static final Path HOMEBREW_JDK =
             Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home");
 
@@ -71,19 +73,31 @@ public final class LivePageInspector {
 
             Process proc = pb.start();
             StringBuilder output = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    output.append(line).append('\n');
+            Thread drainer = new Thread(() -> {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (output.length() < MAX_SCAN_OUTPUT_CHARS) {
+                            output.append(line).append('\n');
+                        }
+                    }
+                } catch (IOException ignored) {
+                    // Stream closed on process termination
                 }
-            }
+            }, "live-dom-scanner-drainer");
+            drainer.setDaemon(true);
+            drainer.start();
+
             boolean finished = proc.waitFor(45, TimeUnit.SECONDS);
             if (!finished) {
+                proc.descendants().forEach(ProcessHandle::destroyForcibly);
                 proc.destroyForcibly();
+                drainer.join(2000L);
                 return new PageInspectionResult(false, url, "", 0, List.of(), "",
                         "Live page inspection timed out after 45 seconds.");
             }
+            drainer.join(2000L);
             if (proc.exitValue() != 0) {
                 return new PageInspectionResult(false, url, "", 0, List.of(), "",
                         "Browser scan failed: " + extractLastLine(output.toString()));
@@ -146,37 +160,83 @@ public final class LivePageInspector {
         if (!"http".equals(scheme) && !"https".equals(scheme)) {
             throw new IllegalArgumentException("Only http:// and https:// URLs are supported.");
         }
-        if (uri.getHost() == null || uri.getHost().isBlank()) {
+        if (uri.getUserInfo() != null && !uri.getUserInfo().isBlank()) {
+            throw new IllegalArgumentException("Embedded credentials in URLs are not permitted.");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
             throw new IllegalArgumentException("URL must contain a valid hostname.");
+        }
+        String lowerHost = host.trim().toLowerCase(Locale.ROOT);
+        if ("0.0.0.0".equals(lowerHost) || "::".equals(lowerHost)
+                || "metadata.google.internal".equals(lowerHost)
+                || "metadata.goog".equals(lowerHost)
+                || "169.254.169.254".equals(lowerHost)
+                || lowerHost.startsWith("169.254.")
+                || lowerHost.startsWith("fe80:")) {
+            throw new IllegalArgumentException("Blocked restricted metadata or unspecified host: " + host);
+        }
+        try {
+            java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+            if (addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress()) {
+                throw new IllegalArgumentException("Blocked link-local or non-routable address: " + host);
+            }
+        } catch (java.net.UnknownHostException ignored) {
+            // Allow offline/synthetic hostnames to be handled by caller's HTTP timeout
         }
         return uri.toString();
     }
 
-    private String ensureTestClasspath() throws IOException, InterruptedException {
-        Path cpFile = projectRoot.resolve("target/test-classpath.txt");
-        Path scannerClass = projectRoot.resolve("target/test-classes/automation/support/LiveDomScannerMain.class");
-        if (!Files.isRegularFile(cpFile) || !Files.isRegularFile(scannerClass)) {
-            List<String> cmd = List.of(
-                    "mvn",
-                    "--batch-mode",
-                    "test-compile",
-                    "dependency:build-classpath",
-                    "-Dmdep.outputFile=target/test-classpath.txt",
-                    "-DincludeScope=test",
-                    "-Dcheckstyle.skip=true"
-            );
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(projectRoot.toFile());
-            pb.redirectErrorStream(true);
-            configureJavaEnv(pb);
-            Process p = pb.start();
-            p.getInputStream().readAllBytes();
-            p.waitFor(60, TimeUnit.SECONDS);
+    static String ensureSharedTestClasspath(Path projectRoot, String expectedClassRelPath)
+            throws IOException, InterruptedException {
+        synchronized (CLASSPATH_LOCK) {
+            Path cpFile = projectRoot.resolve("target/test-classpath.txt");
+            Path markerClass = projectRoot.resolve(expectedClassRelPath);
+            if (!Files.isRegularFile(cpFile) || !Files.isRegularFile(markerClass)) {
+                List<String> cmd = List.of(
+                        "mvn",
+                        "--batch-mode",
+                        "test-compile",
+                        "dependency:build-classpath",
+                        "-Dmdep.outputFile=target/test-classpath.txt",
+                        "-DincludeScope=test",
+                        "-Dcheckstyle.skip=true"
+                );
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.directory(projectRoot.toFile());
+                pb.redirectErrorStream(true);
+                configureJavaEnv(pb);
+                Process p = pb.start();
+                Thread drainer = new Thread(() -> {
+                    try {
+                        p.getInputStream().transferTo(java.io.OutputStream.nullOutputStream());
+                    } catch (IOException ignored) {
+                        // Stream closed
+                    }
+                }, "maven-cp-drainer");
+                drainer.setDaemon(true);
+                drainer.start();
+                boolean ok = p.waitFor(90, TimeUnit.SECONDS);
+                if (!ok) {
+                    p.descendants().forEach(ProcessHandle::destroyForcibly);
+                    p.destroyForcibly();
+                    throw new IOException("Timed out building Maven test classpath.");
+                }
+                drainer.join(2000L);
+                if (p.exitValue() != 0 || !Files.isRegularFile(cpFile)) {
+                    throw new IOException("Failed to build Maven test classpath (exit " + p.exitValue() + ").");
+                }
+            }
+            String deps = Files.readString(cpFile, StandardCharsets.UTF_8).trim();
+            String sep = File.pathSeparator;
+            return projectRoot.resolve("target/test-classes") + sep
+                    + projectRoot.resolve("target/classes") + sep + deps;
         }
-        String deps = Files.readString(cpFile, StandardCharsets.UTF_8).trim();
-        String sep = File.pathSeparator;
-        return projectRoot.resolve("target/test-classes") + sep
-                + projectRoot.resolve("target/classes") + sep + deps;
+    }
+
+    private String ensureTestClasspath() throws IOException, InterruptedException {
+        return ensureSharedTestClasspath(
+                projectRoot, "target/test-classes/automation/support/LiveDomScannerMain.class");
     }
 
     private static RawScanPayload parseScanOutput(String rawOutput) {

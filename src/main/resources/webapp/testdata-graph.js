@@ -497,8 +497,9 @@
                 }
                 state.graph.savedFixtures = data.savedFixtures || [];
                 render();
-                const tag = state.graph.domain === "authentication" ? "@auth-data"
-                    : (state.graph.domain === "api" ? "@api" : "@ecommerce-data");
+                const tag = state.graph.domain === "authentication" ? "@authentication"
+                    : (state.graph.domain === "api" ? "@api"
+                        : (state.graph.domain === "multi-domain" ? "" : "@shopping"));
                 if (typeof window.triggerTagRun === "function") {
                     window.triggerTagRun(tag);
                     if (typeof window.showToast === "function") {

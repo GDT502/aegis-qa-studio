@@ -123,8 +123,14 @@ public final class EnvironmentProfileStore {
             try {
                 EnvironmentState parsed = GSON.fromJson(
                         Files.readString(file, StandardCharsets.UTF_8), EnvironmentState.class);
-                if (parsed != null && parsed.profiles() != null && !parsed.profiles().isEmpty()) {
-                    return parsed;
+                if (parsed != null && parsed.profiles() != null) {
+                    List<EnvironmentProfile> valid = parsed.profiles().stream()
+                            .filter(p -> p != null && p.id() != null && !p.id().isBlank())
+                            .toList();
+                    if (!valid.isEmpty()) {
+                        String active = parsed.activeId() == null ? valid.get(0).id() : parsed.activeId();
+                        return new EnvironmentState(active, valid);
+                    }
                 }
             } catch (IOException | JsonParseException ignored) {
                 // Fall back to defaults
@@ -147,7 +153,9 @@ public final class EnvironmentProfileStore {
     private void persist() {
         try {
             Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(state) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(tmp, GSON.toJson(state) + System.lineSeparator(), StandardCharsets.UTF_8);
+            Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException ignored) {
             // Non-fatal persistence
         }

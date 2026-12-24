@@ -116,14 +116,31 @@ function $(id) {
     return document.getElementById(id);
 }
 
+let toastTimer = null;
+
 function showToast(message, isError = false) {
     const toast = $("toast");
     toast.textContent = message;
     toast.classList.toggle("error", isError);
     toast.classList.remove("hidden");
-    setTimeout(() => toast.classList.add("hidden"), 3500);
+    if (toastTimer) {
+        clearTimeout(toastTimer);
+    }
+    toastTimer = setTimeout(() => {
+        toast.classList.add("hidden");
+        toastTimer = null;
+    }, 3500);
 }
 window.showToast = showToast;
+
+function safeAssetUrl(raw) {
+    if (!raw || typeof raw !== "string") {
+        return "";
+    }
+    const trimmed = raw.trim();
+    return (trimmed.startsWith("/") || trimmed.startsWith("http://") || trimmed.startsWith("https://"))
+        ? trimmed : "";
+}
 
 function renderList(elId, items, emptyText = "None") {
     const ul = $(elId);
@@ -141,9 +158,20 @@ async function fetchJson(url, options = {}) {
         headers: { "Content-Type": "application/json" },
         ...options
     });
-    const data = await res.json();
+    const raw = await res.text();
+    let data = {};
+    if (raw) {
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            if (!res.ok) {
+                throw new Error(`Request failed (${res.status})`);
+            }
+            throw new Error("Server returned invalid JSON.");
+        }
+    }
     if (!res.ok) {
-        throw new Error(data.error || `Request failed (${res.status})`);
+        throw new Error((data && data.error) || `Request failed (${res.status})`);
     }
     return data;
 }
@@ -673,6 +701,9 @@ async function handleAutopilotRun(overrideOpts = null) {
             }
         }
         await loadWorkspace();
+        if (window.AegisTestDataGraph) {
+            window.AegisTestDataGraph.refresh();
+        }
     } catch (err) {
         showToast("Autopilot failed: " + err.message, true);
     } finally {
@@ -780,6 +811,9 @@ async function handleSaveFeature() {
         });
         showToast("Saved feature to " + res.path);
         await loadWorkspace();
+        if (window.AegisTestDataGraph) {
+            window.AegisTestDataGraph.refresh();
+        }
     } catch (err) {
         showToast("Could not save feature: " + err.message, true);
     }
@@ -841,6 +875,9 @@ async function handleStartRun(event) {
             })
         });
         renderRunStatus(status);
+        if (window.AegisTestDataGraph) {
+            window.AegisTestDataGraph.refresh();
+        }
         if (!runEventSource) {
             startPollingRun();
         }
@@ -1127,8 +1164,9 @@ function renderFailureDebugger(failures) {
     failures.forEach((f, idx) => {
         const card = document.createElement("div");
         card.className = "failure-card";
-        const thumb = f.screenshotUrl
-            ? `<a href="${escapeHtml(f.screenshotUrl)}" target="_blank"><img class="failure-thumb" src="${escapeHtml(f.screenshotUrl)}" alt="Failure screenshot"></a>`
+        const safeShot = safeAssetUrl(f.screenshotUrl);
+        const thumb = safeShot
+            ? `<a href="${escapeHtml(safeShot)}" target="_blank" rel="noopener noreferrer"><img class="failure-thumb" src="${escapeHtml(safeShot)}" alt="Failure screenshot"></a>`
             : "";
         card.innerHTML = `
             <div class="failure-card-grid">
@@ -1422,17 +1460,17 @@ function highlightGherkin(text) {
 }
 
 function highlightJava(text) {
+    const tokenRe = /(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;)|(@[A-Za-z]+)|\b(package|import|public|private|static|final|class|void|return|new|boolean|int|long|double|String|if|else)\b/g;
     return escapeHtml(text || "").split("\n").map(line => {
         if (/^\s*\/\//.test(line)) {
             return `<span class="syn-cmt">${line}</span>`;
         }
-        let out = line.replace(/(&quot;(?:\\.|[^&])*?&quot;)/g, `<span class="syn-str">$1</span>`);
-        out = out.replace(/(@[A-Za-z]+)/g, `<span class="syn-tag">$1</span>`);
-        out = out.replace(
-            /\b(package|import|public|private|static|final|class|void|return|new|boolean|int|long|double|String|if|else)\b/g,
-            `<span class="syn-kw">$1</span>`
-        );
-        return out;
+        return line.replace(tokenRe, (match, str, tag, kw) => {
+            if (str) { return `<span class="syn-str">${str}</span>`; }
+            if (tag) { return `<span class="syn-tag">${tag}</span>`; }
+            if (kw) { return `<span class="syn-kw">${kw}</span>`; }
+            return match;
+        });
     }).join("\n");
 }
 
@@ -1560,6 +1598,7 @@ function initCommandPalette() {
             switchTab("workbench");
             openStoryImportDrawer("excel");
         } },
+        { label: "About Aegis QA Studio (Version, Runtime & Diagnostics)", sub: "About", run: () => openAboutModal() },
         { label: "Connect & Fetch Jira Tickets", sub: "Jira", run: () => {
             switchTab("workbench");
             openStoryImportDrawer("jira");
@@ -1756,6 +1795,9 @@ function connectRunSseStream() {
             if (runEventSource) {
                 runEventSource.close();
                 runEventSource = null;
+            }
+            if (wasRunning) {
+                startPollingRun();
             }
         };
     } catch (ignored) {
@@ -2254,14 +2296,14 @@ async function sendCopilotQuestion(questionText) {
     feed.scrollTop = feed.scrollHeight;
 }
 
-function openSelfTestModal(autoRun = true) {
+function openSelfTestModal(autoRun = true, mode = "full") {
     const backdrop = $("self-test-backdrop");
     if (!backdrop) {
         return;
     }
     backdrop.classList.remove("hidden");
     if (autoRun) {
-        runStudioSelfTest();
+        runStudioSelfTest(mode);
     }
 }
 
@@ -2353,26 +2395,43 @@ function renderQueuedSelfTestPlan(plan) {
     container.innerHTML = html;
 }
 
-function runStudioSelfTest() {
+function runStudioSelfTest(mode = "full") {
+    const isFull = mode === "full";
     if (selfTestEventSource) {
         selfTestEventSource.close();
         selfTestEventSource = null;
     }
     const btn = $("st-rerun-btn");
+    const liteBtn = $("st-lite-btn");
     const verdict = $("st-verdict-pill");
     const logEl = $("st-live-log");
+    if ($("st-modal-title")) {
+        $("st-modal-title").textContent = isFull
+            ? "Aegis QA Studio — Full Self-Test & Hardening Audit"
+            : "Aegis QA Studio — Self-Test Lite";
+    }
+    if ($("st-modal-subtitle")) {
+        $("st-modal-subtitle").textContent = isFull
+            ? "Full codebase audit: UI wiring, JS/bash syntax, SSRF/XXE/CSRF security, concurrency, Docker/CI, Checkstyle, Cucumber dry-run & Maven unit tests"
+            : "Fast startup diagnostic check across UI assets, BDD glue, autoscaling, data lineage, HTTP APIs & reports";
+    }
     if (btn) {
         btn.disabled = true;
-        btn.textContent = "Running Live Audit...";
+        btn.textContent = isFull ? "Running Full Audit..." : "Running Lite...";
+    }
+    if (liteBtn) {
+        liteBtn.disabled = true;
     }
     if (verdict) {
-        verdict.textContent = "AUDITING LIVE...";
+        verdict.textContent = isFull ? "DEEP AUDIT RUNNING..." : "RUNNING LITE...";
         verdict.className = "pill pill-indigo";
     }
     if (logEl) {
         logEl.textContent = "";
     }
-    appendSelfTestLog("Starting Aegis QA Studio Self-Test Analyst live stream...");
+    appendSelfTestLog(isFull
+        ? "Starting Full Self-Test & Codebase Hardening Audit live stream..."
+        : "Starting Self-Test Lite live stream...");
     updateSelfTestProgress(0, 1, "Connecting to Self-Test Analyst stream...", true);
 
     let totalChecks = 0;
@@ -2384,7 +2443,8 @@ function runStudioSelfTest() {
     const suiteTotals = new Map();
     let streamFinished = false;
 
-    const es = new EventSource("/api/self-test/stream?t=" + Date.now());
+    const queryMode = isFull ? "full" : "lite";
+    const es = new EventSource(`/api/self-test/stream?mode=${queryMode}&t=${Date.now()}`);
     selfTestEventSource = es;
 
     es.onmessage = evt => {
@@ -2491,7 +2551,7 @@ function runStudioSelfTest() {
         }
         appendSelfTestLog("SSE stream interrupted — falling back to direct /api/self-test/run...");
         try {
-            const report = await fetchJson("/api/self-test/run", { method: "POST" });
+            const report = await fetchJson(`/api/self-test/run?mode=${queryMode}`, { method: "POST" });
             latestSelfTestReport = report;
             renderSelfTestReport(report);
             finalizeSelfTestUi(report);
@@ -2502,7 +2562,10 @@ function runStudioSelfTest() {
             }
             if (btn) {
                 btn.disabled = false;
-                btn.textContent = "Re-run Self-Test";
+                btn.textContent = "Run Full Audit";
+            }
+            if (liteBtn) {
+                liteBtn.disabled = false;
             }
             showToast("Self-Test failed: " + err.message, true);
         }
@@ -2511,12 +2574,16 @@ function runStudioSelfTest() {
 
 function finalizeSelfTestUi(report) {
     const btn = $("st-rerun-btn");
+    const liteBtn = $("st-lite-btn");
     const verdict = $("st-verdict-pill");
     const sideBadge = $("sidebar-selftest-badge");
 
     if (btn) {
         btn.disabled = false;
-        btn.textContent = "Re-run Self-Test";
+        btn.textContent = "Run Full Audit";
+    }
+    if (liteBtn) {
+        liteBtn.disabled = false;
     }
     if (verdict) {
         verdict.textContent = report.overallVerdict;
@@ -3231,10 +3298,7 @@ function renderPolyglotRunner(status) {
             $("poly-install-btn").disabled = !!status.running;
             $("poly-install-btn").textContent = `Install ${active.language} Runtime`;
         }
-        document.querySelectorAll(".runner-subtab-btn").forEach(btn => {
-        btn.addEventListener("click", () => switchRunnerView(btn.dataset.runnerView));
-    });
-    if ($("poly-run-btn")) {
+        if ($("poly-run-btn")) {
             $("poly-run-btn").disabled = !!status.running;
             $("poly-run-btn").textContent = `Run ${active.label}`;
         }
@@ -3748,6 +3812,19 @@ async function handleJiraAction(action, demoMode = false) {
 
 let lastImportStories = [];
 
+function setImportDrawerPill(label, variant) {
+    const pill = $("import-drawer-pill");
+    if (!pill) { return; }
+    const variantCls = variant ? (" import-cta-" + variant) : "";
+    pill.className = "import-cta-btn" + variantCls;
+    const labelEl = $("import-drawer-pill-label");
+    if (labelEl) {
+        labelEl.textContent = label;
+    } else {
+        pill.textContent = label;
+    }
+}
+
 function renderImportValidationReport(report) {
     const box = $("story-import-validation");
     if (!box || !report) { return; }
@@ -3755,17 +3832,16 @@ function renderImportValidationReport(report) {
 
     const badge = $("import-overall-badge");
     const statusMap = {
-        PASSED: { cls: "pill-green", txt: "VALIDATED — READY" },
-        PARTIAL: { cls: "pill-amber", txt: "VALIDATED WITH WARNINGS" },
-        FAILED: { cls: "pill-red", txt: "VALIDATION FAILED" }
+        PASSED: { cls: "pill-green", cta: "green", txt: "VALIDATED — READY" },
+        PARTIAL: { cls: "pill-amber", cta: "amber", txt: "VALIDATED WITH WARNINGS" },
+        FAILED: { cls: "pill-red", cta: "red", txt: "VALIDATION FAILED" }
     };
-    const st = statusMap[report.overallStatus] || { cls: "pill-muted", txt: report.overallStatus };
+    const st = statusMap[report.overallStatus] || { cls: "pill-muted", cta: "", txt: report.overallStatus };
     if (badge) { badge.className = "pill " + st.cls; badge.textContent = st.txt; }
-    if ($("import-drawer-pill")) {
-        $("import-drawer-pill").className = "pill " + st.cls;
-        $("import-drawer-pill").textContent = report.totalRows
-            ? `${report.validCount}/${report.totalRows} Ready` : st.txt;
-    }
+    setImportDrawerPill(
+        report.totalRows ? `${report.validCount}/${report.totalRows} Ready` : st.txt,
+        st.cta
+    );
     if ($("import-meta-text")) {
         const bytesInfo = report.fileSizeBytes ? ` • ${report.fileSizeBytes} bytes` : "";
         const shaInfo = report.checksumShort ? ` • SHA-256 ${report.checksumShort}` : "";
@@ -4024,6 +4100,9 @@ async function executeAutopilotBatch(selected, opts) {
             }
         }
         await loadWorkspace();
+        if (window.AegisTestDataGraph) {
+            window.AegisTestDataGraph.refresh();
+        }
     } catch (err) {
         showToast("Batch Autopilot failed: " + err.message, true);
     } finally {
@@ -4196,10 +4275,7 @@ function bindEvents() {
         $("import-clear-btn").addEventListener("click", () => {
             if ($("story-import-validation")) { $("story-import-validation").classList.add("hidden"); }
             if ($("excel-file-input")) { $("excel-file-input").value = ""; }
-            if ($("import-drawer-pill")) {
-                $("import-drawer-pill").className = "pill pill-indigo";
-                $("import-drawer-pill").textContent = "Click to Import";
-            }
+            setImportDrawerPill("Click to Import", "");
         });
     }
     $("save-gherkin-btn").addEventListener("click", handleSaveFeature);
@@ -4502,10 +4578,38 @@ function bindEvents() {
         btn.addEventListener("click", () => sendCopilotQuestion(btn.dataset.q));
     });
     if ($("self-test-trigger-btn")) {
-        $("self-test-trigger-btn").addEventListener("click", () => openSelfTestModal(true));
+        $("self-test-trigger-btn").addEventListener("click", () => openSelfTestModal(true, "full"));
     }
     if ($("st-rerun-btn")) {
-        $("st-rerun-btn").addEventListener("click", () => runStudioSelfTest());
+        $("st-rerun-btn").addEventListener("click", () => runStudioSelfTest("full"));
+    }
+    if ($("st-lite-btn")) {
+        $("st-lite-btn").addEventListener("click", () => runStudioSelfTest("lite"));
+    }
+    if ($("std-full-audit-btn")) {
+        $("std-full-audit-btn").addEventListener("click", () => openSelfTestModal(true, "full"));
+    }
+    if ($("about-trigger-btn")) {
+        $("about-trigger-btn").addEventListener("click", () => openAboutModal());
+    }
+    if ($("about-close-btn")) {
+        $("about-close-btn").addEventListener("click", closeAboutModal);
+    }
+    if ($("about-modal-backdrop")) {
+        $("about-modal-backdrop").addEventListener("click", e => {
+            if (e.target === $("about-modal-backdrop")) {
+                closeAboutModal();
+            }
+        });
+    }
+    if ($("about-copy-diag-btn")) {
+        $("about-copy-diag-btn").addEventListener("click", copyAboutDiagnostics);
+    }
+    if ($("about-run-selftest-btn")) {
+        $("about-run-selftest-btn").addEventListener("click", () => {
+            closeAboutModal();
+            openSelfTestModal(true, "full");
+        });
     }
     if ($("st-browser-run-btn")) {
         $("st-browser-run-btn").addEventListener("click", () => {
@@ -4529,6 +4633,7 @@ function bindEvents() {
     document.addEventListener("keydown", e => {
         if (e.key === "Escape") {
             closeSelfTestModal();
+            closeAboutModal();
             closeWallboard();
         }
     });
@@ -5244,6 +5349,7 @@ async function executeWorkspaceReset(action) {
             if ($("story-import-validation")) { $("story-import-validation").classList.add("hidden"); }
             if ($("import-stories-table-wrap")) { $("import-stories-table-wrap").innerHTML = ""; }
             if ($("import-checks-list")) { $("import-checks-list").innerHTML = ""; }
+            setImportDrawerPill("Click to Import", "");
         }
         await loadWorkspace();
         await loadInsights();
@@ -5327,6 +5433,27 @@ async function handleAegisLogout() {
     } catch {
         // Non-blocking
     }
+    if (typeof stopFilmstripPlayback === "function") { stopFilmstripPlayback(); }
+    if (runEventSource) { runEventSource.close(); runEventSource = null; }
+    if (bootSplashSource) { bootSplashSource.close(); bootSplashSource = null; }
+    if (typeof selfTestEventSource !== "undefined" && selfTestEventSource) {
+        selfTestEventSource.close();
+        selfTestEventSource = null;
+    }
+    if (typeof runPollTimer !== "undefined" && runPollTimer) { clearInterval(runPollTimer); runPollTimer = null; }
+    if (typeof polyPollTimer !== "undefined" && polyPollTimer) { clearInterval(polyPollTimer); polyPollTimer = null; }
+    if (typeof recorderPollTimer !== "undefined" && recorderPollTimer) {
+        clearInterval(recorderPollTimer);
+        recorderPollTimer = null;
+    }
+    if (typeof wallboardTimer !== "undefined" && wallboardTimer) {
+        clearInterval(wallboardTimer);
+        wallboardTimer = null;
+    }
+    if (typeof expCountdownTimer !== "undefined" && expCountdownTimer) {
+        clearInterval(expCountdownTimer);
+        expCountdownTimer = null;
+    }
     sessionStorage.removeItem("aegis_boot_selftest_done");
     const layout = document.querySelector(".studio-layout");
     if (layout) { layout.classList.remove("selftest-focus-mode"); }
@@ -5355,10 +5482,10 @@ function startBootSplashSelfTest(userInfo) {
         const t = new Date().toLocaleTimeString([], { hour12: false });
         bootLogs.push(`[${t}] ${msg}`);
     };
-    pushLog("Startup Self-Test Analyst started.");
+    pushLog("Startup Self-Test Lite started.");
 
     if (typeof EventSource === "undefined") {
-        fetchJson("/api/self-test/run", { method: "POST" }).then(report => {
+        fetchJson("/api/self-test/run?mode=lite", { method: "POST" }).then(report => {
             finishBootSplash(report, bootLogs, userInfo);
         }).catch(() => {
             if (splash) { splash.classList.add("hidden"); }
@@ -5366,13 +5493,14 @@ function startBootSplashSelfTest(userInfo) {
         return;
     }
 
-    bootSplashSource = new EventSource("/api/self-test/stream");
+    let bootStreamFinished = false;
+    bootSplashSource = new EventSource("/api/self-test/stream?mode=lite");
     bootSplashSource.onmessage = evt => {
         try {
             const msg = JSON.parse(evt.data);
             if (msg.type === "init") {
-                updateSplashProgress(0, msg.total || 24, `Queued ${msg.total} live Studio diagnostic checks...`);
-                pushLog(`Planned ${msg.total} live checks across all Studio subsystems.`);
+                updateSplashProgress(0, msg.total || 24, `Queued ${msg.total} Self-Test Lite startup checks...`);
+                pushLog(`Planned ${msg.total} Self-Test Lite checks across Studio subsystems.`);
             } else if (msg.type === "check_start") {
                 const label = `Checking [${msg.suite}] ${msg.name}...`;
                 updateSplashProgress(msg.index, msg.total, label);
@@ -5400,6 +5528,7 @@ function startBootSplashSelfTest(userInfo) {
                     }).join("");
                 }
             } else if ((msg.type === "complete" || msg.type === "done") && msg.report) {
+                bootStreamFinished = true;
                 if (bootSplashSource) {
                     bootSplashSource.close();
                     bootSplashSource = null;
@@ -5416,7 +5545,10 @@ function startBootSplashSelfTest(userInfo) {
             bootSplashSource.close();
             bootSplashSource = null;
         }
-        fetchJson("/api/self-test/run", { method: "POST" }).then(report => {
+        if (bootStreamFinished) {
+            return;
+        }
+        fetchJson("/api/self-test/run?mode=lite", { method: "POST" }).then(report => {
             finishBootSplash(report, bootLogs, userInfo);
         }).catch(() => {
             if (splash) { splash.classList.add("hidden"); }
@@ -5875,6 +6007,102 @@ function renderStartupSelfTestDashboard(report, bootLogs, userInfo) {
 
 initThemeAndSidebar();
 initCommandPalette();
+let latestAboutSnapshot = null;
+
+function formatUptime(totalSecs) {
+    const s = Math.max(0, Number(totalSecs) || 0);
+    const hrs = Math.floor(s / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = s % 60;
+    if (hrs > 0) { return `${hrs}h ${mins}m ${secs}s`; }
+    if (mins > 0) { return `${mins}m ${secs}s`; }
+    return `${secs}s`;
+}
+
+async function openAboutModal() {
+    const backdrop = $("about-modal-backdrop");
+    if (!backdrop) { return; }
+    backdrop.classList.remove("hidden");
+    try {
+        const info = await fetchJson("/api/about");
+        latestAboutSnapshot = info;
+        if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v1226.1"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v1226.1"; }
+        if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
+        if ($("about-release-label")) {
+            $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;
+        }
+        if ($("about-runtime-grid")) {
+            const cells = [
+                ["Version", `${info.versionDisplay} (${info.releaseLabel})`],
+                ["Git Revision", `${info.gitBranch || "main"} @ ${info.gitCommit || "local"}`],
+                ["Java Runtime", info.javaVersion || "Java 17"],
+                ["Host OS", info.osInfo || "Unknown"],
+                ["Server Uptime", formatUptime(info.uptimeSeconds)],
+                ["AI Analyst Engine", info.aiConfigured ? `Gemini AI (${info.aiModel})` : "Local Heuristic Mode"],
+                ["Active Environment", `${info.activeEnvironment} (${info.activeBaseUrl})`],
+                ["Workspace Inventory", `${info.featureCount} feature(s) • ${info.stepCount} step pattern(s)`]
+            ];
+            $("about-runtime-grid").innerHTML = cells.map(([k, v]) =>
+                `<div class="about-kv"><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`
+            ).join("");
+        }
+        if ($("about-engines-strip")) {
+            $("about-engines-strip").innerHTML = (info.engines || []).map(e =>
+                `<span class="about-engine-chip" title="${escapeHtml(e.language)} — ${e.ready ? "Ready" : "Install needed"}">
+                    <span class="about-engine-dot ${e.ready ? "" : "warn"}"></span>
+                    ${escapeHtml(e.label)}
+                </span>`
+            ).join("");
+        }
+        if ($("about-capabilities-list")) {
+            $("about-capabilities-list").innerHTML = (info.capabilities || [])
+                .map(c => `<span class="pill pill-indigo">${escapeHtml(c)}</span>`).join("");
+        }
+        if ($("about-stack-list")) {
+            $("about-stack-list").innerHTML = (info.techStack || [])
+                .map(t => `<span class="pill pill-muted">${escapeHtml(t)}</span>`).join("");
+        }
+        if ($("about-author-line")) {
+            $("about-author-line").textContent = `Built by ${info.author || "Graham Thomson"} • ${info.license || ""}`;
+        }
+    } catch (err) {
+        showToast("Could not load About info: " + err.message, true);
+    }
+}
+
+function closeAboutModal() {
+    if ($("about-modal-backdrop")) {
+        $("about-modal-backdrop").classList.add("hidden");
+    }
+}
+
+async function copyAboutDiagnostics() {
+    const info = latestAboutSnapshot;
+    if (!info) {
+        showToast("Diagnostics not loaded yet.", true);
+        return;
+    }
+    const engines = (info.engines || [])
+        .map(e => `${e.label}: ${e.ready ? "READY" : "NOT INSTALLED"}`).join(" | ");
+    const text = [
+        `${info.appName} ${info.versionDisplay} (${info.releaseLabel})`,
+        `Git: ${info.gitBranch} @ ${info.gitCommit}`,
+        `Java: ${info.javaVersion} | OS: ${info.osInfo}`,
+        `Uptime: ${formatUptime(info.uptimeSeconds)} | AI: ${info.aiConfigured ? info.aiModel : "Local Heuristic"}`,
+        `Environment: ${info.activeEnvironment} (${info.activeBaseUrl})`,
+        `Workspace: ${info.featureCount} feature(s), ${info.stepCount} step pattern(s)`,
+        `Engines: ${engines}`
+    ].join("\n");
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast("Copied system diagnostics to clipboard!");
+    } catch {
+        showToast("Clipboard permission unavailable.", true);
+    }
+}
+
 bindEvents();
 if (window.AegisNodeCanvas) {
     window.AegisNodeCanvas.init();
