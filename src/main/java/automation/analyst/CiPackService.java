@@ -128,9 +128,9 @@ public final class CiPackService {
         yml.append("    runs-on: ubuntu-latest\n");
         yml.append("    steps:\n");
         yml.append("      - name: Checkout repository\n");
-        yml.append("        uses: actions/checkout@v4\n\n");
+        yml.append("        uses: actions/checkout@v6\n\n");
         yml.append("      - name: Setup JDK 17\n");
-        yml.append("        uses: actions/setup-java@v4\n");
+        yml.append("        uses: actions/setup-java@v5\n");
         yml.append("        with:\n");
         yml.append("          distribution: temurin\n");
         yml.append("          java-version: \"17\"\n");
@@ -149,9 +149,9 @@ public final class CiPackService {
         yml.append("    runs-on: ubuntu-latest\n");
         yml.append("    steps:\n");
         yml.append("      - name: Checkout repository\n");
-        yml.append("        uses: actions/checkout@v4\n\n");
+        yml.append("        uses: actions/checkout@v6\n\n");
         yml.append("      - name: Setup JDK 17\n");
-        yml.append("        uses: actions/setup-java@v4\n");
+        yml.append("        uses: actions/setup-java@v5\n");
         yml.append("        with:\n");
         yml.append("          distribution: temurin\n");
         yml.append("          java-version: \"17\"\n");
@@ -162,10 +162,19 @@ public final class CiPackService {
         yml.append("          TAG_FILTER: ${{ github.event.inputs.tag_filter || '")
                 .append(tagFilter.replace("'", "''")).append("' }}\n");
         yml.append("        run: |\n");
-        yml.append("          ./mvnw --batch-mode verify \\\n");
-        yml.append("            -Denvironment=firefox \\\n");
-        yml.append("            -Dself.healing.strategy=heuristic-first \\\n");
-        yml.append("            -Dcucumber.filter.tags=\"$TAG_FILTER\"\n\n");
+        yml.append("          FEATURE_COUNT=$(find src/test/resources/features -name '*.feature' "
+                + "2>/dev/null | wc -l)\n");
+        yml.append("          if [ \"$FEATURE_COUNT\" -gt 0 ]; then\n");
+        yml.append("            echo \"Running $FEATURE_COUNT committed .feature file(s) on Headless Firefox...\"\n");
+        yml.append("            ./mvnw --batch-mode verify -Pci -DskipUTs -DfailIfNoTests=false \\\n");
+        yml.append("              -Denvironment=firefox \\\n");
+        yml.append("              -Dself.healing.strategy=heuristic-first \\\n");
+        yml.append("              -Dcucumber.filter.tags=\"$TAG_FILTER\"\n");
+        yml.append("          else\n");
+        yml.append("            echo \"Clean-slate repo (0 committed .feature files) — \"\n");
+        yml.append("            echo \"compiling & skipping browser BDD.\"\n");
+        yml.append("            ./mvnw --batch-mode test-compile\n");
+        yml.append("          fi\n\n");
 
         yml.append("      - name: Generate Aegis PR Quality Gate Summary & Dispatch Team Webhook\n");
         yml.append("        if: always()\n");
@@ -226,7 +235,7 @@ public final class CiPackService {
         if (opt.uploadReportsArtifact()) {
             yml.append("      - name: Upload Aegis Interactive & Summary Reports\n");
             yml.append("        if: always()\n");
-            yml.append("        uses: actions/upload-artifact@v4\n");
+            yml.append("        uses: actions/upload-artifact@v6\n");
             yml.append("        with:\n");
             yml.append("          name: aegis-qa-reports\n");
             yml.append("          if-no-files-found: warn\n");
