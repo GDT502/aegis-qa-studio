@@ -268,6 +268,7 @@ public final class TestAnalystApp {
         registerContext("/api/runs/rerun-failed", this::handleRerunFailed);
         registerContext("/api/runs/rerun-scenarios", this::handleRerunScenarios);
         registerContext("/api/runs/status", this::handleRunStatus);
+        registerContext("/api/runs/capacity", this::handleRunCapacity);
         registerContext("/api/runs/stream", this::handleRunStream);
         registerContext("/api/runs/clone", this::handleCloneAnalyst);
         registerContext("/api/runs/stop", this::handleStopRun);
@@ -322,6 +323,8 @@ public final class TestAnalystApp {
         registerContext("/api/test-mode/stop", this::handleTestModeStop);
         registerContext("/api/custom-tests/locks", this::handleCustomTestLocks);
         registerContext("/api/custom-tests/lock", this::handleCustomTestLockToggle);
+        registerContext("/api/stages/move", this::handleStageMove);
+        registerContext("/api/stages/promote-passed", this::handleStagePromotePassed);
         registerContext("/api/editor-addon/status", this::handleEditorAddonStatus);
         registerContext("/api/editor-addon/start", this::handleEditorAddonStart);
         registerContext("/api/editor-addon/stop", this::handleEditorAddonStop);
@@ -908,6 +911,13 @@ public final class TestAnalystApp {
         } catch (IllegalStateException e) {
             sendJson(exchange, 409, Map.of("error", e.getMessage()));
         }
+    }
+
+    private void handleRunCapacity(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, RuntimeAutoscaler.detectHardwareCapacity());
     }
 
     private void handleRunStatus(HttpExchange exchange) throws IOException {
@@ -2407,7 +2417,7 @@ public final class TestAnalystApp {
         String startupError = "";
         synchronized (this) {
             if (!isLocalPortOpen(editorPort)) {
-                String javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+                String javaBin = OsCommandResolver.resolveJavaBinary();
                 String cp = resolveChildJvmClasspath();
                 int studioPort = server == null ? DEFAULT_PORT : server.getAddress().getPort();
                 Path logFile = projectRoot.resolve("target/aegis-editor-addon.log");
@@ -2542,7 +2552,55 @@ public final class TestAnalystApp {
         }
     }
 
+    private void handleStageMove(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            StageMoveRequest req = readJson(exchange, StageMoveRequest.class);
+            if (req == null || req.targetStage() == null || req.targetStage().isBlank()) {
+                sendJson(exchange, 400, Map.of("error", "Missing targetStage."));
+                return;
+            }
+            WorkspaceScanner.StagePromotionResult res;
+            if (req.fromStage() != null && !req.fromStage().isBlank()) {
+                res = scanner.promoteAllInStage(req.fromStage(), req.targetStage());
+            } else if (req.path() != null && !req.path().isBlank()) {
+                res = scanner.updateFeatureStage(req.path(), req.targetStage());
+            } else {
+                sendJson(exchange, 400, Map.of("error", "Provide either 'path' or 'fromStage'."));
+                return;
+            }
+            sendJson(exchange, 200, Map.of(
+                    "promotedCount", res.promotedCount(),
+                    "targetStage", res.targetStage(),
+                    "promotedFiles", res.promotedFiles(),
+                    "message", res.message(),
+                    "sprintStages", scanner.scanSprintStages()
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleStagePromotePassed(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        var res = scanner.promotePassedQaToShipped(scanner.scanTestOutcomes());
+        sendJson(exchange, 200, Map.of(
+                "promotedCount", res.promotedCount(),
+                "targetStage", res.targetStage(),
+                "promotedFiles", res.promotedFiles(),
+                "message", res.message(),
+                "sprintStages", scanner.scanSprintStages()
+        ));
+    }
+
     private record WorkspaceResetRequest(String action, Boolean preserveLocked) {
+    }
+
+    private record StageMoveRequest(String path, String fromStage, String targetStage) {
     }
 
     private record CustomLockRequest(String path, Boolean locked, String reason) {

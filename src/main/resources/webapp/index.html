@@ -655,8 +655,11 @@ Acceptance Criteria:
                         </div>
                         <div class="runner-primary-row">
                             <div class="field" style="flex: 1.5; min-width: 240px;">
-                                <label>Runtime Elastic Analysts</label>
-                                <div class="segmented" data-sync-select="run-analyst-mode">
+                                <label style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                    <span>Runtime Elastic Analysts</span>
+                                    <span id="hw-capacity-pill" class="pill pill-cyan" style="font-size:10.5px;">Hardware auto-detect...</span>
+                                </label>
+                                <div id="run-analyst-mode-pills" class="segmented" data-sync-select="run-analyst-mode">
                                     <button type="button" class="seg-btn active" data-val="runtime-auto">Auto-Clone</button>
                                     <button type="button" class="seg-btn" data-val="1">1 Fixed</button>
                                     <button type="button" class="seg-btn" data-val="2">2 Parallel</button>

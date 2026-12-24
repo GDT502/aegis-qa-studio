@@ -129,10 +129,10 @@ public final class AppTestModeService {
         if (running) {
             throw new IllegalStateException("App Test Mode is already running.");
         }
-        Path pwBin = realProjectRoot.resolve("node_modules/.bin/playwright");
-        if (!Files.isExecutable(pwBin)) {
+        Path pwBin = OsCommandResolver.resolveNodeBin(realProjectRoot, "playwright");
+        if (!OsCommandResolver.isRunnableFile(pwBin)) {
             throw new IllegalStateException(
-                    "Playwright runtime not installed (node_modules/.bin/playwright missing). "
+                    "Playwright runtime not installed. "
                             + "Install Playwright in Execution Studio -> Engine Runtimes first.");
         }
         this.running = true;
@@ -239,15 +239,16 @@ public final class AppTestModeService {
                 progressPercent = 12;
             }
 
-            List<String> cmd = List.of(
-                    realProjectRoot.resolve("node_modules/.bin/playwright").toString(),
-                    "test",
-                    "--config=" + pwCfg.toAbsolutePath()
+            Path pwBin = OsCommandResolver.resolveNodeBin(realProjectRoot, "playwright");
+            List<String> cmd = OsCommandResolver.buildCommand(
+                    pwBin.toString(),
+                    List.of("test", "--config=" + pwCfg.toAbsolutePath())
             );
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(shadowRoot.toFile());
             pb.redirectErrorStream(true);
             pb.environment().put("NODE_PATH", realProjectRoot.resolve("node_modules").toString());
+            OsCommandResolver.enrichProcessEnvironment(pb.environment());
 
             Process proc = pb.start();
             activeProcess = proc;
@@ -379,11 +380,11 @@ public final class AppTestModeService {
      */
     Path prepareShadowWorkspace() throws IOException {
         Path shadow = Files.createTempDirectory("aegis-test-mode-").toRealPath();
-        List<String> symlinkTargets = List.of("node_modules", ".venv", ".mvn", "mvnw", "config");
+        List<String> symlinkTargets = List.of("node_modules", ".venv", ".mvn", "mvnw", "mvnw.cmd", "config");
         for (String rel : symlinkTargets) {
             Path src = realProjectRoot.resolve(rel);
             if (Files.exists(src)) {
-                Files.createSymbolicLink(shadow.resolve(rel), src);
+                OsCommandResolver.linkOrCopyReadOnlyAsset(shadow.resolve(rel), src);
             }
         }
         // Copy root config files as real files (not symlinks) so Cypress/Playwright resolve paths inside shadowRoot
@@ -402,7 +403,7 @@ public final class AppTestModeService {
         Files.createDirectories(shadow.resolve("src/test/resources/testdata"));
         Path realSrcMain = realProjectRoot.resolve("src/main");
         if (Files.exists(realSrcMain)) {
-            Files.createSymbolicLink(shadow.resolve("src/main"), realSrcMain);
+            OsCommandResolver.linkOrCopyReadOnlyAsset(shadow.resolve("src/main"), realSrcMain);
         }
         Path realTestJava = realProjectRoot.resolve("src/test/java");
         if (Files.isDirectory(realTestJava)) {
@@ -687,17 +688,30 @@ public final class AppTestModeService {
                     + `${javaStatus.completedScenarios} passed (3 pass + 1 HTTP 500 fail)`;
                   emitStep('PASS', 'Excel Upload & Java BDD Engine', jMsg, Date.now() - t0);
 
-                  // STEP 4: Execution Studio (Runner / Hybrid / Canvas)
+                  // STEP 4: Execution Studio (Runner / Hybrid / Canvas) & Hardware-Aware Capacity
                   await runStep('Execution Studio (Runner / Hybrid / Canvas)', async () => {
                     emitPhase('Step 4/11: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
                     await page.locator('.nav-item.tab[data-tab="runner"]').click();
+                    const hwResp = await request.get(ORIGIN + '/api/runs/capacity');
+                    const hwJson = await hwResp.json();
+                    expect(hwJson.cpuCores).toBeGreaterThanOrEqual(1);
+                    expect(hwJson.maxLocalAnalysts).toBeGreaterThanOrEqual(2);
+                    await expect(page.locator('#hw-capacity-pill')).toContainText('cores');
                     await page.locator('.exec-layout-btn[data-exec-layout="runner"]').click();
                     await page.locator('.exec-layout-btn[data-exec-layout="hybrid"]').click();
                     await expect(page.locator('#canvas-card')).toBeVisible();
                     await page.screenshot({ path: path.join(SHOT_DIR, '04_execution_studio_hybrid.png') });
                     await page.locator('.exec-layout-btn[data-exec-layout="canvas"]').click();
                     await expect(page.locator('#node-canvas-nodes')).toBeVisible();
-                    return { detail: 'All 3 layout modes & Live Node Canvas verified' };
+                    // Verify Dynamics-style Stage Promotion (Ready in QA -> Shipped Regression)
+                    const promResp = await request.post(ORIGIN + '/api/stages/promote-passed', { data: {} });
+                    expect(promResp.ok()).toBeTruthy();
+                    const promJson = await promResp.json();
+                    expect(promJson.promotedCount).toBeGreaterThanOrEqual(1);
+                    return {
+                      detail: `All 3 layouts, Hardware Auto-Scale (${hwJson.cpuCores}c/${hwJson.totalRamGb}GB -> `
+                        + `up to ${hwJson.maxLocalAnalysts} local) & Promoted ${promJson.promotedCount} to Shipped`
+                    };
                   });
 
                   // STEP 5: Triage & Healing — Apply Self-Healing Fix + HTTP 500 Evidence + Mark Resolved

@@ -189,6 +189,85 @@ async function fetchJson(url, options = {}) {
 }
 
 let lockedTestPaths = new Set();
+let detectedHardwareCapacity = null;
+
+async function loadHardwareCapacity() {
+    try {
+        detectedHardwareCapacity = await fetchJson("/api/runs/capacity");
+        applyHardwareCapacityToUi();
+    } catch {
+        // Keep static defaults
+    }
+}
+
+function applyHardwareCapacityToUi() {
+    const hw = detectedHardwareCapacity;
+    if (!hw) { return; }
+    const isRemote = $("run-browser") && $("run-browser").value === "remote";
+    const cap = isRemote ? (hw.maxCloudAnalysts || 12) : (hw.maxLocalAnalysts || 4);
+    const rec = isRemote ? Math.min(cap, 8) : (hw.recommendedLocalMax || Math.min(cap, 3));
+
+    const pill = $("hw-capacity-pill");
+    if (pill) {
+        pill.textContent = isRemote
+            ? `Cloud Grid -> up to ${cap} Analysts (${hw.cpuCores}c local)`
+            : `${hw.cpuCores} cores • ${hw.totalRamGb} GB RAM -> up to ${cap} local (${rec} rec)`;
+        pill.title = hw.summary || "";
+    }
+
+    // Build clean step options up to detected hardware cap
+    const choices = [1, 2, 3, 4, 6, 8, 10, 12].filter(n => n <= cap);
+    if (!choices.includes(cap)) { choices.push(cap); }
+    choices.sort((a, b) => a - b);
+
+    const pillsWrap = $("run-analyst-mode-pills");
+    const modeSelect = $("run-analyst-mode");
+    const prevMode = modeSelect ? modeSelect.value : "runtime-auto";
+    if (pillsWrap && modeSelect) {
+        const pillChoices = choices.filter(n => [1, 2, 4, 6, 8, 12].includes(n) || n === cap).slice(0, 6);
+        pillsWrap.innerHTML = `<button type="button" class="seg-btn" data-val="runtime-auto">Auto-Clone</button>`
+            + pillChoices.map(n => {
+                const lbl = n === 1 ? "1 Fixed" : (n === cap ? `${n} Max` : `${n} Parallel`);
+                return `<button type="button" class="seg-btn" data-val="${n}">${lbl}</button>`;
+            }).join("");
+        modeSelect.innerHTML = `<option value="runtime-auto">Auto-Clone</option>`
+            + choices.map(n => `<option value="${n}">${n === 1 ? "1 Fixed" : `${n} Parallel`}</option>`).join("");
+        const validPrev = prevMode === "runtime-auto" || choices.includes(Number(prevMode));
+        modeSelect.value = validPrev ? prevMode : "runtime-auto";
+        pillsWrap.querySelectorAll(".seg-btn").forEach(b => {
+            b.classList.toggle("active", b.dataset.val === modeSelect.value);
+            b.addEventListener("click", () => {
+                modeSelect.value = b.dataset.val;
+                pillsWrap.querySelectorAll(".seg-btn").forEach(x => x.classList.toggle("active", x === b));
+            });
+        });
+    }
+
+    const capChoices = choices.filter(n => n >= 2);
+    for (const selId of ["run-max-analysts", "ap-modal-max-clones"]) {
+        const sel = $(selId);
+        if (!sel) { continue; }
+        const hadCustom = sel.dataset.hwInit === "1";
+        const prev = Number(sel.value);
+        sel.innerHTML = capChoices.map(n => {
+            const note = n === rec ? " (Recommended)" : (n === cap ? " (Host Max)" : "");
+            return `<option value="${n}">Up to ${n} Analysts${note}</option>`;
+        }).join("");
+        const target = hadCustom && capChoices.includes(prev) ? prev : rec;
+        sel.value = String(target);
+        sel.dataset.hwInit = "1";
+    }
+
+    const apMode = $("ap-modal-analyst-mode");
+    if (apMode) {
+        const prev = apMode.value || "runtime-auto";
+        apMode.innerHTML = `<option value="runtime-auto">Auto-Clone (Starts 1, clones mid-run up to cap)</option>`
+            + capChoices.map(n => `<option value="${n}">${n} Analysts Immediately (${n === cap ? "Host Max" : "Parallel Clones"})</option>`).join("")
+            + `<option value="1">1 Analyst Fixed (No Cloning)</option>`;
+        apMode.value = (prev === "runtime-auto" || prev === "1" || capChoices.includes(Number(prev)))
+            ? prev : "runtime-auto";
+    }
+}
 
 async function loadCustomTestLocks() {
     try {
@@ -275,6 +354,7 @@ async function loadWorkspace() {
     try {
         workspaceData = await fetchJson("/api/workspace");
         await loadCustomTestLocks();
+        await loadHardwareCapacity();
         updateHeaderAndMetrics(workspaceData);
         renderCoverageExplorer(workspaceData);
         refreshEditorAddonButton();
@@ -349,6 +429,59 @@ function updateHeaderAndMetrics(data) {
     $("link-summary-report").classList.toggle("hidden", !run.singlePageReportAvailable);
 }
 
+function detectFeatureStageKey(tags) {
+    const lower = (tags || []).map(t => String(t).toLowerCase());
+    if (lower.some(t => t === "@pending" || t === "@wip" || t.includes("in_dev"))) { return "in_dev"; }
+    if (lower.some(t => t.includes("shipped_regression"))) { return "shipped"; }
+    if (lower.some(t => t === "@self-healing" || t.includes("self_healing"))) { return "self_healing"; }
+    if (lower.some(t => t.includes("ready_in_qa") || t === "@automated" || t.startsWith("@story:"))) {
+        return "ready_in_qa";
+    }
+    return "shipped";
+}
+
+async function moveFeatureToStage(relPath, targetStage) {
+    try {
+        const res = await fetchJson("/api/stages/move", {
+            method: "POST",
+            body: JSON.stringify({ path: relPath, targetStage })
+        });
+        showToast(res.message || "Updated stage");
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Stage update failed: " + err.message, true);
+    }
+}
+
+async function promotePassedQaStage() {
+    try {
+        const res = await fetchJson("/api/stages/promote-passed", { method: "POST", body: "{}" });
+        showToast(res.message);
+        if (res.promotedCount > 0) {
+            selectedBpfStageKey = "shipped";
+            await loadWorkspace();
+        }
+    } catch (err) {
+        showToast("Promote failed: " + err.message, true);
+    }
+}
+
+async function promoteAllFromStage(fromStage, targetStage) {
+    try {
+        const res = await fetchJson("/api/stages/move", {
+            method: "POST",
+            body: JSON.stringify({ fromStage, targetStage })
+        });
+        showToast(res.message);
+        if (res.promotedCount > 0) {
+            selectedBpfStageKey = targetStage;
+            await loadWorkspace();
+        }
+    } catch (err) {
+        showToast("Promote failed: " + err.message, true);
+    }
+}
+
 function renderCoverageExplorer(data) {
     const featuresEl = $("features-list");
     featuresEl.innerHTML = "";
@@ -356,6 +489,7 @@ function renderCoverageExplorer(data) {
         const fullPath = feature.relativePath.startsWith("src/")
             ? feature.relativePath : `src/test/resources/features/${feature.relativePath}`;
         const isLocked = lockedTestPaths.has(fullPath);
+        const curStage = detectFeatureStageKey(feature.tags);
         const card = document.createElement("div");
         card.className = "feature-item";
         const tagsHtml = feature.tags.map(t => `<span class="pill pill-indigo">${escapeHtml(t)}</span>`).join(" ");
@@ -364,7 +498,13 @@ function renderCoverageExplorer(data) {
         card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
                 <h4 style="margin:0;">${escapeHtml(feature.featureTitle)} ${lockBadge}</h4>
-                <div style="display:flex; gap:6px; flex-shrink:0;">
+                <div style="display:flex; gap:6px; flex-shrink:0; align-items:center; flex-wrap:wrap;">
+                    <select class="compact-input cov-stage-select" title="Move feature across Release Lifecycle Stages" style="font-size:11.5px; padding:4px 8px;">
+                        <option value="in_dev" ${curStage === "in_dev" ? "selected" : ""}>1. Backlog / In Dev</option>
+                        <option value="ready_in_qa" ${curStage === "ready_in_qa" ? "selected" : ""}>2. Ready in QA</option>
+                        <option value="shipped" ${curStage === "shipped" ? "selected" : ""}>3. Shipped Regression</option>
+                        <option value="self_healing" ${curStage === "self_healing" ? "selected" : ""}>4. Self-Healing</option>
+                    </select>
                     <button type="button" class="btn btn-secondary btn-sm cov-lock-btn" data-path="${escapeHtml(fullPath)}">
                         ${isLocked ? "Unlock" : "Lock"}
                     </button>
@@ -377,6 +517,9 @@ function renderCoverageExplorer(data) {
             <div>${tagsHtml}</div>
             <ul>${scenariosHtml}</ul>
         `;
+        card.querySelector(".cov-stage-select").addEventListener("change", e => {
+            moveFeatureToStage(fullPath, e.target.value);
+        });
         card.querySelector(".cov-lock-btn").addEventListener("click", () => toggleCustomTestLock(fullPath));
         card.querySelector(".cov-edit-btn").addEventListener("click", () => launchOrOpenEditorAddon(fullPath));
         featuresEl.appendChild(card);
@@ -511,6 +654,13 @@ function renderBpfStageFlyout(runStatus) {
             + (titles.length > 6 ? `<span class="bpf-feature-chip">+${titles.length - 6} more</span>` : "")
         : `<span class="feature-meta">No test scenarios in this stage yet.</span>`;
 
+    let promoteBtnHtml = "";
+    if (stage.key === "in_dev" && stage.totalScenarios > 0) {
+        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Promote All to Ready in QA &rarr;</button>`;
+    } else if (stage.key === "ready_in_qa" && stage.totalScenarios > 0) {
+        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Promote Passed to Shipped &rarr;</button>`;
+    }
+
     flyout.innerHTML = `
         <div class="bpf-flyout-top">
             <div>
@@ -519,6 +669,7 @@ function renderBpfStageFlyout(runStatus) {
                 <div class="feature-meta" style="margin-top:2px;">${escapeHtml(stage.description)}</div>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${promoteBtnHtml}
                 <button type="button" class="btn btn-secondary btn-sm" id="bpf-filter-stage-btn">Filter Runner</button>
                 <button type="button" class="btn btn-primary btn-sm" id="bpf-run-stage-btn" ${stage.totalScenarios === 0 ? "disabled" : ""}>Run This Stage</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="bpf-close-flyout-btn">&times;</button>
@@ -526,6 +677,15 @@ function renderBpfStageFlyout(runStatus) {
         </div>
         <div class="bpf-flyout-features">${chipsHtml}</div>
     `;
+    if ($("bpf-promote-next-btn")) {
+        $("bpf-promote-next-btn").addEventListener("click", () => {
+            if (stage.key === "in_dev") {
+                promoteAllFromStage("in_dev", "ready_in_qa");
+            } else {
+                promotePassedQaStage();
+            }
+        });
+    }
     $("bpf-filter-stage-btn").addEventListener("click", () => {
         $("run-tags").value = stage.tagName;
         if (stage.key === "in_dev" && $("run-include-pending")) {
@@ -5643,6 +5803,9 @@ function bindEvents() {
     }
     if ($("nav-code-editor-btn")) {
         $("nav-code-editor-btn").addEventListener("click", () => launchOrOpenEditorAddon());
+    }
+    if ($("run-browser")) {
+        $("run-browser").addEventListener("change", () => applyHardwareCapacityToUi());
     }
     if ($("reset-modal-backdrop")) {
         $("reset-modal-backdrop").addEventListener("click", e => {

@@ -101,6 +101,7 @@ public final class TestRunManager {
     private int queueTotal;
     private long estimatedRemainingSeconds;
     private int maxAnalysts = RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
+    private int activeHardwareLimit = RuntimeAutoscaler.effectiveHardMax(false);
     private int slaSeconds = RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
     private boolean runtimeCloningEnabled = true;
     private int clonesSpawned;
@@ -449,12 +450,13 @@ public final class TestRunManager {
             Path cfgPath = outDir.resolve("playwright.selftest.config.ts");
             Files.writeString(cfgPath, cfgCode, StandardCharsets.UTF_8);
 
-            Path pwBin = projectRoot.resolve("node_modules/.bin/playwright");
-            if (!Files.isExecutable(pwBin)) {
+            Path pwBin = OsCommandResolver.resolveNodeBin(projectRoot, "playwright");
+            if (!OsCommandResolver.isRunnableFile(pwBin)) {
                 throw new IllegalStateException(
                         "Playwright runtime not installed yet. Open Test Runner -> Setup All Engines.");
             }
-            List<String> cmd = List.of(pwBin.toString(), "test", "--config", cfgPath.toString());
+            List<String> cmd = OsCommandResolver.buildCommand(
+                    pwBin.toString(), List.of("test", "--config", cfgPath.toString()));
             appendLog("[AEGIS SELF-TEST] Command: " + String.join(" ", cmd));
 
             ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -462,6 +464,7 @@ public final class TestRunManager {
             pb.redirectErrorStream(true);
             pb.environment().remove("ELECTRON_RUN_AS_NODE");
             pb.environment().put("BASE_URL", origin);
+            OsCommandResolver.enrichProcessEnvironment(pb.environment());
             Process proc = pb.start();
             activeProcesses.add(proc);
             try (BufferedReader reader = new BufferedReader(
@@ -635,18 +638,15 @@ public final class TestRunManager {
         slaSeconds = request != null && request.autoCloneAfterSeconds() > 0
                 ? Math.max(5, request.autoCloneAfterSeconds())
                 : RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
+        int hardwareLimit = RuntimeAutoscaler.effectiveHardMax(isRemoteBrowser(request));
+        activeHardwareLimit = hardwareLimit;
         int requestedMax = request != null && request.maxAnalysts() > 0
                 ? request.maxAnalysts()
                 : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
-        int initialAnalysts = switch (mode) {
-            case "2", "dual" -> 2;
-            case "3" -> 3;
-            case "4" -> 4;
-            default -> 1;
-        };
+        int initialAnalysts = parseInitialAnalysts(mode, hardwareLimit);
         runtimeCloningEnabled = !"1".equals(mode) && !"single".equals(mode);
         maxAnalysts = runtimeCloningEnabled
-                ? Math.min(RuntimeAutoscaler.HARD_MAX_ANALYSTS, Math.max(initialAnalysts, requestedMax))
+                ? Math.min(hardwareLimit, Math.max(initialAnalysts, requestedMax))
                 : 1;
 
         logBuffer.clear();
@@ -920,10 +920,7 @@ public final class TestRunManager {
         pb.redirectErrorStream(true);
         pb.environment().remove("ELECTRON_RUN_AS_NODE");
         pb.environment().put("BASE_URL", activeBaseUrl);
-        String pathEnv = pb.environment().getOrDefault("PATH", "");
-        if (!pathEnv.contains("/usr/local/bin")) {
-            pb.environment().put("PATH", "/usr/local/bin:/opt/homebrew/bin:" + pathEnv);
-        }
+        OsCommandResolver.enrichProcessEnvironment(pb.environment());
         Process proc = pb.start();
         activeProcesses.add(proc);
         try (BufferedReader reader = new BufferedReader(
@@ -958,29 +955,30 @@ public final class TestRunManager {
     private List<String> buildPolyglotBatchCommand(PolyglotBatch batch) {
         return switch (batch.engine()) {
             case "playwright-ts" -> {
-                Path bin = projectRoot.resolve("node_modules/.bin/playwright");
-                if (!Files.isExecutable(bin)) {
+                Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "playwright");
+                if (!OsCommandResolver.isRunnableFile(bin)) {
                     throw new IllegalStateException(
                             "Playwright runtime not installed yet. Click 'Setup All Engines' first.");
                 }
-                yield List.of(bin.toString(), "test", "--config=" + batch.configOrSpecPath());
+                yield OsCommandResolver.buildCommand(
+                        bin.toString(), List.of("test", "--config=" + batch.configOrSpecPath()));
             }
             case "cypress-js" -> {
-                Path bin = projectRoot.resolve("node_modules/.bin/cypress");
-                if (!Files.isExecutable(bin)) {
+                Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "cypress");
+                if (!OsCommandResolver.isRunnableFile(bin)) {
                     throw new IllegalStateException(
                             "Cypress runtime not installed yet. Click 'Setup All Engines' first.");
                 }
                 String relSpec = batch.configOrSpecPath().startsWith(projectRoot)
                         ? projectRoot.relativize(batch.configOrSpecPath()).toString().replace('\\', '/')
                         : batch.configOrSpecPath().toString();
-                yield List.of(
-                        bin.toString(), "run", "--browser", "firefox",
+                yield OsCommandResolver.buildCommand(bin.toString(), List.of(
+                        "run", "--browser", "firefox",
                         "--spec", relSpec,
                         "--reporter", "junit",
                         "--reporter-options", "mochaFile=" + batch.junitXmlPath(),
                         "--config", "screenshotsFolder=" + batch.cypressShotsDir()
-                );
+                ));
             }
             case "pytest-playwright" -> {
                 List<String> cmd = new ArrayList<>(resolvePytestBaseCommand());
@@ -996,16 +994,9 @@ public final class TestRunManager {
     }
 
     private List<String> resolvePytestBaseCommand() {
-        Path venvPython = projectRoot.resolve(".venv/bin/python");
-        Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-        if (Files.isExecutable(venvPython) && Files.exists(venvPytest)) {
-            return List.of(venvPython.toString(), "-m", "pytest");
-        }
-        if (Files.isExecutable(venvPytest)) {
-            return List.of(venvPytest.toString());
-        }
-        throw new IllegalStateException(
-                "Python Pytest runtime not installed yet. Click 'Setup All Engines' first.");
+        return OsCommandResolver.resolvePytestBaseCommand(projectRoot, false)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Python Pytest runtime not installed yet. Click 'Setup All Engines' first."));
     }
 
     private synchronized void evaluatePolyglotAutoscaling(boolean simulateSurge) {
@@ -1142,36 +1133,36 @@ public final class TestRunManager {
         boolean useCompiled = compiled != null && !compiled.generatedFiles().isEmpty();
         return switch (engine) {
             case "playwright-ts" -> {
-                Path bin = projectRoot.resolve("node_modules/.bin/playwright");
-                if (!Files.isExecutable(bin)) {
+                Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "playwright");
+                if (!OsCommandResolver.isRunnableFile(bin)) {
                     throw new IllegalStateException(
                             "Playwright runtime not installed yet. Click 'Setup All Engines' first.");
                 }
                 if (useCompiled) {
-                    yield List.of(bin.toString(), "test",
-                            "--config=target/aegis-generated/playwright.generated.config.ts");
+                    yield OsCommandResolver.buildCommand(bin.toString(), List.of(
+                            "test", "--config=target/aegis-generated/playwright.generated.config.ts"));
                 }
-                List<String> cmd = new ArrayList<>(List.of(bin.toString(), "test"));
+                List<String> args = new ArrayList<>(List.of("test"));
                 if (!safeSpec.isBlank()) {
-                    cmd.add("playwright-tests/" + safeSpec);
+                    args.add("playwright-tests/" + safeSpec);
                 }
-                yield cmd;
+                yield OsCommandResolver.buildCommand(bin.toString(), args);
             }
             case "cypress-js" -> {
-                Path bin = projectRoot.resolve("node_modules/.bin/cypress");
-                if (!Files.isExecutable(bin)) {
+                Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "cypress");
+                if (!OsCommandResolver.isRunnableFile(bin)) {
                     throw new IllegalStateException(
                             "Cypress runtime not installed yet. Click 'Setup All Engines' first.");
                 }
-                List<String> cmd = new ArrayList<>(List.of(bin.toString(), "run", "--browser", "firefox"));
+                List<String> args = new ArrayList<>(List.of("run", "--browser", "firefox"));
                 if (useCompiled) {
-                    cmd.add("--spec");
-                    cmd.add("target/aegis-generated/cypress-js/aegis_compiled.cy.js");
+                    args.add("--spec");
+                    args.add("target/aegis-generated/cypress-js/aegis_compiled.cy.js");
                 } else if (!safeSpec.isBlank()) {
-                    cmd.add("--spec");
-                    cmd.add("cypress/e2e/" + safeSpec);
+                    args.add("--spec");
+                    args.add("cypress/e2e/" + safeSpec);
                 }
-                yield cmd;
+                yield OsCommandResolver.buildCommand(bin.toString(), args);
             }
             case "pytest-playwright" -> {
                 Path junitOut = reportsDir.resolve("pytest-junit.xml");
@@ -1377,19 +1368,16 @@ public final class TestRunManager {
         slaSeconds = request != null && request.autoCloneAfterSeconds() > 0
                 ? Math.max(5, request.autoCloneAfterSeconds())
                 : RuntimeAutoscaler.DEFAULT_SLA_SECONDS;
+        int hardwareLimit = RuntimeAutoscaler.effectiveHardMax(isRemoteBrowser(request));
+        activeHardwareLimit = hardwareLimit;
         int requestedMax = request != null && request.maxAnalysts() > 0
                 ? request.maxAnalysts()
                 : RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS;
 
-        int initialAnalysts = switch (mode) {
-            case "2", "dual" -> 2;
-            case "3" -> 3;
-            case "4" -> 4;
-            default -> 1;
-        };
+        int initialAnalysts = parseInitialAnalysts(mode, hardwareLimit);
         runtimeCloningEnabled = !"1".equals(mode) && !"single".equals(mode);
         maxAnalysts = runtimeCloningEnabled
-                ? Math.min(RuntimeAutoscaler.HARD_MAX_ANALYSTS, Math.max(initialAnalysts, requestedMax))
+                ? Math.min(hardwareLimit, Math.max(initialAnalysts, requestedMax))
                 : 1;
 
         logBuffer.clear();
@@ -1464,9 +1452,9 @@ public final class TestRunManager {
         if (!running) {
             throw new IllegalStateException("No active test run to clone an analyst into.");
         }
-        if (workerStates.size() >= RuntimeAutoscaler.HARD_MAX_ANALYSTS) {
+        if (workerStates.size() >= activeHardwareLimit) {
             throw new IllegalStateException(
-                    "Maximum safety limit reached (" + RuntimeAutoscaler.HARD_MAX_ANALYSTS + " analysts).");
+                    "Hardware safety limit reached (" + activeHardwareLimit + " analysts on this host).");
         }
         if (activePolyglotQueue != null) {
             if (activePolyglotQueue.isEmpty()) {
@@ -1557,7 +1545,7 @@ public final class TestRunManager {
         boolean canClone = running
                 && queueReady
                 && remainingBatches > 0
-                && workerStates.size() < RuntimeAutoscaler.HARD_MAX_ANALYSTS;
+                && workerStates.size() < activeHardwareLimit;
 
         return new RunStatus(
                 running,
@@ -2012,11 +2000,7 @@ public final class TestRunManager {
     }
 
     private String resolveMavenExecutable() {
-        Path mvnw = projectRoot.resolve("mvnw");
-        if (Files.isExecutable(mvnw)) {
-            return mvnw.toAbsolutePath().toString();
-        }
-        return "mvn";
+        return OsCommandResolver.resolveMavenExecutable(projectRoot);
     }
 
     private synchronized void updatePrepOrReportProgress(String line) {
@@ -2410,6 +2394,26 @@ public final class TestRunManager {
         }
         String lower = raw.trim().toLowerCase(Locale.ROOT);
         return ("mobile".equals(lower) || "tablet".equals(lower)) ? lower : "desktop";
+    }
+
+    private static boolean isRemoteBrowser(RunRequest request) {
+        return request != null && request.browser() != null
+                && "remote".equalsIgnoreCase(request.browser().trim());
+    }
+
+    private static int parseInitialAnalysts(String mode, int hardLimit) {
+        if ("dual".equals(mode)) {
+            return Math.min(2, hardLimit);
+        }
+        if ("runtime-auto".equals(mode) || "single".equals(mode) || "1".equals(mode)) {
+            return 1;
+        }
+        try {
+            int parsed = Integer.parseInt(mode);
+            return Math.max(1, Math.min(parsed, hardLimit));
+        } catch (NumberFormatException ignored) {
+            return 1;
+        }
     }
 
     private static String normalizeMode(String raw) {

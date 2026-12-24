@@ -163,4 +163,44 @@ class WorkspaceScannerTest {
         assertEquals(5, summary.total());
         assertEquals(5, summary.passed());
     }
+
+    @Test
+    void explicitShippedStageWinsAndPromotesPassingQaFeatures(@TempDir Path tempDir) throws IOException {
+        Path featuresDir = tempDir.resolve("src/test/resources/features/shop");
+        Files.createDirectories(featuresDir);
+        Path feat = featuresDir.resolve("checkout_story.feature");
+        Files.writeString(feat, """
+                @story:SHOP-1 @automated @stage:Ready_in_QA
+                Feature: Checkout Story
+                  @automated @stage:Ready_in_QA
+                  Scenario: Complete checkout cleanly
+                    Given Sarah opens "http://localhost:8080/playground"
+                """, StandardCharsets.UTF_8);
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        var before = scanner.scanSprintStages();
+        assertEquals(1, before.stream().filter(s -> "ready_in_qa".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+
+        // Promote passing QA feature -> Shipped Regression (even though @story: and @automated remain!)
+        var fakeRun = new AnalystModels.TestRunSummary(
+                1, 1, 0, 0, 0, true, true,
+                List.of(new AnalystModels.OutcomeSummary(
+                        "Complete checkout cleanly", "Checkout Story", "SUCCESS", 100L, ""))
+        );
+        var promo = scanner.promotePassedQaToShipped(fakeRun);
+        assertEquals(1, promo.promotedCount());
+
+        var after = scanner.scanSprintStages();
+        assertEquals(0, after.stream().filter(s -> "ready_in_qa".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+        assertEquals(1, after.stream().filter(s -> "shipped".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+
+        // Move to Backlog / In Dev adds @pending @stage:In_Dev_Backlog
+        scanner.updateFeatureStage("shop/checkout_story.feature", "in_dev");
+        var backlog = scanner.scanSprintStages();
+        assertEquals(1, backlog.stream().filter(s -> "in_dev".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+    }
 }

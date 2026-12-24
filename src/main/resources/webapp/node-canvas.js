@@ -162,9 +162,9 @@
             color: "#818cf8"
         });
 
-        // 3. Dynamic Floating Analyst Nodes (Base + Runtime Clones!)
-        const laneSpacing = 148;
-        const startY = Math.max(20, 225 - ((lanes.length - 1) * laneSpacing) / 2);
+        // 3. Dynamic Floating Analyst Nodes (Base + Runtime Clones — scales cleanly up to 12 lanes!)
+        const laneSpacing = lanes.length <= 4 ? 148 : (lanes.length <= 8 ? 116 : 96);
+        const startY = Math.max(16, 225 - ((lanes.length - 1) * laneSpacing) / 2);
 
         lanes.forEach((lane, idx) => {
             const nodeId = "analyst-" + lane.analystId;

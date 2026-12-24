@@ -75,7 +75,7 @@ public final class PolyglotTestRunnerService {
     public List<PolyglotEngineInfo> inspectEngines() {
         List<PolyglotEngineInfo> list = new ArrayList<>();
 
-        boolean hasPw = Files.isExecutable(projectRoot.resolve("node_modules/.bin/playwright"));
+        boolean hasPw = OsCommandResolver.isNodeToolInstalled(projectRoot, "playwright");
         list.add(new PolyglotEngineInfo(
                 "playwright-ts",
                 "TypeScript • Playwright",
@@ -89,7 +89,7 @@ public final class PolyglotTestRunnerService {
                 listSpecs("playwright-tests", ".spec.ts")
         ));
 
-        boolean hasCy = Files.isExecutable(projectRoot.resolve("node_modules/.bin/cypress"));
+        boolean hasCy = OsCommandResolver.isNodeToolInstalled(projectRoot, "cypress");
         list.add(new PolyglotEngineInfo(
                 "cypress-js",
                 "JavaScript • Cypress",
@@ -103,11 +103,7 @@ public final class PolyglotTestRunnerService {
                 listSpecs("cypress/e2e", ".cy.js")
         ));
 
-        Path venvPython = projectRoot.resolve(".venv/bin/python");
-        Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-        boolean hasPytest = (Files.isExecutable(venvPython) && Files.exists(venvPytest))
-                || Files.isExecutable(venvPytest)
-                || isBinaryOnPath("pytest");
+        boolean hasPytest = OsCommandResolver.resolvePytestBaseCommand(projectRoot, true).isPresent();
         list.add(new PolyglotEngineInfo(
                 "pytest-playwright",
                 "Python • Pytest + Playwright",
@@ -115,8 +111,7 @@ public final class PolyglotTestRunnerService {
                 "pytest-tests",
                 ".py",
                 hasPytest,
-                "python3 -m venv .venv && .venv/bin/pip install -r pytest-tests/requirements.txt "
-                        + "&& .venv/bin/playwright install firefox",
+                OsCommandResolver.pythonVenvInstallCommand(),
                 hasPytest ? "Pytest + Playwright ready to execute test_*.py"
                         : "Python 3 detected — click Install Runtime to create .venv with pytest-playwright",
                 listSpecs("pytest-tests", ".py")
@@ -302,8 +297,8 @@ public final class PolyglotTestRunnerService {
             Path junitPath;
             switch (engine) {
                 case "playwright-ts" -> {
-                    Path bin = projectRoot.resolve("node_modules/.bin/playwright");
-                    if (!Files.isExecutable(bin)) {
+                    Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "playwright");
+                    if (!OsCommandResolver.isRunnableFile(bin)) {
                         log("[AEGIS] Playwright not installed yet. Click 'Install Runtime' or run:");
                         log("        npm install && npx playwright install firefox");
                         lastExitCode = 127;
@@ -311,44 +306,38 @@ public final class PolyglotTestRunnerService {
                         return;
                     }
                     junitPath = reportsDir.resolve("playwright-junit.xml");
-                    cmd = new ArrayList<>(List.of(bin.toString(), "test"));
+                    List<String> args = new ArrayList<>(List.of("test"));
                     if (specFile != null && !specFile.isBlank()) {
-                        cmd.add("playwright-tests/" + sanitizeBasename(specFile));
+                        args.add("playwright-tests/" + sanitizeBasename(specFile));
                     }
+                    cmd = OsCommandResolver.buildCommand(bin.toString(), args);
                 }
                 case "cypress-js" -> {
-                    Path bin = projectRoot.resolve("node_modules/.bin/cypress");
-                    if (!Files.isExecutable(bin)) {
+                    Path bin = OsCommandResolver.resolveNodeBin(projectRoot, "cypress");
+                    if (!OsCommandResolver.isRunnableFile(bin)) {
                         log("[AEGIS] Cypress not installed yet. Click 'Install Runtime' or run: npm install");
                         lastExitCode = 127;
                         statusMessage = "Cypress not installed — click Install Runtime first.";
                         return;
                     }
                     junitPath = reportsDir.resolve("cypress-junit.xml");
-                    cmd = new ArrayList<>(List.of(bin.toString(), "run", "--browser", "firefox"));
+                    List<String> args = new ArrayList<>(List.of("run", "--browser", "firefox"));
                     if (specFile != null && !specFile.isBlank()) {
-                        cmd.add("--spec");
-                        cmd.add("cypress/e2e/" + sanitizeBasename(specFile));
+                        args.add("--spec");
+                        args.add("cypress/e2e/" + sanitizeBasename(specFile));
                     }
+                    cmd = OsCommandResolver.buildCommand(bin.toString(), args);
                 }
                 case "pytest-playwright" -> {
-                    Path venvPython = projectRoot.resolve(".venv/bin/python");
-                    Path venvPytest = projectRoot.resolve(".venv/bin/pytest");
-                    List<String> pytestPrefix;
-                    if (Files.isExecutable(venvPython) && Files.exists(venvPytest)) {
-                        pytestPrefix = List.of(venvPython.toString(), "-m", "pytest");
-                    } else if (Files.isExecutable(venvPytest)) {
-                        pytestPrefix = List.of(venvPytest.toString());
-                    } else if (isBinaryOnPath("pytest")) {
-                        pytestPrefix = List.of("pytest");
-                    } else {
+                    var pytestOpt = OsCommandResolver.resolvePytestBaseCommand(projectRoot, true);
+                    if (pytestOpt.isEmpty()) {
                         log("[AEGIS] Pytest not installed yet. Click 'Install Runtime' to bootstrap .venv!");
                         lastExitCode = 127;
                         statusMessage = "Pytest not installed — click Install Runtime first.";
                         return;
                     }
                     junitPath = reportsDir.resolve("pytest-junit.xml");
-                    cmd = new ArrayList<>(pytestPrefix);
+                    cmd = new ArrayList<>(pytestOpt.get());
                     cmd.addAll(List.of("--browser", "firefox", "--junitxml=" + junitPath));
                     if (specFile != null && !specFile.isBlank()) {
                         cmd.add("pytest-tests/" + sanitizeBasename(specFile));
@@ -394,14 +383,12 @@ public final class PolyglotTestRunnerService {
                 return;
             }
             List<String> cmd = switch (engine) {
-                case "playwright-ts" -> List.of("/bin/sh", "-c",
+                case "playwright-ts" -> OsCommandResolver.shellCommand(
                         "npm install && npx playwright install firefox");
-                case "cypress-js" -> List.of("/bin/sh", "-c",
+                case "cypress-js" -> OsCommandResolver.shellCommand(
                         "npm install && npx cypress install --force && npx cypress verify");
-                case "pytest-playwright" -> List.of("/bin/sh", "-c",
-                        "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "
-                                + "&& .venv/bin/python -m pip install -r pytest-tests/requirements.txt "
-                                + "&& .venv/bin/python -m playwright install firefox");
+                case "pytest-playwright" -> OsCommandResolver.shellCommand(
+                        OsCommandResolver.pythonVenvInstallCommand());
                 default -> throw new IllegalArgumentException("Unknown engine: " + engine);
             };
             log("[AEGIS] Installing " + engine + " runtime...");
@@ -431,7 +418,7 @@ public final class PolyglotTestRunnerService {
         log("================================================================");
         log("[AEGIS SETUP 1/4] Installing Node dependencies + Playwright TS (Firefox)...");
         statusMessage = "[1/4] Installing Node & Playwright TypeScript...";
-        int pwCode = runExternalProcess(List.of("/bin/sh", "-c",
+        int pwCode = runExternalProcess(OsCommandResolver.shellCommand(
                 "npm install && npx playwright install firefox"), "");
         if (stopRequested) {
             return;
@@ -446,7 +433,7 @@ public final class PolyglotTestRunnerService {
         log("================================================================");
         log("[AEGIS SETUP 2/4] Verifying Cypress JavaScript binary...");
         statusMessage = "[2/4] Verifying Cypress JavaScript runtime...";
-        int cyCode = runExternalProcess(List.of("/bin/sh", "-c",
+        int cyCode = runExternalProcess(OsCommandResolver.shellCommand(
                 "npx cypress install --force && npx cypress verify"), "");
         if (stopRequested) {
             return;
@@ -461,10 +448,8 @@ public final class PolyglotTestRunnerService {
         log("================================================================");
         log("[AEGIS SETUP 3/4] Creating Python .venv + installing Pytest & Playwright...");
         statusMessage = "[3/4] Installing Python .venv, Pytest & Playwright...";
-        int pyCode = runExternalProcess(List.of("/bin/sh", "-c",
-                "python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip "
-                        + "&& .venv/bin/python -m pip install -r pytest-tests/requirements.txt "
-                        + "&& .venv/bin/python -m playwright install firefox"), "");
+        int pyCode = runExternalProcess(OsCommandResolver.shellCommand(
+                OsCommandResolver.pythonVenvInstallCommand()), "");
         if (stopRequested) {
             return;
         }
@@ -523,25 +508,7 @@ public final class PolyglotTestRunnerService {
     }
 
     private static String resolveBinaryPath(String binary) {
-        for (String dir : List.of(
-                "/opt/homebrew/opt/openjdk/bin",
-                "/opt/homebrew/bin",
-                "/usr/local/bin",
-                "/usr/bin")) {
-            Path candidate = Path.of(dir, binary);
-            if (Files.isExecutable(candidate)) {
-                return candidate.toString();
-            }
-        }
-        String envPath = System.getenv("PATH");
-        if (envPath != null) {
-            for (String dir : envPath.split(":")) {
-                if (!dir.isBlank() && Files.isExecutable(Path.of(dir, binary))) {
-                    return Path.of(dir, binary).toString();
-                }
-            }
-        }
-        return "";
+        return OsCommandResolver.resolveBinaryOnPath(binary);
     }
 
     private int runExternalProcess(List<String> cmd, String baseUrl) throws IOException, InterruptedException {
@@ -552,10 +519,7 @@ public final class PolyglotTestRunnerService {
         if (baseUrl != null && !baseUrl.isBlank()) {
             pb.environment().put("BASE_URL", baseUrl);
         }
-        String path = pb.environment().getOrDefault("PATH", "");
-        if (!path.contains("/usr/local/bin")) {
-            pb.environment().put("PATH", "/usr/local/bin:/opt/homebrew/bin:" + path);
-        }
+        OsCommandResolver.enrichProcessEnvironment(pb.environment());
         Process proc = pb.start();
         this.activeProcess = proc;
         try (BufferedReader reader = new BufferedReader(

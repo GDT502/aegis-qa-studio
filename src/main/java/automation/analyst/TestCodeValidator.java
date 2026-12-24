@@ -893,8 +893,7 @@ public final class TestCodeValidator {
         try {
             tempFile = Files.createTempFile("aegis-py-check-", ".py");
             Files.writeString(tempFile, source, StandardCharsets.UTF_8);
-            Path venvPy = projectRoot.resolve(".venv/bin/python");
-            String pyBin = Files.isExecutable(venvPy) ? venvPy.toString() : "python3";
+            String pyBin = OsCommandResolver.resolveSystemPython(projectRoot);
             Process proc = new ProcessBuilder(pyBin, "-m", "py_compile", tempFile.toString())
                     .redirectErrorStream(true).start();
             String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();

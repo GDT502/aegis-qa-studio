@@ -297,10 +297,178 @@ public final class WorkspaceScanner {
         return new int[]{passed, failed, pending};
     }
 
+    public record StagePromotionResult(
+            int promotedCount,
+            String targetStage,
+            List<String> promotedFiles,
+            String message) {
+    }
+
+    public StagePromotionResult updateFeatureStage(String rawRelativePath, String rawTargetStage) throws IOException {
+        String targetStage = normalizeStageKey(rawTargetStage);
+        String cleaned = rawRelativePath == null ? "" : rawRelativePath.trim().replace('\\', '/');
+        if (cleaned.startsWith("src/test/resources/features/")) {
+            cleaned = cleaned.substring("src/test/resources/features/".length());
+        } else if (cleaned.startsWith("features/")) {
+            cleaned = cleaned.substring("features/".length());
+        }
+        if (cleaned.isBlank() || cleaned.contains("..") || cleaned.startsWith("/")) {
+            throw new IllegalArgumentException("Invalid feature path.");
+        }
+        Path featuresRoot = projectRoot.resolve("src/test/resources/features").normalize();
+        Path file = featuresRoot.resolve(cleaned).normalize();
+        if (!file.startsWith(featuresRoot) || !Files.isRegularFile(file)) {
+            throw new IllegalArgumentException("Feature file not found: " + cleaned);
+        }
+        String updated = rewriteFeatureStageTags(Files.readString(file, StandardCharsets.UTF_8), targetStage);
+        Files.writeString(file, updated, StandardCharsets.UTF_8);
+        String rel = projectRoot.relativize(file).toString().replace('\\', '/');
+        return new StagePromotionResult(
+                1,
+                targetStage,
+                List.of(rel),
+                "Moved " + file.getFileName() + " -> " + stageDisplayName(targetStage)
+        );
+    }
+
+    public StagePromotionResult promotePassedQaToShipped(TestRunSummary latestRun) throws IOException {
+        List<FeatureSummary> features = scanFeatures();
+        List<String> promoted = new ArrayList<>();
+        List<OutcomeSummary> outcomes = latestRun == null || latestRun.outcomes() == null
+                ? List.of() : latestRun.outcomes();
+
+        for (FeatureSummary feature : features) {
+            List<ScenarioEntry> entries = parseScenarioEntries(feature.content());
+            if (entries.isEmpty()) {
+                continue;
+            }
+            boolean isQaFeature = entries.stream()
+                    .allMatch(e -> "ready_in_qa".equals(classifyTagsToStage(e.tags())));
+            if (!isQaFeature) {
+                continue;
+            }
+            int passedCount = 0;
+            int failedCount = 0;
+            for (ScenarioEntry entry : entries) {
+                String entryNorm = UnifiedHtmlReportGenerator.normalizeName(entry.title());
+                for (OutcomeSummary o : outcomes) {
+                    if (o == null || o.name() == null) {
+                        continue;
+                    }
+                    String oNorm = UnifiedHtmlReportGenerator.normalizeName(o.name());
+                    if (UnifiedHtmlReportGenerator.namesMatch(entryNorm, oNorm)) {
+                        if ("SUCCESS".equalsIgnoreCase(o.result())) {
+                            passedCount++;
+                        } else if ("FAILURE".equalsIgnoreCase(o.result())
+                                || "ERROR".equalsIgnoreCase(o.result())) {
+                            failedCount++;
+                        }
+                    }
+                }
+            }
+            if (passedCount > 0 && failedCount == 0) {
+                updateFeatureStage(feature.relativePath(), "shipped");
+                promoted.add(feature.relativePath());
+            }
+        }
+        String msg = promoted.isEmpty()
+                ? "No green passing Ready-in-QA features found to promote yet — run your QA suite first."
+                : "Promoted " + promoted.size() + " passing QA feature(s) to Shipped Regression!";
+        return new StagePromotionResult(promoted.size(), "shipped", promoted, msg);
+    }
+
+    public StagePromotionResult promoteAllInStage(String fromStage, String toStage) throws IOException {
+        String src = normalizeStageKey(fromStage);
+        String dst = normalizeStageKey(toStage);
+        List<String> promoted = new ArrayList<>();
+        for (FeatureSummary feature : scanFeatures()) {
+            List<ScenarioEntry> entries = parseScenarioEntries(feature.content());
+            if (!entries.isEmpty() && entries.stream().anyMatch(e -> src.equals(classifyTagsToStage(e.tags())))) {
+                updateFeatureStage(feature.relativePath(), dst);
+                promoted.add(feature.relativePath());
+            }
+        }
+        String msg = promoted.isEmpty()
+                ? "No features found in " + stageDisplayName(src) + "."
+                : "Promoted " + promoted.size() + " feature(s) to " + stageDisplayName(dst) + "!";
+        return new StagePromotionResult(promoted.size(), dst, promoted, msg);
+    }
+
+    private static String normalizeStageKey(String raw) {
+        String low = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        return switch (low) {
+            case "in_dev", "in-dev", "backlog", "stage:in_dev_backlog" -> "in_dev";
+            case "ready_in_qa", "ready-in-qa", "qa", "stage:ready_in_qa" -> "ready_in_qa";
+            case "self_healing", "self-healing", "healing", "stage:self_healing_demo" -> "self_healing";
+            case "shipped", "shipped_regression", "regression", "stage:shipped_regression" -> "shipped";
+            default -> throw new IllegalArgumentException("Unknown lifecycle stage: " + raw);
+        };
+    }
+
+    private static String stageDisplayName(String key) {
+        return switch (key) {
+            case "in_dev" -> "Backlog / In Dev";
+            case "ready_in_qa" -> "Ready in QA";
+            case "self_healing" -> "Self-Healing";
+            default -> "Shipped Regression";
+        };
+    }
+
+    private static String stageTagFor(String key) {
+        return switch (key) {
+            case "in_dev" -> "@pending @stage:In_Dev_Backlog";
+            case "ready_in_qa" -> "@stage:Ready_in_QA";
+            case "self_healing" -> "@self-healing @stage:Self_Healing_Demo";
+            default -> "@stage:Shipped_Regression";
+        };
+    }
+
+    private static String rewriteFeatureStageTags(String content, String targetStage) {
+        String targetTag = stageTagFor(targetStage);
+        String[] lines = content.split("\n", -1);
+        List<String> out = new ArrayList<>();
+        boolean insertedAtFeature = false;
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("@")) {
+                String[] tokens = trimmed.split("\\s+");
+                List<String> kept = new ArrayList<>();
+                for (String tok : tokens) {
+                    String low = tok.toLowerCase(Locale.ROOT);
+                    if (low.startsWith("@stage:") || low.equals("@pending") || low.equals("@wip")) {
+                        continue;
+                    }
+                    if (!"self_healing".equals(targetStage) && low.equals("@self-healing")) {
+                        continue;
+                    }
+                    kept.add(tok);
+                }
+                if (!insertedAtFeature) {
+                    kept.add(targetTag);
+                    insertedAtFeature = true;
+                }
+                if (!kept.isEmpty()) {
+                    String indent = line.substring(0, line.indexOf('@'));
+                    out.add(indent + String.join(" ", kept));
+                }
+                continue;
+            }
+            if (trimmed.startsWith("Feature:") && !insertedAtFeature) {
+                out.add(targetTag);
+                insertedAtFeature = true;
+            }
+            out.add(line);
+        }
+        String joined = String.join("\n", out);
+        return joined.endsWith("\n") ? joined : joined + "\n";
+    }
+
     private static String classifyTagsToStage(List<String> tags) {
         boolean hasExplicitPending = false;
         boolean hasInDevStage = false;
-        boolean isReady = false;
+        boolean hasShippedStage = false;
+        boolean hasExplicitReady = false;
+        boolean hasImplicitReady = false;
         boolean isHealing = false;
         for (String tag : tags) {
             String lower = tag.toLowerCase(Locale.ROOT);
@@ -308,25 +476,28 @@ public final class WorkspaceScanner {
                 hasExplicitPending = true;
             } else if (lower.contains("in_dev") || lower.contains("in dev")) {
                 hasInDevStage = true;
+            } else if (lower.contains("shipped_regression") || lower.contains("shipped regression")) {
+                hasShippedStage = true;
             } else if (lower.equals("@self-healing") || lower.contains("self_healing")
                     || lower.contains("self healing")) {
                 isHealing = true;
-            } else if (lower.contains("ready_in_qa") || lower.contains("ready in qa")
-                    || lower.equals("@automated") || lower.startsWith("@story:")) {
-                isReady = true;
+            } else if (lower.contains("ready_in_qa") || lower.contains("ready in qa")) {
+                hasExplicitReady = true;
+            } else if (lower.equals("@automated") || lower.startsWith("@story:")) {
+                hasImplicitReady = true;
             }
         }
-        if (hasExplicitPending) {
+        if (hasExplicitPending || hasInDevStage) {
             return "in_dev";
+        }
+        if (hasShippedStage) {
+            return "shipped";
         }
         if (isHealing) {
             return "self_healing";
         }
-        if (isReady) {
+        if (hasExplicitReady || hasImplicitReady) {
             return "ready_in_qa";
-        }
-        if (hasInDevStage) {
-            return "in_dev";
         }
         return "shipped";
     }

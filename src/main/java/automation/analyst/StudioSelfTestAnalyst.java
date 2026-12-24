@@ -695,18 +695,21 @@ public final class StudioSelfTestAnalyst {
         }));
 
         tasks.add(new CheckTask("Codebase Wiring & Syntax", "Shell scripts syntax & portability (bash -n)", () -> {
-            List<String> scripts = List.of("start-analyst-app.sh", "setup-all-engines.sh");
+            List<String> scripts = List.of("start-analyst-app.sh", "start-test-editor.sh", "setup-all-engines.sh");
             List<String> issues = new ArrayList<>();
             int checked = 0;
+            boolean hasBash = OsCommandResolver.isBinaryOnPath("bash");
             for (String s : scripts) {
                 Path p = projectRoot.resolve(s);
                 if (!Files.isRegularFile(p)) {
                     continue;
                 }
                 checked++;
-                ProcessOutcome res = runAuditProcess(List.of("bash", "-n", p.toString()), 10);
-                if (res.exitCode() != 0) {
-                    issues.add(s + " syntax error");
+                if (hasBash) {
+                    ProcessOutcome res = runAuditProcess(List.of("bash", "-n", p.toString()), 10);
+                    if (res.exitCode() != 0) {
+                        issues.add(s + " syntax error");
+                    }
                 }
                 String src = Files.readString(p, StandardCharsets.UTF_8);
                 if (!src.contains("BASH_SOURCE[0]")) {
@@ -719,7 +722,9 @@ public final class StudioSelfTestAnalyst {
             if (!issues.isEmpty()) {
                 return CheckOutcome.fail(String.join("; ", issues));
             }
-            return CheckOutcome.pass("All " + checked + " shell scripts passed `bash -n` and repo-root guards.");
+            return CheckOutcome.pass(hasBash
+                    ? "All " + checked + " shell scripts passed `bash -n` and repo-root guards."
+                    : "Verified " + checked + " launcher scripts (native Windows — bash -n skipped).");
         }));
 
         // === DEEP SUITE 2: SECURITY & HARDENING AUDIT ===
@@ -1000,13 +1005,7 @@ public final class StudioSelfTestAnalyst {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.directory(projectRoot.toFile());
         pb.redirectErrorStream(true);
-        java.util.Map<String, String> env = pb.environment();
-        String curPath = env.getOrDefault("PATH", "");
-        env.put("PATH", "/opt/homebrew/opt/openjdk/bin:/opt/homebrew/bin:/usr/local/bin:" + curPath);
-        if (Files.isDirectory(Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home"))
-                && env.getOrDefault("JAVA_HOME", "").isBlank()) {
-            env.put("JAVA_HOME", "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home");
-        }
+        OsCommandResolver.enrichProcessEnvironment(pb.environment());
         Process proc = pb.start();
         StringBuilder out = new StringBuilder();
         Thread drainer = new Thread(() -> {
@@ -1036,42 +1035,16 @@ public final class StudioSelfTestAnalyst {
     }
 
     private String resolveMavenBinary() {
-        String mvn = resolveToolBinary("mvn");
-        if (!mvn.isEmpty()) {
-            return mvn;
-        }
-        Path mvnw = projectRoot.resolve("mvnw");
-        return Files.isExecutable(mvnw) ? mvnw.toString() : "";
+        String mvn = OsCommandResolver.resolveMavenExecutable(projectRoot);
+        return mvn == null ? "" : mvn;
     }
 
     private static String resolveJavaBinary() {
-        Path brewJava = Path.of("/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home/bin/java");
-        if (Files.isExecutable(brewJava)) {
-            return brewJava.toString();
-        }
-        return Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        return OsCommandResolver.resolveJavaBinary();
     }
 
     private static String resolveToolBinary(String name) {
-        List<String> dirs = List.of("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin");
-        for (String d : dirs) {
-            Path p = Path.of(d, name);
-            if (Files.isExecutable(p)) {
-                return p.toString();
-            }
-        }
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv != null) {
-            for (String d : pathEnv.split(java.io.File.pathSeparator)) {
-                if (!d.isBlank()) {
-                    Path p = Path.of(d, name);
-                    if (Files.isExecutable(p)) {
-                        return p.toString();
-                    }
-                }
-            }
-        }
-        return "";
+        return OsCommandResolver.resolveBinaryOnPath(name);
     }
 
     private static String firstNonBlankLine(String text) {

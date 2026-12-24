@@ -109,4 +109,32 @@ class RuntimeAutoscalerTest {
         assertTrue(surgeTrigger.isPresent());
         assertEquals(2, surgeTrigger.get().newAnalystNumber());
     }
+
+    @Test
+    void hardwareAwareCapacityScalesWithCpuCoresAndRam() {
+        var smallLaptop = RuntimeAutoscaler.calculateHardwareCapacity(4, 8);
+        assertEquals(2, smallLaptop.maxLocalAnalysts());
+        assertEquals(12, smallLaptop.maxCloudAnalysts());
+
+        var midLaptop = RuntimeAutoscaler.calculateHardwareCapacity(8, 16);
+        assertEquals(5, midLaptop.maxLocalAnalysts());
+        assertEquals(4, midLaptop.recommendedLocalMax());
+
+        var macMini12c24g = RuntimeAutoscaler.calculateHardwareCapacity(12, 24);
+        assertEquals(8, macMini12c24g.maxLocalAnalysts());
+        assertEquals(6, macMini12c24g.recommendedLocalMax());
+
+        var workstation = RuntimeAutoscaler.calculateHardwareCapacity(20, 64);
+        assertEquals(12, workstation.maxLocalAnalysts());
+
+        var detected = RuntimeAutoscaler.detectHardwareCapacity();
+        assertTrue(detected.cpuCores() >= 1);
+        assertTrue(detected.maxLocalAnalysts() >= 2 && detected.maxLocalAnalysts() <= 12);
+
+        // Autoscaler can now clone past 4 when maxAnalysts allows it on capable hardware
+        Optional<CloneTrigger> clone6 = RuntimeAutoscaler.evaluate(new RuntimeMetrics(
+                20L, 8L, 5, 8, 10, 50, 12, 12, false));
+        assertTrue(clone6.isPresent());
+        assertEquals(6, clone6.get().newAnalystNumber());
+    }
 }
