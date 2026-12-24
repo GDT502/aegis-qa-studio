@@ -5236,8 +5236,21 @@ async function executeWorkspaceReset(action) {
             if ($("steps-gen-card")) { $("steps-gen-card").classList.add("hidden"); }
             if ($("analysis-output")) { $("analysis-output").classList.add("hidden"); }
             if ($("analysis-empty")) { $("analysis-empty").classList.remove("hidden"); }
+            latestBacklogItems = [];
+            if ($("backlog-input")) { $("backlog-input").value = ""; }
+            if ($("backlog-status")) { $("backlog-status").textContent = ""; }
+            if ($("backlog-results-container")) { $("backlog-results-container").innerHTML = ""; }
+            if ($("save-all-backlog-btn")) { $("save-all-backlog-btn").classList.add("hidden"); }
+            if ($("story-import-validation")) { $("story-import-validation").classList.add("hidden"); }
+            if ($("import-stories-table-wrap")) { $("import-stories-table-wrap").innerHTML = ""; }
+            if ($("import-checks-list")) { $("import-checks-list").innerHTML = ""; }
         }
+        await loadWorkspace();
+        await loadInsights();
         await refreshAllReportingViews();
+        if (window.SerenityTestDataGraph) {
+            window.SerenityTestDataGraph.refresh();
+        }
         showToast(res.message);
     } catch (err) {
         showToast("Reset failed: " + err.message, true);

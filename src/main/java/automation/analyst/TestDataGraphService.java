@@ -43,10 +43,12 @@ public final class TestDataGraphService {
     private final Path projectRoot;
     private final WorkspaceScanner scanner;
     private volatile DataGraphResponse latestGraph;
+    private volatile boolean cleared;
 
     public TestDataGraphService(Path projectRoot) {
         this.projectRoot = projectRoot.toAbsolutePath().normalize();
         this.scanner = new WorkspaceScanner(this.projectRoot);
+        this.cleared = Files.isRegularFile(this.projectRoot.resolve(".analyst-data/.testdata-cleared"));
     }
 
     public record DataNode(
@@ -81,6 +83,55 @@ public final class TestDataGraphService {
             List<String> savedFixtures) {
     }
 
+    public boolean isCleared() {
+        return cleared || Files.isRegularFile(projectRoot.resolve(".analyst-data/.testdata-cleared"));
+    }
+
+    public DataGraphResponse emptyGraph() {
+        return new DataGraphResponse(
+                "EMPTY",
+                "none",
+                0L,
+                "",
+                false,
+                0,
+                0,
+                List.of(),
+                List.of(),
+                "",
+                "",
+                listSavedFixtures()
+        );
+    }
+
+    public void clearGraph() {
+        this.cleared = true;
+        this.latestGraph = null;
+        try {
+            Path marker = projectRoot.resolve(".analyst-data/.testdata-cleared");
+            Files.createDirectories(marker.getParent());
+            Files.writeString(marker, Instant.now().toString(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            // Best effort
+        }
+    }
+
+    public void resetClearedFlag() {
+        this.cleared = false;
+        try {
+            Files.deleteIfExists(projectRoot.resolve(".analyst-data/.testdata-cleared"));
+        } catch (IOException ignored) {
+            // Best effort
+        }
+    }
+
+    public DataGraphResponse currentGraph() {
+        if (isCleared()) {
+            return emptyGraph();
+        }
+        return currentOrGenerate();
+    }
+
     public DataGraphResponse currentOrGenerate() {
         if (latestGraph == null) {
             return generate("ecommerce", 3, true, "");
@@ -89,6 +140,7 @@ public final class TestDataGraphService {
     }
 
     public DataGraphResponse generate(String rawDomain, int rawCount, boolean includeFuzz, String customPrompt) {
+        resetClearedFlag();
         String domain = normalizeDomain(rawDomain);
         int count = Math.max(1, Math.min(6, rawCount <= 0 ? 3 : rawCount));
         long seed = System.currentTimeMillis() % 100_000L;

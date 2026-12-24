@@ -132,7 +132,7 @@ public final class WorkspaceResetService {
             }
         }
 
-        int artifacts = clearRunArtifacts();
+        int artifacts = clearRunArtifacts(false);
         ResetStatus updated = inspectStatus();
         return new ResetResult(
                 "generated-only",
@@ -142,7 +142,8 @@ public final class WorkspaceResetService {
                 0,
                 backedUp,
                 "Flushed " + removedFeatures + " generated feature(s), " + removedSteps
-                        + " custom step file(s), and " + artifacts + " run artifact(s). Core starter suite preserved.",
+                        + " custom step file(s), Test Data Graph, Insights, Quality Gates & "
+                        + artifacts + " artifact(s). Core starter suite preserved.",
                 updated
         );
     }
@@ -168,7 +169,7 @@ public final class WorkspaceResetService {
             }
         }
 
-        int artifacts = clearRunArtifacts();
+        int artifacts = clearRunArtifacts(true);
         ResetStatus updated = inspectStatus();
         return new ResetResult(
                 "clean-slate",
@@ -178,8 +179,8 @@ public final class WorkspaceResetService {
                 0,
                 backedUp,
                 "Clean-slate reset complete: removed " + removedFeatures + " feature(s), " + removedSteps
-                        + " step definition file(s), and " + artifacts
-                        + " run artifact(s). Backup saved in target/aegis-reset-backup.",
+                        + " step file(s), Test Data Graph, Insights, Quality Gates & " + artifacts
+                        + " artifact(s). Backup saved in target/aegis-reset-backup.",
                 updated
         );
     }
@@ -203,6 +204,13 @@ public final class WorkspaceResetService {
         if (Files.isDirectory(backupSteps)) {
             restored += copyTree(backupSteps, targetSteps);
         }
+
+        Path backupTestData = backupRoot.resolve("testdata");
+        Path targetTestData = projectRoot.resolve("src/test/resources/testdata");
+        if (Files.isDirectory(backupTestData)) {
+            restored += copyTree(backupTestData, targetTestData);
+        }
+        Files.deleteIfExists(projectRoot.resolve(".analyst-data/.testdata-cleared"));
 
         ResetStatus updated = inspectStatus();
         return new ResetResult(
@@ -232,6 +240,10 @@ public final class WorkspaceResetService {
 
         int fCount = Files.isDirectory(featuresDir) ? copyTree(featuresDir, backupRoot.resolve("features")) : 0;
         int sCount = Files.isDirectory(stepsDir) ? copyTree(stepsDir, backupRoot.resolve("stepdefinitions")) : 0;
+        Path testDataDir = projectRoot.resolve("src/test/resources/testdata");
+        if (Files.isDirectory(testDataDir)) {
+            copyTree(testDataDir, backupRoot.resolve("testdata"));
+        }
 
         BackupMeta meta = new BackupMeta(Instant.now().toString(), reason, fCount, sCount);
         Files.writeString(backupRoot.resolve("backup-meta.json"), GSON.toJson(meta), StandardCharsets.UTF_8);
@@ -250,22 +262,40 @@ public final class WorkspaceResetService {
         }
     }
 
-    private int clearRunArtifacts() {
+    private int clearRunArtifacts(boolean includeVisualBaselines) {
         int cleared = 0;
-        List<Path> dirsToWipe = List.of(
+        List<Path> dirsToWipe = new java.util.ArrayList<>(List.of(
                 projectRoot.resolve("target/site/serenity"),
                 projectRoot.resolve("target/aegis-generated"),
                 projectRoot.resolve("target/universal-reports"),
-                projectRoot.resolve("cypress/screenshots")
-        );
+                projectRoot.resolve("cypress/screenshots"),
+                projectRoot.resolve(".analyst-data/visual-latest")
+        ));
+        if (includeVisualBaselines) {
+            dirsToWipe.add(projectRoot.resolve(".analyst-data/visual-baselines"));
+        }
         for (Path dir : dirsToWipe) {
             if (Files.exists(dir)) {
                 cleared += deleteTree(dir);
             }
         }
+        // Clear saved synthetic test data JSON fixtures so Test Data Graph starts fresh
+        Path testDataDir = projectRoot.resolve("src/test/resources/testdata");
+        for (Path td : listFilesWithSuffix(testDataDir, ".json")) {
+            try {
+                if (Files.deleteIfExists(td)) {
+                    cleared++;
+                }
+            } catch (IOException ignored) {
+                // Best effort
+            }
+        }
         List<Path> filesToDelete = List.of(
                 projectRoot.resolve("target/healing-report.json"),
-                projectRoot.resolve("target/run-history.json")
+                projectRoot.resolve("target/run-history.json"),
+                projectRoot.resolve("target/quality-a11y-report.json"),
+                projectRoot.resolve("target/quality-visual-report.json"),
+                projectRoot.resolve(".analyst-data/run-history.json")
         );
         for (Path f : filesToDelete) {
             try {
@@ -275,6 +305,13 @@ public final class WorkspaceResetService {
             } catch (IOException ignored) {
                 // Best effort
             }
+        }
+        try {
+            Path marker = projectRoot.resolve(".analyst-data/.testdata-cleared");
+            Files.createDirectories(marker.getParent());
+            Files.writeString(marker, Instant.now().toString(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            // Best effort
         }
         return cleared;
     }

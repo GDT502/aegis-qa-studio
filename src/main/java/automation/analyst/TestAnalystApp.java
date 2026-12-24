@@ -365,9 +365,21 @@ public final class TestAnalystApp {
             WorkspaceResetRequest req = readJson(exchange, WorkspaceResetRequest.class);
             String action = req == null || req.action() == null ? "" : req.action().trim().toLowerCase(Locale.ROOT);
             ResetResult result = switch (action) {
-                case "generated-only" -> resetService.flushGeneratedOnly();
-                case "clean-slate" -> resetService.fullCleanSlateReset();
-                case "restore" -> resetService.restoreLastBackup();
+                case "generated-only" -> {
+                    ResetResult r = resetService.flushGeneratedOnly();
+                    testDataGraphService.clearGraph();
+                    yield r;
+                }
+                case "clean-slate" -> {
+                    ResetResult r = resetService.fullCleanSlateReset();
+                    testDataGraphService.clearGraph();
+                    yield r;
+                }
+                case "restore" -> {
+                    ResetResult r = resetService.restoreLastBackup();
+                    testDataGraphService.resetClearedFlag();
+                    yield r;
+                }
                 default -> throw new IllegalArgumentException(
                         "Unsupported reset action '" + action + "'. Use generated-only, clean-slate, or restore.");
             };
@@ -1079,7 +1091,7 @@ public final class TestAnalystApp {
         if (!requireMethod(exchange, "GET")) {
             return;
         }
-        sendJson(exchange, 200, testDataGraphService.currentOrGenerate());
+        sendJson(exchange, 200, testDataGraphService.currentGraph());
     }
 
     private void handleTestDataGenerate(HttpExchange exchange) throws IOException {

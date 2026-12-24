@@ -176,6 +176,21 @@
         const lineage = computeLineage(state.selectedId);
         const hasFocus = !!state.selectedId;
 
+        if (!state.graph.nodes || !state.graph.nodes.length) {
+            state.selectedId = null;
+            layer.innerHTML = `
+                <div class="empty-state" style="position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:32px; text-align:center;">
+                    <strong style="font-size:15px;">Test Data Graph is Empty (Ready for Fresh Workspace)</strong>
+                    <span class="feature-meta" style="max-width:460px;">Choose a domain and record count above, then click <strong>Generate Fresh Test Data</strong> to synthesize new Upstream &rarr; Synthetic Data &rarr; Downstream lineage nodes.</span>
+                </div>
+            `;
+            if ($("td-edges-svg")) { $("td-edges-svg").innerHTML = ""; }
+            if ($("td-inspector-body")) {
+                $("td-inspector-body").innerHTML = `<div class="empty-state">No data graph generated yet. Click <strong>Generate Fresh Test Data</strong> to begin.</div>`;
+            }
+            return;
+        }
+
         layer.innerHTML = `
             <div class="neo-tier-banner" style="left:45px; color:#38bdf8;">&larr; Upstream Sources</div>
             <div class="neo-tier-banner" style="left:450px; color:#818cf8;">Synthetic Test Data Entities</div>

@@ -355,6 +355,10 @@ public final class StudioSelfTestAnalyst {
 
         tasks.add(new CheckTask(
                 "Analysts & Autoscaling", "Synthetic Test Data Graph & lineage generation", () -> {
+            if (testDataGraphService.isCleared()) {
+                return CheckOutcome.warn(
+                        "Clean-slate Test Data Graph (0 nodes) — ready to generate fresh data.");
+            }
             DataGraphResponse graph = testDataGraphService.currentOrGenerate();
             boolean hasUp = graph.nodes().stream().anyMatch(n -> "UPSTREAM".equals(n.tier()));
             boolean hasData = graph.nodes().stream().anyMatch(n -> "DATA".equals(n.tier()));
