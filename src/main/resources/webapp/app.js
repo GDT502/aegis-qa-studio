@@ -70,6 +70,8 @@ let selfTestEventSource = null;
 let recorderPollTimer = null;
 let ciPackCache = null;
 let activeCiArtifactId = "github_actions";
+let pendingAutoPromoteHealingAfterRun = false;
+let pendingAutoPromoteFeaturePath = "";
 let webhookConfigCache = null;
 let notificationBundleCache = null;
 let activeWebhookPreviewTab = "github";
@@ -421,11 +423,28 @@ function updateHeaderAndMetrics(data) {
     }
     const allHeals = data.healingEvents || [];
     const pendingHeals = allHeals.filter(e => !e.patched).length;
+    const fixedHeals = allHeals.length - pendingHeals;
     $("metric-healing").textContent = pendingHeals;
     const healBadge = $("nav-badge-healing");
     if (healBadge) {
-        healBadge.textContent = pendingHeals;
+        healBadge.textContent = `${pendingHeals} loc`;
+        healBadge.title = `${pendingHeals} broken locator(s) pending fix (one scenario can contain multiple broken locators)`;
         healBadge.classList.toggle("hidden", pendingHeals === 0);
+    }
+    const healCountPill = $("healing-locator-count-badge");
+    if (healCountPill) {
+        if (allHeals.length === 0) {
+            healCountPill.textContent = "0 broken locators";
+            healCountPill.className = "pill pill-green";
+        } else if (pendingHeals === 0) {
+            healCountPill.textContent = `All ${fixedHeals} locator(s) fixed — re-run to verify`;
+            healCountPill.className = "pill pill-green";
+        } else {
+            healCountPill.textContent = fixedHeals > 0
+                ? `${pendingHeals} broken locator(s) • ${fixedHeals} fixed`
+                : `${pendingHeals} broken locator(s) to fix`;
+            healCountPill.className = "pill pill-amber";
+        }
     }
 
     $("link-interactive-report").classList.toggle("hidden", !run.interactiveReportAvailable);
@@ -456,9 +475,12 @@ async function moveFeatureToStage(relPath, targetStage) {
     }
 }
 
-async function promotePassedQaStage() {
+async function promotePassedQaStage(fromStage = "") {
     try {
-        const res = await fetchJson("/api/stages/promote-passed", { method: "POST", body: "{}" });
+        const res = await fetchJson("/api/stages/promote-passed", {
+            method: "POST",
+            body: JSON.stringify(fromStage ? { fromStage } : {})
+        });
         showToast(res.message);
         if (res.promotedCount > 0) {
             selectedBpfStageKey = "shipped";
@@ -505,8 +527,8 @@ function renderCoverageExplorer(data) {
                     <select class="compact-input cov-stage-select" title="Move feature across Release Lifecycle Stages" style="font-size:11.5px; padding:4px 8px;">
                         <option value="in_dev" ${curStage === "in_dev" ? "selected" : ""}>1. Backlog / In Dev</option>
                         <option value="ready_in_qa" ${curStage === "ready_in_qa" ? "selected" : ""}>2. Ready in QA</option>
-                        <option value="shipped" ${curStage === "shipped" ? "selected" : ""}>3. Shipped Regression</option>
-                        <option value="self_healing" ${curStage === "self_healing" ? "selected" : ""}>4. Self-Healing</option>
+                        <option value="self_healing" ${curStage === "self_healing" ? "selected" : ""}>3. Self-Healing</option>
+                        <option value="shipped" ${curStage === "shipped" ? "selected" : ""}>4. Shipped Regression</option>
                     </select>
                     <button type="button" class="btn btn-secondary btn-sm cov-lock-btn" data-path="${escapeHtml(fullPath)}">
                         ${isLocked ? "Unlock" : "Lock"}
@@ -614,14 +636,15 @@ function renderSprintStageBoard(stages, runStatus) {
 
         const iconText = hasFails ? "!" : (allPassed ? "✓" : String(idx + 1));
         const label = shortStageLabel(stage, idx);
-        btn.title = `${label} — ${stage.totalScenarios} scenario(s). Click to inspect or filter.`;
+        const testWord = stage.totalScenarios === 1 ? "test" : "tests";
+        btn.title = `${label} — ${stage.totalScenarios} ${testWord}. Click to inspect or filter.`;
         btn.innerHTML = `
             <span class="bpf-step-main">
                 <span class="bpf-dot">${iconText}</span>
                 <span class="bpf-stage-name">${escapeHtml(label)}</span>
             </span>
             <span class="bpf-stage-meta">
-                <span class="bpf-count">${stage.totalScenarios}</span>
+                <span class="bpf-count">${stage.totalScenarios} ${testWord}</span>
                 ${hasFails ? `<span class="bpf-fail-tag">${stage.latestFailed} fail</span>` : ""}
             </span>
         `;
@@ -660,8 +683,21 @@ function renderBpfStageFlyout(runStatus) {
     let promoteBtnHtml = "";
     if (stage.key === "in_dev" && stage.totalScenarios > 0) {
         promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Promote All to Ready in QA &rarr;</button>`;
-    } else if (stage.key === "ready_in_qa" && stage.totalScenarios > 0) {
-        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Promote Passed to Shipped &rarr;</button>`;
+    } else if ((stage.key === "ready_in_qa" || stage.key === "self_healing") && stage.totalScenarios > 0) {
+        const promoCount = Number(stage.promotableCount || 0);
+        const needsRerun = Boolean(stage.rerunRequired);
+        const canPromote = promoCount > 0;
+        const promoLabel = canPromote
+            ? `Promote ${promoCount} Passed to Shipped &rarr;`
+            : (needsRerun
+                ? (stage.key === "self_healing" ? "Fix &amp; Re-run to Promote" : "Re-run Stage to Verify Fix")
+                : "Promote Passed to Shipped &rarr;");
+        const promoTitle = canPromote
+            ? "Promote verified green scenarios to Stage 4: Shipped Regression"
+            : (needsRerun
+                ? "Apply all self-healing fixes in Triage & Healing, then re-run this stage cleanly before promoting"
+                : "Run this stage and confirm scenarios pass before promoting to Shipped Regression");
+        promoteBtnHtml = `<button type="button" class="btn ${canPromote ? "btn-success" : "btn-secondary"} btn-sm" id="bpf-promote-next-btn" ${canPromote ? "" : "disabled"} title="${escapeHtml(promoTitle)}">${promoLabel}</button>`;
     }
 
     flyout.innerHTML = `
@@ -685,7 +721,7 @@ function renderBpfStageFlyout(runStatus) {
             if (stage.key === "in_dev") {
                 promoteAllFromStage("in_dev", "ready_in_qa");
             } else {
-                promotePassedQaStage();
+                promotePassedQaStage(stage.key);
             }
         });
     }
@@ -868,13 +904,15 @@ async function handlePreviewLocatorFix(evt) {
                         healedLocator: evt.healedLocator
                     })
                 });
-                showToast(res.message + " Re-running @self_healing verification...");
+                showToast(res.message + " Re-running Self-Healing verification...");
                 panel.classList.add("hidden");
                 await loadWorkspace();
                 if ($("run-tags")) {
-                    $("run-tags").value = "@self_healing";
+                    $("run-tags").value = "(@self_healing or @self-healing or @stage:Self_Healing_Demo) and not @stage:Shipped_Regression";
                 }
-                switchTab("tab-runner");
+                pendingAutoPromoteHealingAfterRun = true;
+                pendingAutoPromoteFeaturePath = (res && res.relativePath) || (preview && preview.relativePath) || "";
+                switchTab("runner");
                 await handleStartRun();
             } catch (err) {
                 showToast("Could not apply patch & re-run: " + err.message, true);
@@ -1239,7 +1277,9 @@ async function handleSaveSteps() {
 }
 
 async function handleStartRun(event) {
-    event.preventDefault();
+    if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+    }
     const engine = $("run-engine-select") ? $("run-engine-select").value : "java-bdd";
     const specFile = $("run-poly-spec-select") ? $("run-poly-spec-select").value : "";
     try {
@@ -1259,7 +1299,8 @@ async function handleStartRun(event) {
                 viewport: $("run-viewport") ? $("run-viewport").value : "desktop",
                 webhookUrl: $("run-webhook-url") ? $("run-webhook-url").value.trim() : "",
                 engine,
-                specFile
+                specFile,
+                retryShippedFlakes: $("run-retry-shipped") ? $("run-retry-shipped").checked : true
             })
         });
         renderRunStatus(status);
@@ -1327,6 +1368,38 @@ async function handleStopRun() {
 
 let runPollFailures = 0;
 
+async function maybeAutoPromoteVerifiedHealing(status) {
+    if (!pendingAutoPromoteHealingAfterRun) {
+        return;
+    }
+    const targetPath = pendingAutoPromoteFeaturePath || "";
+    pendingAutoPromoteHealingAfterRun = false;
+    pendingAutoPromoteFeaturePath = "";
+    if (!status || status.exitCode !== 0) {
+        return;
+    }
+    try {
+        const res = await fetchJson("/api/stages/promote-passed", {
+            method: "POST",
+            body: JSON.stringify({ fromStage: "self_healing", path: targetPath })
+        });
+        if (res.promotedCount > 0) {
+            selectedBpfStageKey = "self_healing";
+            await loadWorkspace();
+            const healStage = (cachedSprintStages || []).find(s => s.key === "self_healing");
+            const extraPromo = healStage ? Number(healStage.promotableCount || 0) : 0;
+            const extraNote = extraPromo > 0
+                ? ` (${extraPromo} other fixed test(s) ready to promote in Stage 3!)`
+                : "";
+            showToast(`Auto-promoted ${res.promotedCount} verified fix to 4. Shipped Regression!${extraNote}`);
+        } else if (res.message) {
+            showToast(res.message);
+        }
+    } catch {
+        // Non-blocking
+    }
+}
+
 function startPollingRun() {
     if (runPollTimer) {
         return;
@@ -1350,6 +1423,7 @@ function startPollingRun() {
                     lastRefreshedRunFinishedAt = status.finishedAt
                         || `${status.startedAt || ""}:${status.exitCode ?? ""}`;
                     await refreshAllReportingViews();
+                    await maybeAutoPromoteVerifiedHealing(status);
                 } else {
                     await maybeRefreshAfterRunComplete(status);
                 }
@@ -1565,7 +1639,7 @@ async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
     let reason = "";
     if (!currentlyQuarantined) {
         reason = window.prompt(
-            `Quarantine "${scenarioName}"?\nOptional reason (e.g. investigating checkout timing flake):`,
+            `Quarantine "${scenarioName}" for 7 days (auto-expires so flakes are never forgotten)?\nOptional reason:`,
             "Investigating intermittent failure"
         );
         if (reason === null) {
@@ -1579,13 +1653,14 @@ async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
             body: JSON.stringify({
                 scenarioName,
                 quarantined: !currentlyQuarantined,
-                reason
+                reason,
+                expiryDays: 7
             })
         });
         renderFailureDebugger(res.failures || [], (latestInsightsData && latestInsightsData.evidence) || []);
         renderHistoryInsights(res.history || {});
         showToast(!currentlyQuarantined
-            ? `Quarantined "${scenarioName}".`
+            ? `Quarantined "${scenarioName}" (7-day time-box — auto-expires if unfixed).`
             : `Released "${scenarioName}" from quarantine.`);
     } catch (err) {
         showToast(err.message, true);
@@ -1613,7 +1688,7 @@ async function handleRerunScenarios(scenarioNames, toastLabel) {
     }
 }
 
-function stabilityPillHtml(status, quarantined) {
+function stabilityPillHtml(status, quarantined, expired, daysRemaining) {
     const parts = [];
     if (status === "FLAKY") {
         parts.push(`<span class="pill pill-amber">FLAKY</span>`);
@@ -1625,7 +1700,12 @@ function stabilityPillHtml(status, quarantined) {
         parts.push(`<span class="pill pill-indigo">NEW FAILURE</span>`);
     }
     if (quarantined) {
-        parts.push(`<span class="pill pill-indigo">QUARANTINED</span>`);
+        if (expired) {
+            parts.push(`<span class="pill pill-red" title="7-day quarantine expired — now blocking releases as NO-GO">QUARANTINE EXPIRED</span>`);
+        } else {
+            const d = Number(daysRemaining || 7);
+            parts.push(`<span class="pill pill-indigo" title="Time-boxed quarantine — shows CONDITIONAL GO and auto-expires in ${d}d">QUARANTINED &bull; ${d}d left</span>`);
+        }
     }
     return parts.join(" ");
 }
@@ -1867,12 +1947,14 @@ function renderHistoryInsights(history) {
             return s.classification !== "STABLE" || Boolean(s.quarantined);
         });
 
+        const expQuarCount = Number(history.expiredQuarantineCount || 0);
         const summaryHtml = `
             <div class="flaky-summary-strip">
                 <span class="flaky-stat-chip"><strong>${stability.length}</strong> tracked</span>
                 <span class="flaky-stat-chip"><span class="pill pill-amber">${flakyCount}</span> flaky</span>
                 <span class="flaky-stat-chip"><span class="pill pill-red">${chronicCount}</span> chronic fail</span>
-                <span class="flaky-stat-chip"><span class="pill pill-indigo">${quarCount}</span> quarantined</span>
+                <span class="flaky-stat-chip"><span class="pill pill-indigo">${quarCount}</span> quarantined (7d)</span>
+                ${expQuarCount > 0 ? `<span class="flaky-stat-chip"><span class="pill pill-red">${expQuarCount}</span> expired (blocking)</span>` : ""}
             </div>
             <div class="flaky-filter-bar">
                 <button type="button" class="flaky-filter-btn ${activeFlakyFilter === "issues" ? "active" : ""}" data-filter="issues">Active Issues</button>
@@ -1902,7 +1984,7 @@ function renderHistoryInsights(history) {
                         <div class="flaky-row-main">
                             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                 <strong>${escapeHtml(s.scenarioName)}</strong>
-                                ${stabilityPillHtml(s.classification, s.quarantined)}
+                                ${stabilityPillHtml(s.classification, s.quarantined, s.quarantineExpired, s.quarantineDaysRemaining)}
                             </div>
                             <div class="flaky-row-meta">
                                 <span class="trend-dots" title="Recent runs (oldest → newest)">${dots || "—"}</span>
@@ -2314,7 +2396,7 @@ function initCommandPalette() {
         } },
         { label: "Run Full Acceptance Suite", sub: "Runner", run: () => triggerTagRun("") },
         { label: "Run @smoke Scenarios", sub: "Runner", run: () => triggerTagRun("@smoke") },
-        { label: "Run @self-healing Demo", sub: "Runner", run: () => triggerTagRun("@self-healing") },
+        { label: "Run Self-Healing Suite", sub: "Runner", run: () => triggerTagRun("(@self_healing or @self-healing or @stage:Self_Healing_Demo) and not @stage:Shipped_Regression") },
         { label: "Run @quality (WCAG + Visual) Gates", sub: "Quality", run: () => triggerTagRun("@quality") },
         { label: "Re-run Failed Scenarios Only", sub: "Runner", run: () => handleRerunFailed() },
         { label: "+ Clone Test Analyst Now (Mid-Run)", sub: "Autoscale", run: () => handleCloneAnalystNow() },
@@ -2528,6 +2610,7 @@ function connectRunSseStream() {
                     lastRefreshedRunFinishedAt = status.finishedAt
                         || `${status.startedAt || ""}:${status.exitCode ?? ""}`;
                     await refreshAllReportingViews();
+                    await maybeAutoPromoteVerifiedHealing(status);
                 } else if (!status.running) {
                     await maybeRefreshAfterRunComplete(status);
                 }

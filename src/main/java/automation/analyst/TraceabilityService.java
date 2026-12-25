@@ -475,19 +475,35 @@ public final class TraceabilityService {
     }
 
     private static String inferStage(List<String> tags) {
+        boolean isPending = false;
+        boolean isShipped = false;
+        boolean isHealing = false;
+        boolean isReady = false;
         for (String t : tags) {
             String low = t.toLowerCase(Locale.ROOT);
-            if ("@pending".equals(low) || "@wip".equals(low) || "@in-dev".equals(low)) {
-                return "Stage 1: In Dev / Backlog";
-            }
-            if ("@ready-for-qa".equals(low)) {
-                return "Stage 2: Ready in QA";
-            }
-            if ("@self-healing".equals(low)) {
-                return "Self-Healing Resilience";
+            if ("@pending".equals(low) || "@wip".equals(low) || low.contains("in_dev") || "@in-dev".equals(low)) {
+                isPending = true;
+            } else if (low.contains("shipped_regression") || low.contains("shipped regression")) {
+                isShipped = true;
+            } else if ("@self-healing".equals(low) || low.contains("self_healing")) {
+                isHealing = true;
+            } else if ("@ready-for-qa".equals(low) || low.contains("ready_in_qa")) {
+                isReady = true;
             }
         }
-        return "Stage 3: Shipped Regression";
+        if (isPending) {
+            return "Stage 1: In Dev / Backlog";
+        }
+        if (isShipped) {
+            return "Stage 4: Shipped Regression";
+        }
+        if (isHealing) {
+            return "Stage 3: Self-Healing";
+        }
+        if (isReady) {
+            return "Stage 2: Ready in QA";
+        }
+        return "Stage 4: Shipped Regression";
     }
 
     private static OutcomeSummary findOutcome(Map<String, OutcomeSummary> map, String scenario) {

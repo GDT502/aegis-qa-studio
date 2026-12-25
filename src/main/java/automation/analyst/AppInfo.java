@@ -198,11 +198,13 @@ public final class AppInfo {
                 ),
                 new RoadmapMilestone(
                         "v2701.1",
-                        "AI Failure Assistant & Visual Regression Diffing",
+                        "AI Failure Assistant, Smart Auto-Healing & Visual Diffing",
                         "UP_NEXT",
                         "Jan 2027 (Next)",
                         List.of(
                                 "Ask-Aegis AI root-cause chat & custom Java step body generator",
+                                "Confidence-gated Auto-Healing (>=90% auto-patch & re-verify), "
+                                        + "bulk locator grouping & 30% blast-radius circuit breaker",
                                 "Pixel-level visual regression baseline diffing with tolerance masks",
                                 "API Contract OpenAPI/Swagger drift alerts"
                         )

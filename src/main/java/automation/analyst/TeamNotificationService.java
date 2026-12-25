@@ -295,6 +295,7 @@ public final class TeamNotificationService {
                 ? new TestRunSummary(0, 0, 0, 0, 0, false, false, List.of(), "Java • BDD", "", "")
                 : snapshot.latestRun();
         int failed = run.failed() + run.broken();
+        RunHistoryStore.GateFailureSplit gateSplit = RunHistoryStore.evaluateGateFailures(run, history);
         int passed = run.passed();
         int pending = run.pending();
         int total = run.total();
@@ -309,9 +310,9 @@ public final class TeamNotificationService {
         String verdict;
         if (total == 0) {
             verdict = "NOT RUN";
-        } else if (failed > 0 || a11yCritical > 0 || visualDrifts > 0) {
+        } else if (gateSplit.blockingFailures() > 0 || a11yCritical > 0 || visualDrifts > 0) {
             verdict = "NO-GO";
-        } else if (healings > 0 || pending > 0) {
+        } else if (gateSplit.activeQuarantinedFailures() > 0 || healings > 0 || pending > 0) {
             verdict = "CONDITIONAL GO";
         } else {
             verdict = "GO";

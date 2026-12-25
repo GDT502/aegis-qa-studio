@@ -29,6 +29,7 @@ public final class StakeholderExporter {
             QualitySnapshot quality) {
         TestRunSummary run = snapshot.latestRun();
         int failures = run.failed() + run.broken();
+        RunHistoryStore.GateFailureSplit gateSplit = RunHistoryStore.evaluateGateFailures(run, history);
         int healings = snapshot.healingEvents() == null ? 0 : snapshot.healingEvents().size();
         int a11yCritical = quality == null ? 0
                 : quality.accessibilityReports().stream().mapToInt(A11yPageReport::criticalCount).sum();
@@ -39,9 +40,9 @@ public final class StakeholderExporter {
         String verdict;
         if (run.total() == 0) {
             verdict = "NOT RUN";
-        } else if (failures > 0 || a11yCritical > 0 || visualDrifts > 0) {
+        } else if (gateSplit.blockingFailures() > 0 || a11yCritical > 0 || visualDrifts > 0) {
             verdict = "NO-GO";
-        } else if (healings > 0 || run.pending() > 0) {
+        } else if (gateSplit.activeQuarantinedFailures() > 0 || healings > 0 || run.pending() > 0) {
             verdict = "CONDITIONAL GO";
         } else {
             verdict = "GO";

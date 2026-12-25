@@ -421,4 +421,87 @@ class FailureEvidenceAndFlakyTriageTest {
         assertTrue(Files.isRegularFile(realSentinel), "Real symlink target must remain untouched");
         assertEquals("IDLE", svc.status().verdict());
     }
+
+    @Test
+    void timeBoxedQuarantineGrantsConditionalGoUntil7DayExpiryBlocksAsNoGo(@TempDir Path tempDir) throws IOException {
+        RunHistoryStore store = new RunHistoryStore(tempDir);
+        store.recordRun(RunHistoryStore.createEntry(
+                "firefox", "@stage:Shipped_Regression", 2, 1, 1, 0, 10L, 1, 0, 0,
+                List.of("Intermittent Gateway Flake"),
+                Map.of("Stable Login", "SUCCESS", "Intermittent Gateway Flake", "FAILURE")));
+
+        TestRunSummary run = new TestRunSummary(
+                2, 1, 1, 0, 0, true, true,
+                List.of(
+                        new OutcomeSummary("Stable Login", "Auth", "SUCCESS", 100L, ""),
+                        new OutcomeSummary("Intermittent Gateway Flake", "Checkout", "FAILURE", 200L, "HTTP 503")
+                ), "Java • BDD", "http://localhost:8080", Instant.now().toString());
+        WorkspaceSnapshot snap = new WorkspaceSnapshot(
+                false, "Local", List.of(), List.of(), List.of(), List.of(), run, List.of());
+
+        // 1. Before quarantine -> hard NO-GO
+        assertEquals("NO-GO", StakeholderExporter.generate(snap, store.computeInsights(), null).verdict());
+
+        // 2. Active 7-day quarantine -> CONDITIONAL GO (does not block release, shows days remaining)
+        HistoryInsights activeQ = store.setQuarantined("Intermittent Gateway Flake", true, "Investigating 503", 7);
+        assertEquals(1, activeQ.quarantinedCount());
+        assertEquals(0, activeQ.expiredQuarantineCount());
+        assertEquals("CONDITIONAL GO", StakeholderExporter.generate(snap, activeQ, null).verdict());
+        TeamNotificationService notifier = new TeamNotificationService(tempDir);
+        assertEquals("CONDITIONAL GO",
+                notifier.buildContext(snap, activeQ, null, List.of()).verdict());
+
+        // 3. Simulate expired quarantine (>7 days old) -> reverts to hard NO-GO
+        Path qFile = tempDir.resolve(".analyst-data/quarantine.json");
+        String expiredJson = """
+                {
+                  "intermittent gateway flake": {
+                    "scenarioName": "Intermittent Gateway Flake",
+                    "reason": "Old unfixed flake",
+                    "quarantinedAt": "2026-12-01T00:00:00Z",
+                    "expiresAt": "2026-12-08T00:00:00Z"
+                  }
+                }
+                """;
+        Files.writeString(qFile, expiredJson, StandardCharsets.UTF_8);
+        HistoryInsights expiredInsights = store.computeInsights();
+        assertEquals(0, expiredInsights.quarantinedCount());
+        assertEquals(1, expiredInsights.expiredQuarantineCount());
+        assertEquals("NO-GO", StakeholderExporter.generate(snap, expiredInsights, null).verdict());
+        assertEquals("NO-GO", notifier.buildContext(snap, expiredInsights, null, List.of()).verdict());
+    }
+
+    @Test
+    void shippedFlakeGuardPromotesPassedOnRetryAndConfirmsDoubleFailure() {
+        UniversalReportImporter.ImportedReportSummary initial = new UniversalReportImporter.ImportedReportSummary(
+                Instant.now().toString(), "JUnit XML", "Java • BDD", 3, 1, 2, 0, 33, 3.0, "1/3",
+                List.of(
+                        new UniversalReportImporter.ImportedTestCase("Auth", "Stable Login", "PASSED", 1.0, ""),
+                        new UniversalReportImporter.ImportedTestCase("Shop", "Flaky Gateway", "FAILED", 1.0, "503"),
+                        new UniversalReportImporter.ImportedTestCase("Shop", "Real Bug", "FAILED", 1.0, "NPE")
+                ));
+        UniversalReportImporter.ImportedReportSummary retry = new UniversalReportImporter.ImportedReportSummary(
+                Instant.now().toString(), "JUnit XML", "Java • BDD", 2, 1, 1, 0, 50, 2.0, "1/2",
+                List.of(
+                        new UniversalReportImporter.ImportedTestCase("Shop", "Flaky Gateway", "PASSED", 1.0, ""),
+                        new UniversalReportImporter.ImportedTestCase("Shop", "Real Bug", "FAILED", 1.0, "NPE again")
+                ));
+
+        java.util.List<String> passedOnRetry = new java.util.ArrayList<>();
+        UniversalReportImporter.ImportedReportSummary reconciled =
+                TestRunManager.reconcileShippedRetryOutcomes(initial, retry, passedOnRetry);
+
+        assertEquals(3, reconciled.total());
+        assertEquals(2, reconciled.passed());
+        assertEquals(1, reconciled.failed());
+        assertEquals(List.of("Flaky Gateway"), passedOnRetry);
+        assertTrue(reconciled.cases().stream()
+                .anyMatch(c -> "Flaky Gateway".equals(c.name())
+                        && "PASSED".equals(c.status())
+                        && c.failureMessage().contains("FLAKY")));
+        assertTrue(reconciled.cases().stream()
+                .anyMatch(c -> "Real Bug".equals(c.name())
+                        && "FAILED".equals(c.status())
+                        && c.failureMessage().contains("Confirmed Regression")));
+    }
 }

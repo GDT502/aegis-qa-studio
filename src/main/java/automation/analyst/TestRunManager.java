@@ -186,7 +186,32 @@ public final class TestRunManager {
             String viewport,
             String webhookUrl,
             String engine,
-            String specFile) {
+            String specFile,
+            Boolean retryShippedFlakes) {
+
+        public boolean effectiveRetryShippedFlakes() {
+            return !Boolean.FALSE.equals(retryShippedFlakes);
+        }
+
+        public RunRequest(
+                String browser,
+                String tags,
+                String healingStrategy,
+                boolean headless,
+                boolean includePending,
+                boolean strictFeatures,
+                String analystMode,
+                boolean simulateSurge,
+                int autoCloneAfterSeconds,
+                int maxAnalysts,
+                String viewport,
+                String webhookUrl,
+                String engine,
+                String specFile) {
+            this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
+                    analystMode, simulateSurge, autoCloneAfterSeconds, maxAnalysts,
+                    viewport, webhookUrl, engine, specFile, Boolean.TRUE);
+        }
 
         public RunRequest(
                 String browser,
@@ -197,7 +222,7 @@ public final class TestRunManager {
                 boolean strictFeatures) {
             this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
                     "runtime-auto", false, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
-                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", "java-bdd", "");
+                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", "java-bdd", "", Boolean.TRUE);
         }
 
         public RunRequest(
@@ -211,7 +236,7 @@ public final class TestRunManager {
                 boolean simulateSurge) {
             this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
                     analystMode, simulateSurge, RuntimeAutoscaler.DEFAULT_SLA_SECONDS,
-                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", "java-bdd", "");
+                    RuntimeAutoscaler.DEFAULT_MAX_ANALYSTS, "desktop", "", "java-bdd", "", Boolean.TRUE);
         }
 
         public RunRequest(
@@ -227,7 +252,7 @@ public final class TestRunManager {
                 int maxAnalysts) {
             this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
                     analystMode, simulateSurge, autoCloneAfterSeconds, maxAnalysts,
-                    "desktop", "", "java-bdd", "");
+                    "desktop", "", "java-bdd", "", Boolean.TRUE);
         }
 
         public RunRequest(
@@ -245,7 +270,7 @@ public final class TestRunManager {
                 String webhookUrl) {
             this(browser, tags, healingStrategy, headless, includePending, strictFeatures,
                     analystMode, simulateSurge, autoCloneAfterSeconds, maxAnalysts,
-                    viewport, webhookUrl, "java-bdd", "");
+                    viewport, webhookUrl, "java-bdd", "", Boolean.TRUE);
         }
     }
 
@@ -1691,6 +1716,11 @@ public final class TestRunManager {
             FailureEvidenceStore evStore = new FailureEvidenceStore(projectRoot);
             if (!javaBatchReports.isEmpty()) {
                 ImportedReportSummary mergedJava = mergePolyglotSummaries("Java • BDD", javaBatchReports);
+                if (!stopRequested && !targetedRerun
+                        && (request == null || request.effectiveRetryShippedFlakes())
+                        && mergedJava != null && mergedJava.failed() > 0) {
+                    mergedJava = retryFailedShippedScenariosOnce(request, mergedJava, junitDir, evStore);
+                }
                 executedThisRun = UnifiedHtmlReportGenerator.publishPolyglotReport(
                         projectRoot, "java-bdd", "Java • BDD", activeBaseUrl, mergedJava);
             } else {
@@ -1732,6 +1762,202 @@ public final class TestRunManager {
             appendLog("[ELASTIC-RUNTIME] Orchestration error: " + e.getMessage());
             completeRun(-1);
         }
+    }
+
+    private ImportedReportSummary retryFailedShippedScenariosOnce(
+            RunRequest request,
+            ImportedReportSummary initialSummary,
+            Path junitDir,
+            FailureEvidenceStore evStore) {
+        if (initialSummary == null || initialSummary.cases() == null || activeClasspath.isBlank()) {
+            return initialSummary;
+        }
+        List<String> failedNames = new ArrayList<>();
+        for (ImportedTestCase tc : initialSummary.cases()) {
+            if (tc != null && "FAILED".equalsIgnoreCase(tc.status())) {
+                failedNames.add(tc.name());
+            }
+        }
+        List<String> shippedTargets = scanner.findShippedScenarioTargets(failedNames);
+        if (shippedTargets.isEmpty()) {
+            return initialSummary;
+        }
+        synchronized (this) {
+            phase = "Flake Guard: Retrying " + shippedTargets.size()
+                    + " failed Shipped Regression scenario(s) once...";
+            progressPercent = 84;
+        }
+        notifyListeners(true);
+        appendLog("[FLAKE-GUARD] Retrying " + shippedTargets.size()
+                + " failed Shipped Regression scenario(s) once to distinguish real regression vs. transient flake...");
+        scalingTimeline.add("[" + formatElapsedStamp() + "] Flake Guard retrying "
+                + shippedTargets.size() + " failed Shipped Regression test(s) once");
+
+        WorkBatch retryBatch = new WorkBatch(
+                "RETRY-SHIPPED",
+                "Flake Guard Retry (" + shippedTargets.size() + " Shipped)",
+                shippedTargets,
+                shippedTargets.size()
+        );
+        RunRequest retryReq = new RunRequest(
+                request == null ? "firefox" : request.browser(),
+                "",
+                request == null ? "heuristic-first" : request.healingStrategy(),
+                request == null || request.headless(),
+                false,
+                request != null && request.strictFeatures(),
+                "1", false, 30, 1,
+                request == null ? "desktop" : request.viewport(),
+                "", "java-bdd", "", Boolean.FALSE
+        );
+        Path retryHealPath = projectRoot.resolve("target/healing-report-retry-shipped.json");
+        Path retryXml = junitDir.resolve("java-bdd-retry-shipped.xml");
+        try {
+            Files.deleteIfExists(retryXml);
+            List<String> cmd = buildWorkerJvmCommand(retryReq, activeClasspath, retryBatch, retryHealPath);
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(projectRoot.toFile());
+            pb.redirectErrorStream(true);
+            OsCommandResolver.enrichProcessEnvironment(pb.environment());
+            Process proc = pb.start();
+            activeProcesses.add(proc);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    appendLog("[FLAKE-GUARD] " + line);
+                }
+            }
+            proc.waitFor();
+            activeProcesses.remove(proc);
+
+            if (!Files.isRegularFile(retryXml)) {
+                return initialSummary;
+            }
+            ImportedReportSummary retryReport = UniversalReportImporter.parseJunitXml(
+                    Files.readString(retryXml, StandardCharsets.UTF_8), "Java • BDD");
+            List<String> passedOnRetry = new ArrayList<>();
+            ImportedReportSummary reconciled = reconcileShippedRetryOutcomes(
+                    initialSummary, retryReport, passedOnRetry);
+
+            if (!passedOnRetry.isEmpty()) {
+                // Record the initial FAILURE flip in RunHistoryStore so Flaky Radar tracks the flip
+                Map<String, String> flipMap = new LinkedHashMap<>();
+                for (String name : passedOnRetry) {
+                    flipMap.put(name, "FAILURE");
+                    if (evStore != null) {
+                        evStore.deleteForScenario(name);
+                    }
+                    appendLog("[FLAKE-GUARD] PASSED ON RETRY (marked FLAKY on Stability Radar): " + name);
+                }
+                historyStore.recordRun(RunHistoryStore.createEntry(
+                        request == null ? "firefox" : request.browser(),
+                        "flake-guard-initial-attempt",
+                        passedOnRetry.size(), 0, passedOnRetry.size(), 0, 1L,
+                        1, 0, 0, passedOnRetry, flipMap));
+                scalingTimeline.add("[" + formatElapsedStamp() + "] Flake Guard: "
+                        + passedOnRetry.size() + " passed on retry (flagged FLAKY on Radar)");
+            }
+            int confirmed = reconciled.failed();
+            if (confirmed > 0) {
+                appendLog("[FLAKE-GUARD] CONFIRMED REGRESSION: " + confirmed
+                        + " scenario(s) failed twice in a row (NO-GO).");
+            }
+            return reconciled;
+        } catch (IOException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            appendLog("[FLAKE-GUARD] Retry error: " + ex.getMessage());
+            return initialSummary;
+        }
+    }
+
+    static ImportedReportSummary reconcileShippedRetryOutcomes(
+            ImportedReportSummary initialSummary,
+            ImportedReportSummary retrySummary,
+            List<String> passedOnRetryOut) {
+        if (initialSummary == null || retrySummary == null
+                || initialSummary.cases() == null || retrySummary.cases() == null) {
+            return initialSummary;
+        }
+        Map<String, ImportedTestCase> retryByNorm = new LinkedHashMap<>();
+        for (ImportedTestCase rtc : retrySummary.cases()) {
+            if (rtc != null && rtc.name() != null) {
+                retryByNorm.put(UnifiedHtmlReportGenerator.normalizeName(rtc.name()), rtc);
+            }
+        }
+        List<ImportedTestCase> updated = new ArrayList<>();
+        int passed = 0;
+        int failed = 0;
+        int skipped = 0;
+        double duration = 0.0;
+        for (ImportedTestCase tc : initialSummary.cases()) {
+            if (tc == null) {
+                continue;
+            }
+            ImportedTestCase next = tc;
+            if ("FAILED".equalsIgnoreCase(tc.status())) {
+                String norm = UnifiedHtmlReportGenerator.normalizeName(tc.name());
+                ImportedTestCase retried = retryByNorm.get(norm);
+                if (retried == null) {
+                    for (Map.Entry<String, ImportedTestCase> e : retryByNorm.entrySet()) {
+                        if (UnifiedHtmlReportGenerator.namesMatch(norm, e.getKey())) {
+                            retried = e.getValue();
+                            break;
+                        }
+                    }
+                }
+                if (retried != null) {
+                    if ("PASSED".equalsIgnoreCase(retried.status())) {
+                        next = new ImportedTestCase(
+                                tc.suite(),
+                                tc.name(),
+                                "PASSED",
+                                tc.durationSeconds() + retried.durationSeconds(),
+                                "[FLAKY — Passed on Retry 1/1]"
+                        );
+                        if (passedOnRetryOut != null) {
+                            passedOnRetryOut.add(tc.name());
+                        }
+                    } else {
+                        String msg = (retried.failureMessage() == null || retried.failureMessage().isBlank())
+                                ? tc.failureMessage() : retried.failureMessage();
+                        next = new ImportedTestCase(
+                                tc.suite(),
+                                tc.name(),
+                                "FAILED",
+                                tc.durationSeconds() + retried.durationSeconds(),
+                                "[Confirmed Regression — Failed 2/2] " + (msg == null ? "" : msg)
+                        );
+                    }
+                }
+            }
+            updated.add(next);
+            duration += next.durationSeconds();
+            if ("PASSED".equalsIgnoreCase(next.status())) {
+                passed++;
+            } else if ("FAILED".equalsIgnoreCase(next.status())) {
+                failed++;
+            } else {
+                skipped++;
+            }
+        }
+        int total = passed + failed + skipped;
+        int pct = total > 0 ? (int) Math.round((passed * 100.0) / total) : 0;
+        return new ImportedReportSummary(
+                initialSummary.importedAt(),
+                initialSummary.detectedFormat(),
+                initialSummary.sourceLabel(),
+                total,
+                passed,
+                failed,
+                skipped,
+                pct,
+                duration,
+                passed + "/" + total + " passed (" + pct + "%)",
+                updated
+        );
     }
 
     private void monitorAndAutoscale(RunRequest request) {

@@ -389,8 +389,26 @@ public final class AutonomousFeatureCompiler {
         if (filter.isBlank()) {
             return true;
         }
-        // Support simple tag expressions: "@smoke", "@smoke or @api", "not @pending", "@shopping and @smoke"
-        String[] orGroups = filter.split("\\s+or\\s+");
+        // Support simple & parenthesized tag expressions:
+        // "@smoke", "@smoke or @api", "(@self_healing or @self-healing) and not @stage:Shipped_Regression"
+        String coreFilter = filter;
+        int closeParen = filter.lastIndexOf(')');
+        if (filter.startsWith("(") && closeParen > 0 && closeParen < filter.length() - 1) {
+            String suffix = filter.substring(closeParen + 1).trim();
+            if (suffix.startsWith("and ")) {
+                String[] trailing = suffix.substring(4).trim().split("\\s+and\\s+");
+                for (String rawTerm : trailing) {
+                    String term = rawTerm.trim();
+                    if (term.startsWith("not ") && tags.contains(term.substring(4).trim())) {
+                        return false;
+                    } else if (term.startsWith("@") && !tags.contains(term)) {
+                        return false;
+                    }
+                }
+                coreFilter = filter.substring(1, closeParen).trim();
+            }
+        }
+        String[] orGroups = coreFilter.split("\\s+or\\s+");
         for (String group : orGroups) {
             boolean groupOk = true;
             String[] andTerms = group.trim().split("\\s+and\\s+");

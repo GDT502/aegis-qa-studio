@@ -1055,8 +1055,9 @@ public final class TestAnalystApp {
                 return;
             }
             boolean flag = Boolean.TRUE.equals(req.quarantined());
+            int days = req.expiryDays() == null ? RunHistoryStore.DEFAULT_QUARANTINE_DAYS : req.expiryDays();
             HistoryInsights updated = runManager.historyStore()
-                    .setQuarantined(req.scenarioName(), flag, req.reason());
+                    .setQuarantined(req.scenarioName(), flag, req.reason(), days);
             List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures(updated);
             sendJson(exchange, 200, Map.of(
                     "updated", true,
@@ -2723,7 +2724,22 @@ public final class TestAnalystApp {
         if (!requireMethod(exchange, "POST")) {
             return;
         }
-        var res = scanner.promotePassedQaToShipped(scanner.scanTestOutcomes());
+        String sourceStage = "";
+        String onlyPath = "";
+        try {
+            StageMoveRequest req = readJson(exchange, StageMoveRequest.class);
+            if (req != null) {
+                if (req.fromStage() != null && !req.fromStage().isBlank()) {
+                    sourceStage = req.fromStage().trim();
+                }
+                if (req.path() != null && !req.path().isBlank()) {
+                    onlyPath = req.path().trim();
+                }
+            }
+        } catch (JsonParseException ignored) {
+            // Empty body promotes all passing Ready-in-QA & Self-Healing features
+        }
+        var res = scanner.promotePassedToShipped(scanner.scanTestOutcomes(), sourceStage, onlyPath);
         sendJson(exchange, 200, Map.of(
                 "promotedCount", res.promotedCount(),
                 "targetStage", res.targetStage(),
@@ -2759,7 +2775,8 @@ public final class TestAnalystApp {
     private record PlaygroundTranslateRequest(String step) {
     }
 
-    private record QuarantineRequest(String scenarioName, Boolean quarantined, String reason) {
+    private record QuarantineRequest(
+            String scenarioName, Boolean quarantined, String reason, Integer expiryDays) {
     }
 
     private record RerunScenariosRequest(List<String> scenarioNames, String browser, String viewport) {

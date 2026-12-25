@@ -50,16 +50,27 @@ public final class ReleaseWallboardService {
         int score = 100;
         boolean blocker = false;
 
-        // 1. Functional Execution Gate
+        // 1. Functional Execution Gate (Quarantine-Aware: active 7d quarantine -> AMBER; expired/unquarantined -> RED)
         TestRunSummary run = workspace.latestRun();
         int failures = run.failed() + run.broken();
+        RunHistoryStore.GateFailureSplit gateSplit = RunHistoryStore.evaluateGateFailures(run, history);
         int passPct = run.total() > 0 ? (int) Math.round((run.passed() * 100.0) / run.total()) : 0;
-        if (failures > 0) {
+        if (gateSplit.blockingFailures() > 0) {
             blocker = true;
             score -= 35;
+            String expNote = gateSplit.expiredQuarantinedFailures() > 0
+                    ? " (" + gateSplit.expiredQuarantinedFailures() + " expired quarantine(s) blocking gate!)"
+                    : "";
             signals.add(new GateSignal(
                     "functional", "Functional Pass Rate", passPct + "%", "RED",
-                    failures + " failure(s) detected across " + run.total() + " executed test(s)."));
+                    gateSplit.blockingFailures() + " blocking failure(s) across "
+                            + run.total() + " executed test(s)" + expNote + "."));
+        } else if (gateSplit.activeQuarantinedFailures() > 0) {
+            score -= 10;
+            signals.add(new GateSignal(
+                    "functional", "Functional Pass Rate", passPct + "%", "AMBER",
+                    gateSplit.activeQuarantinedFailures()
+                            + " failure(s) under active 7-day quarantine (time-boxed; expires automatically)."));
         } else if (run.total() == 0) {
             score -= 10;
             signals.add(new GateSignal(

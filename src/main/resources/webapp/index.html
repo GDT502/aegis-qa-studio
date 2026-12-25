@@ -783,6 +783,7 @@ Acceptance Criteria:
                                 </div>
                                 <div class="field checkbox-field">
                                     <label class="inline-check"><input id="run-headless" type="checkbox" checked> Headless browser</label>
+                                    <label class="inline-check"><input id="run-retry-shipped" type="checkbox" checked> Auto-retry failed Shipped once (flake guard)</label>
                                     <label class="inline-check"><input id="run-include-pending" type="checkbox"> Include @pending / @wip</label>
                                     <label class="inline-check"><input id="run-strict-features" type="checkbox"> Strict feature gate</label>
                                     <label class="inline-check"><input id="run-simulate-surge" type="checkbox"> Simulate slowdown (clone fast)</label>
@@ -931,6 +932,7 @@ Acceptance Criteria:
                             <p class="subtitle">Repairs drifted UI selectors only &mdash; real app, API, auth &amp; JS defects are intentionally not auto-healed and are triaged below</p>
                         </div>
                         <div class="header-controls">
+                            <span id="healing-locator-count-badge" class="pill pill-muted">0 locators</span>
                             <button id="triage-open-reporting-btn" type="button" class="btn btn-secondary btn-sm">
                                 Open Reporting &amp; Sign-Off &rarr;
                             </button>

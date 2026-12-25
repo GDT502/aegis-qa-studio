@@ -112,7 +112,24 @@ public final class AnalystModels {
             int latestPassed,
             int latestFailed,
             int latestPending,
-            List<String> featureTitles) {
+            List<String> featureTitles,
+            int promotableCount,
+            boolean rerunRequired) {
+
+        public StageSummary(
+                String key,
+                String label,
+                String tagName,
+                String description,
+                int totalScenarios,
+                int latestPassed,
+                int latestFailed,
+                int latestPending,
+                List<String> featureTitles) {
+            this(key, label, tagName, description, totalScenarios,
+                    latestPassed, latestFailed, latestPending, featureTitles,
+                    latestPassed, false);
+        }
     }
 
     public record WorkspaceSnapshot(

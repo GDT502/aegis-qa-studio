@@ -203,4 +203,119 @@ class WorkspaceScannerTest {
         assertEquals(1, backlog.stream().filter(s -> "in_dev".equals(s.key()))
                 .findFirst().orElseThrow().totalScenarios());
     }
+
+    @Test
+    void selfHealingStageTagMatchesUnderscoreHyphenAndStageDemoTags(@TempDir Path tempDir) throws IOException {
+        Path healDir = tempDir.resolve("src/test/resources/features/self_healing");
+        Files.createDirectories(healDir);
+        Files.writeString(healDir.resolve("heal_1.feature"), """
+                @self_healing @automated @stage:Ready_in_QA
+                Feature: Heal underscore
+                  Scenario: Heal 1
+                    Given Sarah opens "http://localhost:8080/playground"
+                """, StandardCharsets.UTF_8);
+        Files.writeString(healDir.resolve("heal_2.feature"), """
+                @self-healing @automated
+                Feature: Heal hyphen
+                  Scenario: Heal 2
+                    Given Sarah opens "http://localhost:8080/playground"
+                """, StandardCharsets.UTF_8);
+        Files.writeString(healDir.resolve("heal_3.feature"), """
+                @stage:Self_Healing_Demo @automated
+                Feature: Heal stage demo
+                  Scenario: Heal 3
+                    Given Sarah opens "http://localhost:8080/playground"
+                """, StandardCharsets.UTF_8);
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        var stages = scanner.scanSprintStages();
+        var healingStage = stages.stream()
+                .filter(s -> "self_healing".equals(s.key()))
+                .findFirst().orElseThrow();
+        var qaStage = stages.stream()
+                .filter(s -> "ready_in_qa".equals(s.key()))
+                .findFirst().orElseThrow();
+        assertEquals(3, healingStage.totalScenarios());
+        assertEquals(3, scanner.estimateExecutableScenarios(healingStage.tagName(), false));
+        // Ready in QA filter must NOT scoop up @self_healing files that also have @stage:Ready_in_QA
+        assertEquals(0, qaStage.totalScenarios());
+        assertEquals(0, scanner.buildExecutionQueue(qaStage.tagName(), false).size());
+
+        // Partial self-healing: heal_1 & heal_2 are fixed cleanly, while heal_3 STILL has an unpatched locator!
+        Files.writeString(healDir.resolve("heal_3.feature"), """
+                @stage:Self_Healing_Demo @automated
+                Feature: Heal stage demo
+                  Scenario: Heal 3
+                    Given Sarah clicks "Broken Btn" using locator "#legacy-broken-3"
+                """, StandardCharsets.UTF_8);
+        Path healReport = tempDir.resolve("target/healing-report.json");
+        Files.createDirectories(healReport.getParent());
+        Files.writeString(healReport, """
+                [
+                  {
+                    "timestamp": "2026-12-25T02:00:00Z",
+                    "targetName": "Broken Btn",
+                    "failedLocator": "By.cssSelector: #legacy-broken-3",
+                    "healedLocator": "By.cssSelector: #fixed-3",
+                    "strategy": "DOM_HEURISTIC",
+                    "confidence": 0.95,
+                    "reason": "Rescued at runtime",
+                    "pageUrl": "http://localhost:8080/playground",
+                    "patched": false,
+                    "patchedFile": "",
+                    "patchedLine": 0
+                  }
+                ]
+                """, StandardCharsets.UTF_8);
+        var freshRun = new AnalystModels.TestRunSummary(
+                3, 3, 0, 0, 0, true, true,
+                List.of(
+                        new AnalystModels.OutcomeSummary("Heal 1", "Heal underscore", "SUCCESS", 100L, ""),
+                        new AnalystModels.OutcomeSummary("Heal 2", "Heal hyphen", "SUCCESS", 100L, ""),
+                        new AnalystModels.OutcomeSummary("Heal 3", "Heal stage demo", "SUCCESS", 100L, "")
+                ),
+                "Java • BDD", "http://localhost:8080/playground",
+                java.time.Instant.now().plusSeconds(10).toString()
+        );
+        // Only heal_1 can auto-promote via onlyFeaturePath; heal_2 stays promotable; heal_3 is strictly blocked!
+        var autoOne = scanner.promotePassedToShipped(freshRun, "self_healing", "self_healing/heal_1.feature");
+        assertEquals(1, autoOne.promotedCount());
+        var promoteRemainingClean = scanner.promotePassedToShipped(freshRun, "self_healing");
+        assertEquals(1, promoteRemainingClean.promotedCount());
+        // Now ONLY heal_3 (unpatched!) remains in Stage 3 and MUST be blocked from promotion
+        var blockedUnpatched = scanner.promotePassedToShipped(freshRun, "self_healing");
+        assertEquals(0, blockedUnpatched.promotedCount());
+        assertTrue(blockedUnpatched.message().contains("Unpatched"));
+
+        var after = scanner.scanSprintStages();
+        assertEquals(2, after.stream().filter(s -> "shipped".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+        var remainingHealing = after.stream().filter(s -> "self_healing".equals(s.key()))
+                .findFirst().orElseThrow();
+        assertEquals(1, remainingHealing.totalScenarios());
+        // Running Stage 3 now MUST execute ONLY the 1 remaining self-healing scenario (NOT the 2 promoted ones!)
+        assertEquals(1, scanner.estimateExecutableScenarios(remainingHealing.tagName(), false));
+        assertFalse(Files.readString(healDir.resolve("heal_1.feature")).contains("@self_healing"));
+
+        // Clear unpatched healing -> stale run timestamp (before file mtime) MUST still block heal_3
+        Files.writeString(healReport, "[]", StandardCharsets.UTF_8);
+        var staleRun = new AnalystModels.TestRunSummary(
+                1, 1, 0, 0, 0, true, true,
+                List.of(new AnalystModels.OutcomeSummary("Heal 3", "Heal stage demo", "SUCCESS", 100L, "")),
+                "Java • BDD", "http://localhost:8080/playground",
+                java.time.Instant.now().minusSeconds(120).toString()
+        );
+        var blockedStale = scanner.promotePassedToShipped(staleRun, "self_healing");
+        assertEquals(0, blockedStale.promotedCount());
+        assertTrue(blockedStale.message().contains("re-run"));
+
+        // Fresh clean run of heal_3 promotes the final test -> 3 Shipped, 0 Self-Healing!
+        var promoFinal = scanner.promotePassedToShipped(freshRun, "self_healing");
+        assertEquals(1, promoFinal.promotedCount());
+        var finalStages = scanner.scanSprintStages();
+        assertEquals(3, finalStages.stream().filter(s -> "shipped".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+        assertEquals(0, finalStages.stream().filter(s -> "self_healing".equals(s.key()))
+                .findFirst().orElseThrow().totalScenarios());
+    }
 }

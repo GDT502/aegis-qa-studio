@@ -702,11 +702,14 @@ public final class UnifiedHtmlReportGenerator {
             if (low.contains("ready-for-qa") || low.contains("ready_in_qa")) {
                 return "Stage 2: Ready in QA";
             }
-            if (low.contains("self-healing")) {
-                return "Self-Healing";
+            if (low.contains("shipped_regression")) {
+                return "Stage 4: Shipped Regression";
+            }
+            if (low.contains("self-healing") || low.contains("self_healing")) {
+                return "Stage 3: Self-Healing";
             }
         }
-        return "Stage 3: Shipped Regression";
+        return "Stage 4: Shipped Regression";
     }
 
     private static String formatGherkinHtml(String raw) {
