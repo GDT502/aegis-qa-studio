@@ -184,7 +184,7 @@
             </div>
             <div class="sidebar-user-line">
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
-                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v2701.1</button>
+                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v2701.2</button>
             </div>
         </div>
         <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
@@ -1032,10 +1032,14 @@ Acceptance Criteria:
                         </div>
                         <div class="header-controls">
                             <span id="healing-locator-count-badge" class="pill pill-muted">0 locators</span>
+                            <button id="healing-autoheal-btn" type="button" class="btn btn-primary btn-sm" title="Confidence-Gated Bulk Auto-Heal (respects Blast-Radius Circuit Breaker)">Auto-Heal &ge;90%</button>
                             <button id="healing-verify-all-btn" type="button" class="btn btn-success btn-sm">Verify All Fixed</button>
                             <button id="healing-open-triage-btn" type="button" class="btn btn-secondary btn-sm">Failure Triage &rarr;</button>
                         </div>
                     </div>
+
+                    <!-- BULK LOCATOR GROUPS (CONDUCTOR v2) -->
+                    <div id="healing-groups-container" class="hidden" style="margin-bottom:14px;"></div>
 
                     <!-- INLINE VERIFICATION PROGRESS & OUTCOME BANNER -->
                     <div id="healing-verify-banner" class="inline-verify-banner hidden">
@@ -2680,7 +2684,7 @@ STORY-302: As a shopper..."></textarea>
                     <span id="tm-verdict-pill" class="pill pill-muted">IDLE</span>
                     <span class="pill pill-indigo">Isolated Shadow Instance</span>
                 </div>
-                <p class="subtitle" style="margin:4px 0 0;">Spins up a temporary shadow Aegis server &amp; workspace so your real features, history &amp; reports are never touched &mdash; then drives a real Firefox browser through Login, .xlsx Upload, Self-Healing Patch, Failure Evidence, RTM Timeframes, Filmstrip, all 5 Engines, Custom Test Locks &amp; Test Code Editor Safe Delete / Trash Restore.</p>
+                <p class="subtitle" style="margin:4px 0 0;">Spins up a temporary shadow Aegis server &amp; workspace so your real features, history &amp; reports are never touched &mdash; then drives a real Firefox browser through Login, .xlsx Upload, Inline Self-Healing, Failure Evidence &amp; AI Triage, RTM Timeframes, Filmstrip, all 5 Engines, Custom Test Locks, Test Code Editor, GitHub PR Gate &amp; Webhooks, Multi-Sprint Cycles, Quarantine SLAs &amp; The Conductor v2.</p>
             </div>
             <button id="tm-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
         </div>
@@ -2720,7 +2724,7 @@ STORY-302: As a shopper..."></textarea>
         </div>
 
         <div id="tm-steps-list" class="tm-steps-list">
-            <div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 11 end-to-end user journeys.</div>
+            <div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 15 end-to-end user journeys.</div>
         </div>
 
         <div id="tm-shots-section" class="hidden" style="margin-top:12px;">
@@ -2744,10 +2748,10 @@ STORY-302: As a shopper..."></textarea>
                 <div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <h2 id="about-app-name" style="margin:0; font-size:19px;">Aegis QA Studio</h2>
-                        <span id="about-version-badge" class="pill pill-indigo">v2701.1</span>
+                        <span id="about-version-badge" class="pill pill-indigo">v2701.2</span>
                     </div>
                     <p id="about-tagline" class="subtitle" style="margin:3px 0 0;">Autonomous Quality Command Center</p>
-                    <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">January 2027 &bull; Iteration 1</div>
+                    <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">January 2027 &bull; Iteration 2</div>
                 </div>
             </div>
             <button id="about-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
@@ -2832,7 +2836,7 @@ STORY-302: As a shopper..."></textarea>
             </button>
         </form>
         <div class="aegis-login-footer">
-            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v2701.1</strong></span>
+            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v2701.2</strong></span>
             <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
         </div>
     </div>
@@ -2888,6 +2892,45 @@ STORY-302: As a shopper..."></textarea>
                 <p id="conductor-dial-desc" class="conductor-dial-desc">
                     <strong>Advisor (Safe Default):</strong> Flags sprint cycle readiness, expiring quarantines, and healing actions for your 1-click approval.
                 </p>
+            </div>
+
+            <!-- CONDUCTOR v2 GOVERNANCE: BLAST-RADIUS BREAKER, AUTO-HEAL GATE & MORNING BRIEF -->
+            <div id="conductor-governance-card" class="conductor-dial-card">
+                <div class="card-header" style="margin-bottom:8px;">
+                    <strong style="font-size:13.5px;">Guardrails &amp; Morning Brief</strong>
+                    <span id="conductor-breaker-pill" class="pill pill-green">Breaker Clear (0%)</span>
+                </div>
+                <div class="form-row" style="gap:8px; margin-bottom:8px;">
+                    <div class="field" style="margin:0;">
+                        <label for="conductor-heal-conf-select" style="font-size:11.5px;">Auto-Heal Confidence</label>
+                        <select id="conductor-heal-conf-select" style="padding:5px 8px; font-size:12.5px;">
+                            <option value="75">&ge; 75%</option>
+                            <option value="85">&ge; 85%</option>
+                            <option value="90" selected>&ge; 90% (Recommended)</option>
+                            <option value="95">&ge; 95% (Strict)</option>
+                        </select>
+                    </div>
+                    <div class="field" style="margin:0;">
+                        <label for="conductor-blast-select" style="font-size:11.5px;">Blast-Radius Breaker</label>
+                        <select id="conductor-blast-select" style="padding:5px 8px; font-size:12.5px;">
+                            <option value="20">20% Suite Limit</option>
+                            <option value="30" selected>30% (Recommended)</option>
+                            <option value="50">50% Suite Limit</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                    <label class="inline-check" style="margin:0; font-size:12px;">
+                        <input id="conductor-brief-enabled" type="checkbox">
+                        Daily Morning Brief
+                    </label>
+                    <input id="conductor-brief-time" type="time" value="09:00" style="width:110px; padding:4px 7px; font-size:12px;">
+                    <button id="conductor-save-policy-btn" type="button" class="btn btn-secondary btn-sm">Save Policy</button>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button id="conductor-autoheal-btn" type="button" class="btn btn-success btn-sm">Run Confidence Auto-Heal</button>
+                    <a id="conductor-cert-btn" href="/api/conductor/certificate" class="btn btn-secondary btn-sm" download="aegis-release-quality-certificate.html">Quality Certificate &#8595;</a>
+                </div>
             </div>
 
             <!-- SPRINT & REGRESSION SNAPSHOT -->

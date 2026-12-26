@@ -151,8 +151,20 @@ public final class TestRunManager {
             String browser,
             String promoteTargetStage,
             ConductorService conductor) {
+        if (running) {
+            throw new IllegalStateException("A main test run is already in progress. Wait for it to finish.");
+        }
         if (inlineVerifyState.running()) {
             throw new IllegalStateException("An inline Self-Healing verification is already running.");
+        }
+        Path featuresRoot = projectRoot.resolve("src/test/resources/features").toAbsolutePath().normalize();
+        Path realRoot = featuresRoot;
+        try {
+            if (Files.isDirectory(featuresRoot)) {
+                realRoot = featuresRoot.toRealPath();
+            }
+        } catch (IOException ignored) {
+            // Fall back to normalized path
         }
         List<String> cleanPaths = new ArrayList<>();
         if (featurePaths != null) {
@@ -164,6 +176,21 @@ public final class TestRunManager {
                 if (norm.startsWith("src/test/resources/features/")) {
                     norm = norm.substring("src/test/resources/features/".length());
                 }
+                if (norm.isBlank() || norm.contains("..") || norm.startsWith("/")
+                        || norm.contains(":") || !norm.toLowerCase(Locale.ROOT).endsWith(".feature")) {
+                    throw new IllegalArgumentException("Invalid feature path for inline verify: " + norm);
+                }
+                Path resolved = featuresRoot.resolve(norm).normalize();
+                if (!resolved.startsWith(featuresRoot) || !Files.isRegularFile(resolved)) {
+                    throw new IllegalArgumentException("Feature file not found: " + norm);
+                }
+                try {
+                    if (!resolved.toRealPath().startsWith(realRoot)) {
+                        throw new IllegalArgumentException("Feature path escapes workspace sandbox: " + norm);
+                    }
+                } catch (IOException e) {
+                    throw new IllegalArgumentException("Unable to resolve feature file: " + norm);
+                }
                 if (!cleanPaths.contains(norm)) {
                     cleanPaths.add(norm);
                 }
@@ -174,8 +201,16 @@ public final class TestRunManager {
         }
         String firstPath = cleanPaths.get(0);
         String targetStage = (promoteTargetStage == null || promoteTargetStage.isBlank())
-                ? "in_sprint_regression" : promoteTargetStage.trim();
-        String effectiveBrowser = (browser == null || browser.isBlank()) ? "firefox" : browser.trim();
+                ? "in_sprint_regression" : promoteTargetStage.trim().toLowerCase(Locale.ROOT);
+        if (!"in_sprint_regression".equals(targetStage) && !"shipped".equals(targetStage)
+                && !"ready_in_qa".equals(targetStage)) {
+            throw new IllegalArgumentException("Unsupported promotion target stage: " + targetStage);
+        }
+        String effectiveBrowser = (browser == null || browser.isBlank())
+                ? "firefox" : browser.trim().toLowerCase(Locale.ROOT);
+        if (!ALLOWED_BROWSERS.contains(effectiveBrowser)) {
+            throw new IllegalArgumentException("Unsupported browser: " + effectiveBrowser);
+        }
 
         inlineVerifyState = new InlineVerifyStatus(
                 true,
@@ -236,7 +271,30 @@ public final class TestRunManager {
                 prepPb.redirectErrorStream(true);
                 OsCommandResolver.enrichProcessEnvironment(prepPb.environment());
                 Process prep = prepPb.start();
-                prep.waitFor(120, TimeUnit.SECONDS);
+                activeProcesses.add(prep);
+                Thread drain = new Thread(() -> {
+                    try (BufferedReader dr = new BufferedReader(
+                            new InputStreamReader(prep.getInputStream(), StandardCharsets.UTF_8))) {
+                        String ignoredLine;
+                        while ((ignoredLine = dr.readLine()) != null) {
+                            if (ignoredLine.startsWith("[ERROR]")) {
+                                vLogs.add(ignoredLine);
+                            }
+                        }
+                    } catch (IOException ignored) {
+                        // Stream closed
+                    }
+                }, "inline-prep-drain");
+                drain.setDaemon(true);
+                drain.start();
+                try {
+                    if (!prep.waitFor(120, TimeUnit.SECONDS)) {
+                        destroyProcessTree(prep);
+                        throw new IOException("Timed out compiling runtime classpath for inline verify.");
+                    }
+                } finally {
+                    activeProcesses.remove(prep);
+                }
             }
             String depsCp = Files.isRegularFile(cpFile)
                     ? Files.readString(cpFile, StandardCharsets.UTF_8).trim() : "";
@@ -279,16 +337,36 @@ public final class TestRunManager {
                 pb.redirectErrorStream(true);
                 OsCommandResolver.enrichProcessEnvironment(pb.environment());
                 Process proc = pb.start();
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        if (vLogs.size() < 120) {
-                            vLogs.add(line);
+                activeProcesses.add(proc);
+                int exit;
+                try {
+                    Thread outReader = new Thread(() -> {
+                        try (BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                            String line;
+                            while ((line = reader.readLine()) != null) {
+                                if (vLogs.size() < 120) {
+                                    vLogs.add(line);
+                                }
+                            }
+                        } catch (IOException ignored) {
+                            // Stream closed
                         }
+                    }, "inline-verify-reader");
+                    outReader.setDaemon(true);
+                    outReader.start();
+                    boolean finished = proc.waitFor(120, TimeUnit.SECONDS);
+                    if (!finished) {
+                        destroyProcessTree(proc);
+                        vLogs.add("[INLINE-VERIFY] Timed out after 120s for " + relPath);
+                        exit = -1;
+                    } else {
+                        exit = proc.exitValue();
                     }
+                    outReader.join(1000L);
+                } finally {
+                    activeProcesses.remove(proc);
                 }
-                int exit = proc.waitFor();
 
                 boolean passed = exit == 0;
                 if (Files.isRegularFile(batchXml)) {
@@ -298,6 +376,8 @@ public final class TestRunManager {
                 }
 
                 List<HealingRecord> newHeals = readHealingFile(healPath);
+                Files.deleteIfExists(batchXml);
+                Files.deleteIfExists(healPath);
                 if (passed && newHeals.isEmpty()) {
                     verifiedCount++;
                     scanner.updateFeatureStage(relPath, targetStage);
@@ -2673,11 +2753,10 @@ public final class TestRunManager {
         cmd.add("io.cucumber.core.cli.Main");
         cmd.add("--glue");
         cmd.add("automation.stepdefinitions");
-        Path junitDir = projectRoot.resolve("target/universal-reports");
-        String batchXml = junitDir.resolve("java-bdd-" + batch.id().toLowerCase(Locale.ROOT) + ".xml")
-                .toAbsolutePath().toString();
+        String batchXmlRel = "target/universal-reports/java-bdd-"
+                + batch.id().toLowerCase(Locale.ROOT) + ".xml";
         cmd.add("--plugin");
-        cmd.add("junit:" + batchXml);
+        cmd.add("junit:" + batchXmlRel);
         cmd.add("--plugin");
         cmd.add("pretty");
         cmd.add("--threads");
@@ -2870,27 +2949,11 @@ public final class TestRunManager {
     }
 
     private static String resolveJavaExecutable() {
-        Path homebrewJava = HOMEBREW_JDK.resolve("bin/java");
-        if (Files.isExecutable(homebrewJava)) {
-            return homebrewJava.toString();
-        }
-        String javaHome = System.getProperty("java.home", "");
-        if (!javaHome.isBlank()) {
-            Path homeJava = Path.of(javaHome, "bin", "java");
-            if (Files.isExecutable(homeJava)) {
-                return homeJava.toString();
-            }
-        }
-        return "java";
+        return OsCommandResolver.resolveJavaBinary();
     }
 
     private static void configureJavaEnv(ProcessBuilder pb) {
-        if ((pb.environment().get("JAVA_HOME") == null || pb.environment().get("JAVA_HOME").isBlank())
-                && Files.isDirectory(HOMEBREW_JDK)) {
-            pb.environment().put("JAVA_HOME", HOMEBREW_JDK.toString());
-            String existingPath = pb.environment().getOrDefault("PATH", "");
-            pb.environment().put("PATH", HOMEBREW_JDK.resolve("bin") + ":" + existingPath);
-        }
+        OsCommandResolver.enrichProcessEnvironment(pb.environment());
     }
 
     private static String normalizeViewport(String raw) {

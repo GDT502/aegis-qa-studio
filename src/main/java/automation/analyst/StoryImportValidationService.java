@@ -312,6 +312,13 @@ public final class StoryImportValidationService {
             return new ImportValidationReport("JIRA", url, 0, "", false, "FAILED",
                     Instant.now().toString(), checks, 0, 0, 0, 0, List.of());
         }
+        try {
+            LivePageInspector.validateUrl(url);
+        } catch (IllegalArgumentException ex) {
+            checks.add(new ValidationCheck("Jira Base URL Safety", "FAIL", ex.getMessage()));
+            return new ImportValidationReport("JIRA", url, 0, "", false, "FAILED",
+                    Instant.now().toString(), checks, 0, 0, 0, 0, List.of());
+        }
         if (user.isBlank() || token.isBlank()) {
             checks.add(new ValidationCheck("Jira Credentials", "FAIL",
                     "Provide Jira Email + API Token (or enable Demo Jira Sandbox to test)."));

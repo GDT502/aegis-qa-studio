@@ -14,8 +14,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Stream;
 
 public final class LocatorPatcher {
@@ -50,6 +52,202 @@ public final class LocatorPatcher {
             int lineNumber,
             String commitMessage,
             String message) {
+    }
+
+    public record LocatorGroup(
+            String key,
+            String targetName,
+            String failedLocator,
+            String healedLocator,
+            String strategy,
+            double maxConfidence,
+            int totalOccurrences,
+            int unpatchedOccurrences,
+            boolean allPatched,
+            List<String> matchingFiles) {
+    }
+
+    public record BulkPatchResult(
+            boolean applied,
+            int filesPatched,
+            int occurrencesPatched,
+            List<String> patchedFiles,
+            String commitMessage,
+            String message) {
+    }
+
+    /**
+     * Groups healing events sharing the same broken -> healed locator pair so a single
+     * UI rename affecting dozens of scenarios can be reviewed and fixed in 1 click.
+     */
+    public List<LocatorGroup> groupBrokenLocators(List<HealingRecord> events) {
+        if (events == null || events.isEmpty()) {
+            return List.of();
+        }
+        Map<String, List<HealingRecord>> grouped = new LinkedHashMap<>();
+        for (HealingRecord e : events) {
+            if (e == null || e.failedLocator() == null || e.failedLocator().isBlank()) {
+                continue;
+            }
+            String healed = e.healedLocator() == null ? "" : e.healedLocator().trim();
+            String key = e.failedLocator().trim() + " -> " + healed;
+            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
+        }
+
+        List<LocatorGroup> out = new ArrayList<>();
+        for (Map.Entry<String, List<HealingRecord>> entry : grouped.entrySet()) {
+            List<HealingRecord> list = entry.getValue();
+            HealingRecord first = list.get(0);
+            double maxConf = list.stream().mapToDouble(HealingRecord::confidence).max().orElse(0.0);
+            int unpatched = (int) list.stream().filter(r -> !r.patched()).count();
+            List<String> matching = findAllMatchingFiles(first.failedLocator());
+            out.add(new LocatorGroup(
+                    entry.getKey(),
+                    first.targetName() == null ? "UI target" : first.targetName(),
+                    first.failedLocator(),
+                    first.healedLocator() == null ? "" : first.healedLocator(),
+                    first.strategy() == null ? "HEALED" : first.strategy(),
+                    maxConf,
+                    list.size(),
+                    unpatched,
+                    unpatched == 0,
+                    matching
+            ));
+        }
+        return out;
+    }
+
+    /**
+     * Patches every occurrence of a drifted locator across all allowed test files
+     * (src/test/java/automation and src/test/resources/features) in one shot.
+     */
+    public synchronized BulkPatchResult applyBulkFix(
+            String targetName, String failedLocator, String healedLocator) throws IOException {
+        String failedJava = toJavaByExpression(failedLocator);
+        String healedJava = toJavaByExpression(healedLocator);
+        String failedRaw = toQuotedCssSelector(failedLocator);
+        String healedRaw = toQuotedCssSelector(healedLocator);
+        String target = targetName == null ? "UI target" : targetName.trim();
+
+        if (failedJava.isBlank() || healedJava.isBlank()) {
+            return new BulkPatchResult(false, 0, 0, List.of(), "",
+                    "Could not convert locator into patchable syntax.");
+        }
+
+        List<String> patchedFiles = new ArrayList<>();
+        int occurrences = 0;
+        Path allowedJava = projectRoot.resolve("src/test/java/automation").normalize();
+        Path allowedFeatures = projectRoot.resolve("src/test/resources/features").normalize();
+
+        if (Files.isDirectory(allowedJava)) {
+            for (Path file : listFiles(allowedJava, ".java", true)) {
+                int count = replaceAllInFile(file, allowedJava, failedJava, healedJava);
+                if (count > 0) {
+                    patchedFiles.add(projectRoot.relativize(file).toString().replace('\\', '/'));
+                    occurrences += count;
+                }
+            }
+        }
+        if (Files.isDirectory(allowedFeatures) && !failedRaw.isBlank() && !healedRaw.isBlank()) {
+            for (Path file : listFiles(allowedFeatures, ".feature", false)) {
+                int count = replaceAllInFile(file, allowedFeatures, failedRaw, healedRaw);
+                if (count > 0) {
+                    patchedFiles.add(projectRoot.relativize(file).toString().replace('\\', '/'));
+                    occurrences += count;
+                }
+            }
+        }
+
+        if (patchedFiles.isEmpty()) {
+            return new BulkPatchResult(false, 0, 0, List.of(), "",
+                    "No remaining unpatched occurrences of `" + failedLocator + "` were found.");
+        }
+
+        markHealingReportPatched(target, failedLocator, healedLocator, patchedFiles.get(0), 1);
+        String commitMsg = "fix(locators): bulk-heal " + target + " across "
+                + patchedFiles.size() + " file(s)";
+        return new BulkPatchResult(
+                true,
+                patchedFiles.size(),
+                occurrences,
+                List.copyOf(patchedFiles),
+                commitMsg,
+                "Bulk-patched " + occurrences + " occurrence(s) across "
+                        + patchedFiles.size() + " file(s) for '" + target + "'."
+        );
+    }
+
+    private List<String> findAllMatchingFiles(String failedLocator) {
+        String failedJava = toJavaByExpression(failedLocator);
+        String failedRaw = toQuotedCssSelector(failedLocator);
+        List<String> hits = new ArrayList<>();
+        Path allowedJava = projectRoot.resolve("src/test/java/automation").normalize();
+        Path allowedFeatures = projectRoot.resolve("src/test/resources/features").normalize();
+        if (Files.isDirectory(allowedJava) && !failedJava.isBlank()) {
+            for (Path file : listFiles(allowedJava, ".java", true)) {
+                if (fileContains(file, failedJava)) {
+                    hits.add(projectRoot.relativize(file).toString().replace('\\', '/'));
+                }
+            }
+        }
+        if (Files.isDirectory(allowedFeatures) && !failedRaw.isBlank()) {
+            for (Path file : listFiles(allowedFeatures, ".feature", false)) {
+                if (fileContains(file, failedRaw)) {
+                    hits.add(projectRoot.relativize(file).toString().replace('\\', '/'));
+                }
+            }
+        }
+        return hits;
+    }
+
+    private static boolean fileContains(Path file, String needle) {
+        try {
+            return Files.readString(file, StandardCharsets.UTF_8).contains(needle);
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static int replaceAllInFile(Path file, Path allowedRoot, String needle, String replacement)
+            throws IOException {
+        Path normalized = file.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(normalized) || !isInsideDir(normalized, allowedRoot)) {
+            return 0;
+        }
+        List<String> lines = Files.readAllLines(normalized, StandardCharsets.UTF_8);
+        int count = 0;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            int hits = countOccurrences(line, needle);
+            if (hits > 0) {
+                String replaced = line.replace(needle, replacement);
+                if (replaced.contains("\n") || replaced.contains("\r")) {
+                    throw new IllegalArgumentException("Refusing locator patch that injects line breaks.");
+                }
+                lines.set(i, replaced);
+                count += hits;
+            }
+        }
+        if (count > 0) {
+            String updated = String.join(System.lineSeparator(), lines) + System.lineSeparator();
+            Path tmp = normalized.resolveSibling(normalized.getFileName() + ".tmp");
+            Files.writeString(tmp, updated, StandardCharsets.UTF_8);
+            Files.move(tmp, normalized, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return count;
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        if (haystack == null || needle == null || needle.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        int idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
     }
 
     public PatchPreview previewFix(String targetName, String failedLocator, String healedLocator) {
@@ -252,7 +450,7 @@ public final class LocatorPatcher {
     }
 
     static String toQuotedCssSelector(String rawBy) {
-        if (rawBy == null || rawBy.isBlank()) {
+        if (rawBy == null || rawBy.isBlank() || hasUnsafeControlChars(rawBy)) {
             return "";
         }
         String trimmed = rawBy.trim();
@@ -273,11 +471,11 @@ public final class LocatorPatcher {
             case "by.tagname" -> selector;
             default -> selector;
         };
-        return "\"" + css.replace("\"", "\\\"") + "\"";
+        return "\"" + css.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     static String toJavaByExpression(String rawBy) {
-        if (rawBy == null || rawBy.isBlank()) {
+        if (rawBy == null || rawBy.isBlank() || hasUnsafeControlChars(rawBy)) {
             return "";
         }
         String trimmed = rawBy.trim();
@@ -299,6 +497,19 @@ public final class LocatorPatcher {
             case "by.tagname" -> "By.tagName(\"" + escaped + "\")";
             default -> "";
         };
+    }
+
+    private static boolean hasUnsafeControlChars(String raw) {
+        if (raw.length() > 512) {
+            return true;
+        }
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\r' || c == '\n' || c == '\0') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static PatchPreview notFound(String target, String failedJava, String healedJava, String note) {

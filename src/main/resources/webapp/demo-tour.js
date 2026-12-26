@@ -36,8 +36,8 @@
         },
         {
             title: "Live Floating Node Canvas",
-            tab: "canvas",
-            selector: "#tab-canvas",
+            tab: "runner",
+            selector: "#canvas-card",
             badge: "Stop 5 of 11 • Visual Architecture",
             body: "Drag, zoom, resize, and inspect your entire test suite as floating connected nodes with animated Bezier data flows, an interactive mini-map, inline feature editing, and SVG/PNG export.",
             talkingPoint: "Talking Point: Stakeholders can literally see Test Analysts claiming batches live."
@@ -51,9 +51,9 @@
             talkingPoint: "Talking Point: Synthetic test data isn't just visual — it powers live Cucumber tests."
         },
         {
-            title: "Self-Healing Locators & 1-Click Code Patcher",
-            tab: "triage",
-            selector: "#tab-triage",
+            title: "Self-Healing Locators & Inline Fix & Verify",
+            tab: "healing",
+            selector: "#tab-healing",
             badge: "Stop 7 of 11 • Resilience",
             body: "When UI selectors break, heuristic + Gemini AI self-healing recovers the run automatically — and the 1-Click Code Patcher previews and updates your Java locator source code safely.",
             talkingPoint: "Talking Point: Turns flaky locator failures into 1-click self-remediating PR fixes."
@@ -83,11 +83,11 @@
             talkingPoint: "Talking Point: Onboard new QA engineers safely with zero external dependencies."
         },
         {
-            title: "Aegis Studio Self-Test Analyst & Executive Wallboard",
+            title: "Aegis Studio Full Self-Test & Executive Wallboard",
             tab: "labs",
             selector: "#self-test-trigger-btn",
             badge: "Stop 11 of 11 • Meta-QA",
-            body: "Click Studio Self-Test in the bottom-left sidebar to watch Aegis stream 22 live health checks across UI wiring, BDD glue, HTTP endpoints, RTM, security & CI pack — also enforced automatically on every build!",
+            body: "Click Full Self-Test in the bottom-left sidebar to watch Aegis stream live health & security hardening checks across UI wiring, BDD glue, HTTP endpoints, RTM, Conductor v2 & CI pack — also enforced automatically on every build!",
             talkingPoint: "Talking Point: The Studio even QA-tests itself automatically on every build."
         }
     ];

@@ -1516,7 +1516,7 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     border-color: var(--primary);
 }
 
-.canvas-card.expanded .canvas-workspace { flex: 1; height: auto !important; min-height: 0; }
+.canvas-card.expanded .canvas-workspace { flex: 1 1 0 !important; height: auto !important; min-height: 0 !important; }
 .canvas-card.expanded .canvas-w-resizer,
 .canvas-card.expanded .canvas-bottom-bar { display: none; }
 
@@ -2072,15 +2072,31 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
 @media print {
     .sidebar,
     .topbar,
+    .conductor-strip,
+    .conductor-drawer-backdrop,
     .live-run-dock,
     .rep-header-card,
     .copilot-drawer {
         display: none !important;
     }
+    .studio-layout,
     .studio-main,
     .workspace-content {
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        display: block !important;
         padding: 0 !important;
         margin: 0 !important;
+    }
+    #rtm-table-wrap,
+    #imp-table-wrap,
+    #sec-findings-table,
+    #tqa-features-table,
+    #ct-results-table,
+    #rep-outcomes-table {
+        max-height: none !important;
+        overflow: visible !important;
     }
 }
 
@@ -2890,6 +2906,7 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
     .sidebar { width: 64px; flex-basis: 64px; }
     .sidebar .brand-text, .sidebar .nav-label, .sidebar .nav-badge, .sidebar .nav-section-label, .sidebar .kbd { display: none; }
     .canvas-workspace { flex-direction: column; height: auto; }
+    .canvas-viewport { min-height: 300px; }
     .canvas-v-splitter, .canvas-w-resizer { display: none; }
     .canvas-inspector { width: 100% !important; min-height: 260px; }
     .form-row { grid-template-columns: 1fr; }
@@ -2898,6 +2915,7 @@ th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
 
 /* === LOGIN PAGE, BOOT SPLASH & SELF-TEST FOCUS DASHBOARD === */
 .studio-layout.selftest-focus-mode .topbar,
+.studio-layout.selftest-focus-mode #conductor-strip,
 .studio-layout.selftest-focus-mode #live-run-dock {
     display: none !important;
 }
@@ -4401,7 +4419,7 @@ html[data-theme="light"] #tab-selftest .std-quick-card {
 
 .reg-cap-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
     gap: 14px;
 }
 

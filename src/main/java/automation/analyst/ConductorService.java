@@ -2,26 +2,39 @@ package automation.analyst;
 
 import automation.analyst.AnalystModels.HealingRecord;
 import automation.analyst.AnalystModels.StageSummary;
+import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
+import automation.analyst.LocatorPatcher.BulkPatchResult;
+import automation.analyst.LocatorPatcher.LocatorGroup;
 import automation.analyst.RunHistoryStore.HistoryInsights;
+import automation.analyst.RunHistoryStore.RunHistoryEntry;
 import automation.analyst.RunHistoryStore.ScenarioStability;
 import automation.analyst.SprintCycleStore.SprintCycleSnapshot;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonParseException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * The Conductor (v1) — Always-on in-house QA Supervisor for Aegis QA Studio.
@@ -36,11 +49,15 @@ public final class ConductorService {
     public static final String MODE_AUTOPILOT = "autopilot";
     public static final int DEFAULT_GRADUATION_PASSES = 3;
     public static final int DEFAULT_EXPIRY_WARNING_DAYS = 2;
-    private static final int MAX_ACTIVITY_LOG = 25;
+    public static final int DEFAULT_AUTO_HEAL_CONFIDENCE = 90;
+    public static final int DEFAULT_BLAST_RADIUS_PERCENT = 30;
+    public static final String DEFAULT_MORNING_BRIEF_TIME = "09:00";
+    private static final int MAX_ACTIVITY_LOG = 30;
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 
     private final Path stateFile;
+    private volatile ScheduledExecutorService briefScheduler;
 
     public ConductorService(Path projectRoot) {
         this.stateFile = projectRoot.toAbsolutePath().normalize()
@@ -52,6 +69,11 @@ public final class ConductorService {
             int graduationPassStreak,
             int expiryWarningDays,
             boolean autoNotifyExpiringQuarantine,
+            int autoHealConfidencePercent,
+            int blastRadiusThresholdPercent,
+            boolean morningBriefEnabled,
+            String morningBriefTime,
+            String lastMorningBriefDate,
             Map<String, String> snoozedUntilByAlertId,
             Map<String, String> notifiedAtByAlertId,
             List<String> activityLog) {
@@ -62,11 +84,45 @@ public final class ConductorService {
                     DEFAULT_GRADUATION_PASSES,
                     DEFAULT_EXPIRY_WARNING_DAYS,
                     true,
+                    DEFAULT_AUTO_HEAL_CONFIDENCE,
+                    DEFAULT_BLAST_RADIUS_PERCENT,
+                    false,
+                    DEFAULT_MORNING_BRIEF_TIME,
+                    "",
                     Map.of(),
                     Map.of(),
                     List.of()
             );
         }
+    }
+
+    public record BlastRadiusStatus(
+            boolean tripped,
+            int affectedPercent,
+            int thresholdPercent,
+            int affectedCount,
+            int totalScenarios,
+            String summary) {
+    }
+
+    public record AutoHealSummary(
+            boolean blockedByBreaker,
+            int groupsEligible,
+            int groupsPatched,
+            int filesPatched,
+            int occurrencesPatched,
+            List<String> patchedFiles,
+            String message) {
+    }
+
+    public record RootCauseDiagnosis(
+            String scenarioName,
+            String category,
+            String severity,
+            String rootCause,
+            String developerFix,
+            String suggestedStep,
+            String engine) {
     }
 
     public record ConductorAlert(
@@ -85,6 +141,12 @@ public final class ConductorService {
             String mode,
             int graduationPassStreak,
             int expiryWarningDays,
+            int autoHealConfidencePercent,
+            int blastRadiusThresholdPercent,
+            boolean morningBriefEnabled,
+            String morningBriefTime,
+            BlastRadiusStatus blastRadius,
+            List<LocatorGroup> locatorGroups,
             String headline,
             String sprintLabel,
             int actionCount,
@@ -111,20 +173,60 @@ public final class ConductorService {
                     ? DEFAULT_GRADUATION_PASSES : Math.min(10, parsed.graduationPassStreak());
             int warnDays = parsed.expiryWarningDays() <= 0
                     ? DEFAULT_EXPIRY_WARNING_DAYS : Math.min(7, parsed.expiryWarningDays());
+            int healConf = parsed.autoHealConfidencePercent() <= 0
+                    ? DEFAULT_AUTO_HEAL_CONFIDENCE
+                    : Math.max(70, Math.min(99, parsed.autoHealConfidencePercent()));
+            int blastPct = parsed.blastRadiusThresholdPercent() <= 0
+                    ? DEFAULT_BLAST_RADIUS_PERCENT
+                    : Math.max(15, Math.min(80, parsed.blastRadiusThresholdPercent()));
+            String briefTime = normalizeBriefTime(parsed.morningBriefTime());
             return new ConductorConfig(
                     mode,
                     streak,
                     warnDays,
                     parsed.autoNotifyExpiringQuarantine(),
+                    healConf,
+                    blastPct,
+                    parsed.morningBriefEnabled(),
+                    briefTime,
+                    parsed.lastMorningBriefDate() == null ? "" : parsed.lastMorningBriefDate(),
                     parsed.snoozedUntilByAlertId() == null
-                            ? Map.of() : new LinkedHashMap<>(parsed.snoozedUntilByAlertId()),
+                            ? Map.of() : sanitizeStringMap(parsed.snoozedUntilByAlertId()),
                     parsed.notifiedAtByAlertId() == null
-                            ? Map.of() : new LinkedHashMap<>(parsed.notifiedAtByAlertId()),
-                    parsed.activityLog() == null ? List.of() : List.copyOf(parsed.activityLog())
+                            ? Map.of() : sanitizeStringMap(parsed.notifiedAtByAlertId()),
+                    parsed.activityLog() == null
+                            ? List.of()
+                            : parsed.activityLog().stream().filter(java.util.Objects::nonNull).toList()
             );
-        } catch (IOException | JsonParseException ignored) {
+        } catch (IOException | RuntimeException ignored) {
             return ConductorConfig.defaults();
         }
+    }
+
+    private static Map<String, String> sanitizeStringMap(Map<String, String> raw) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : raw.entrySet()) {
+            if (e.getKey() != null && !e.getKey().isBlank() && e.getValue() != null) {
+                out.put(e.getKey(), e.getValue());
+            }
+        }
+        return out;
+    }
+
+    private static Map<String, String> pruneExpiredSnoozes(Map<String, String> snoozes) {
+        Map<String, String> active = new LinkedHashMap<>();
+        Instant now = Instant.now();
+        for (Map.Entry<String, String> e : snoozes.entrySet()) {
+            try {
+                if (e.getKey() != null && e.getValue() != null
+                        && now.isBefore(Instant.parse(e.getValue()))) {
+                    active.put(e.getKey(), e.getValue());
+                }
+            } catch (Exception ignored) {
+                // Drop corrupt timestamp
+            }
+        }
+        return active;
     }
 
     public synchronized ConductorConfig updateConfig(
@@ -132,6 +234,19 @@ public final class ConductorService {
             Integer graduationPassStreak,
             Integer expiryWarningDays,
             Boolean autoNotifyExpiring) {
+        return updateConfig(mode, graduationPassStreak, expiryWarningDays, autoNotifyExpiring,
+                null, null, null, null);
+    }
+
+    public synchronized ConductorConfig updateConfig(
+            String mode,
+            Integer graduationPassStreak,
+            Integer expiryWarningDays,
+            Boolean autoNotifyExpiring,
+            Integer autoHealConfidencePercent,
+            Integer blastRadiusThresholdPercent,
+            Boolean morningBriefEnabled,
+            String morningBriefTime) {
         ConductorConfig cur = loadConfig();
         String nextMode = (mode == null || mode.isBlank()) ? cur.mode() : normalizeMode(mode);
         int nextStreak = graduationPassStreak == null
@@ -140,12 +255,24 @@ public final class ConductorService {
                 ? cur.expiryWarningDays() : Math.max(1, Math.min(7, expiryWarningDays));
         boolean nextNotify = autoNotifyExpiring == null
                 ? cur.autoNotifyExpiringQuarantine() : autoNotifyExpiring;
+        int nextHealConf = autoHealConfidencePercent == null
+                ? cur.autoHealConfidencePercent()
+                : Math.max(70, Math.min(99, autoHealConfidencePercent));
+        int nextBlast = blastRadiusThresholdPercent == null
+                ? cur.blastRadiusThresholdPercent()
+                : Math.max(15, Math.min(80, blastRadiusThresholdPercent));
+        boolean nextBriefOn = morningBriefEnabled == null
+                ? cur.morningBriefEnabled() : morningBriefEnabled;
+        String nextBriefTime = (morningBriefTime == null || morningBriefTime.isBlank())
+                ? cur.morningBriefTime() : normalizeBriefTime(morningBriefTime);
         List<String> log = appendLog(cur.activityLog(),
                 "Conductor mode set to " + nextMode.toUpperCase(Locale.ROOT)
-                        + " (auto-graduate streak: " + nextStreak + " passes)");
+                        + " (auto-heal >=" + nextHealConf + "%, blast-radius " + nextBlast + "%"
+                        + (nextBriefOn ? ", morning brief " + nextBriefTime : "") + ")");
         ConductorConfig updated = new ConductorConfig(
                 nextMode, nextStreak, nextWarn, nextNotify,
-                cur.snoozedUntilByAlertId(), cur.notifiedAtByAlertId(), log);
+                nextHealConf, nextBlast, nextBriefOn, nextBriefTime, cur.lastMorningBriefDate(),
+                pruneExpiredSnoozes(cur.snoozedUntilByAlertId()), cur.notifiedAtByAlertId(), log);
         persist(updated);
         return updated;
     }
@@ -156,13 +283,16 @@ public final class ConductorService {
         }
         int safeHours = Math.max(1, Math.min(168, hours));
         ConductorConfig cur = loadConfig();
-        Map<String, String> snoozes = new LinkedHashMap<>(cur.snoozedUntilByAlertId());
+        Map<String, String> snoozes = pruneExpiredSnoozes(cur.snoozedUntilByAlertId());
         snoozes.put(alertId.trim(), Instant.now().plus(Duration.ofHours(safeHours)).toString());
         List<String> log = appendLog(cur.activityLog(),
                 "Snoozed alert '" + alertId.trim() + "' for " + safeHours + "h.");
         ConductorConfig updated = new ConductorConfig(
                 cur.mode(), cur.graduationPassStreak(), cur.expiryWarningDays(),
-                cur.autoNotifyExpiringQuarantine(), snoozes, cur.notifiedAtByAlertId(), log);
+                cur.autoNotifyExpiringQuarantine(), cur.autoHealConfidencePercent(),
+                cur.blastRadiusThresholdPercent(), cur.morningBriefEnabled(),
+                cur.morningBriefTime(), cur.lastMorningBriefDate(),
+                snoozes, cur.notifiedAtByAlertId(), log);
         persist(updated);
         return updated;
     }
@@ -175,23 +305,187 @@ public final class ConductorService {
         List<String> log = appendLog(cur.activityLog(), message.trim());
         persist(new ConductorConfig(
                 cur.mode(), cur.graduationPassStreak(), cur.expiryWarningDays(),
-                cur.autoNotifyExpiringQuarantine(), cur.snoozedUntilByAlertId(),
-                cur.notifiedAtByAlertId(), log));
+                cur.autoNotifyExpiringQuarantine(), cur.autoHealConfidencePercent(),
+                cur.blastRadiusThresholdPercent(), cur.morningBriefEnabled(),
+                cur.morningBriefTime(), cur.lastMorningBriefDate(),
+                cur.snoozedUntilByAlertId(), cur.notifiedAtByAlertId(), log));
+    }
+
+    public synchronized void startMorningBriefScheduler(BooleanSupplier dispatcher) {
+        stop();
+        if (dispatcher == null) {
+            return;
+        }
+        ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "aegis-conductor-brief");
+            t.setDaemon(true);
+            return t;
+        });
+        this.briefScheduler = exec;
+        exec.scheduleAtFixedRate(() -> {
+            try {
+                ConductorConfig cfg = loadConfig();
+                if (!cfg.morningBriefEnabled()) {
+                    return;
+                }
+                String today = LocalDate.now().toString();
+                if (today.equals(cfg.lastMorningBriefDate())) {
+                    return;
+                }
+                String hhmm = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+                if (hhmm.compareTo(cfg.morningBriefTime()) >= 0 && dispatcher.getAsBoolean()) {
+                    markMorningBriefSent(today);
+                }
+            } catch (RuntimeException ignored) {
+                // Keep daemon alive
+            }
+        }, 60, 60, TimeUnit.SECONDS);
+    }
+
+    public synchronized void stop() {
+        ScheduledExecutorService exec = this.briefScheduler;
+        this.briefScheduler = null;
+        if (exec != null) {
+            exec.shutdownNow();
+        }
+    }
+
+    private synchronized void markMorningBriefSent(String dateStr) {
+        ConductorConfig cur = loadConfig();
+        List<String> log = appendLog(cur.activityLog(),
+                "Dispatched scheduled Morning Brief (" + cur.morningBriefTime() + ").");
+        persist(new ConductorConfig(
+                cur.mode(), cur.graduationPassStreak(), cur.expiryWarningDays(),
+                cur.autoNotifyExpiringQuarantine(), cur.autoHealConfidencePercent(),
+                cur.blastRadiusThresholdPercent(), cur.morningBriefEnabled(),
+                cur.morningBriefTime(), dateStr,
+                cur.snoozedUntilByAlertId(), cur.notifiedAtByAlertId(), log));
     }
 
     /**
-     * Evaluates live workspace state, Sprint/Cycle progress, Self-Healing status, Failure Triage,
-     * and 7-day Quarantine timers. In Co-Pilot / Autopilot mode, automatically graduates
-     * quarantined scenarios that have achieved the required consecutive clean pass streak.
+     * Evaluates the Blast-Radius Circuit Breaker. When &gt;= thresholdPercent of scenarios
+     * fail or require healing (with at least 3 scenarios executed), trips the breaker to
+     * protect against masking an environment/auth outage.
+     */
+    public BlastRadiusStatus evaluateBlastRadius(WorkspaceSnapshot workspace, int thresholdPercent) {
+        int safeThreshold = Math.max(15, Math.min(80, thresholdPercent));
+        TestRunSummary run = workspace == null ? null : workspace.latestRun();
+        int total = run == null ? 0 : Math.max(0, run.total());
+        int failed = run == null ? 0 : Math.max(0, run.failed() + run.broken());
+        long unpatchedHeals = (workspace == null || workspace.healingEvents() == null)
+                ? 0L
+                : workspace.healingEvents().stream().filter(h -> h != null && !h.patched()).count();
+        int affected = Math.min(total, (int) Math.max(failed, Math.min(total, failed + unpatchedHeals)));
+        int pct = total <= 0 ? 0 : (int) Math.round((affected * 100.0) / total);
+        boolean tripped = total >= 3 && pct >= safeThreshold;
+        String summary = tripped
+                ? "TRIPPED (" + pct + "% affected: " + affected + "/" + total
+                        + " scenarios >= " + safeThreshold + "% limit) — auto-healing paused!"
+                : "Healthy (" + pct + "% affected, limit " + safeThreshold + "%)";
+        return new BlastRadiusStatus(tripped, pct, safeThreshold, affected, total, summary);
+    }
+
+    /**
+     * Runs confidence-gated bulk auto-healing across all eligible unpatched locator groups
+     * unless blocked by the Blast-Radius Circuit Breaker.
+     */
+    public synchronized AutoHealSummary runConfidenceGatedAutoHeal(
+            WorkspaceSnapshot workspace,
+            LocatorPatcher patcher) throws IOException {
+        ConductorConfig cfg = loadConfig();
+        BlastRadiusStatus breaker = evaluateBlastRadius(workspace, cfg.blastRadiusThresholdPercent());
+        if (breaker.tripped()) {
+            String msg = "Blocked by Blast-Radius Circuit Breaker (" + breaker.affectedPercent()
+                    + "% affected >= " + breaker.thresholdPercent()
+                    + "%). Investigate environment/deployment outage first.";
+            recordActivity(msg);
+            return new AutoHealSummary(true, 0, 0, 0, 0, List.of(), msg);
+        }
+        if (patcher == null || workspace == null) {
+            return new AutoHealSummary(false, 0, 0, 0, 0, List.of(), "No workspace or patcher available.");
+        }
+        List<LocatorGroup> groups = patcher.groupBrokenLocators(workspace.healingEvents());
+        double minConf = cfg.autoHealConfidencePercent() / 100.0;
+        int eligible = 0;
+        int patchedGroups = 0;
+        int filesPatched = 0;
+        int occurrences = 0;
+        List<String> files = new ArrayList<>();
+        for (LocatorGroup g : groups) {
+            if (!g.allPatched() && g.maxConfidence() >= minConf) {
+                eligible++;
+                BulkPatchResult res = patcher.applyBulkFix(
+                        g.targetName(), g.failedLocator(), g.healedLocator());
+                if (res.applied()) {
+                    patchedGroups++;
+                    filesPatched += res.filesPatched();
+                    occurrences += res.occurrencesPatched();
+                    for (String f : res.patchedFiles()) {
+                        if (!files.contains(f)) {
+                            files.add(f);
+                        }
+                    }
+                }
+            }
+        }
+        String msg = patchedGroups > 0
+                ? "Confidence-Gated Auto-Heal (>=" + cfg.autoHealConfidencePercent() + "%) patched "
+                        + occurrences + " occurrence(s) across " + filesPatched
+                        + " file(s) (" + patchedGroups + " locator group(s))."
+                : (eligible == 0
+                        ? "No unpatched locator groups met the >=" + cfg.autoHealConfidencePercent()
+                                + "% confidence threshold."
+                        : "Eligible locator groups were already patched on disk.");
+        if (patchedGroups > 0) {
+            recordActivity(msg);
+        }
+        return new AutoHealSummary(false, eligible, patchedGroups, filesPatched, occurrences,
+                List.copyOf(files), msg);
+    }
+
+    public ConductorBriefing evaluateBriefing(
+            WorkspaceSnapshot workspace,
+            SprintCycleSnapshot sprint,
+            HistoryInsights history,
+            RunHistoryStore historyStore,
+            int activeFailureCount) {
+        return evaluateBriefing(workspace, sprint, history, historyStore, activeFailureCount, null);
+    }
+
+    /**
+     * Evaluates live workspace state, Sprint/Cycle progress, Self-Healing bulk groups,
+     * Blast-Radius Circuit Breaker, Latency Drift, Failure Triage, and 7-day Quarantine timers.
+     * In Co-Pilot/Autopilot mode, auto-graduates quarantined tests after N clean passes;
+     * in Autopilot mode (when breaker is healthy), auto-patches &gt;= threshold locator groups.
      */
     public synchronized ConductorBriefing evaluateBriefing(
             WorkspaceSnapshot workspace,
             SprintCycleSnapshot sprint,
             HistoryInsights history,
             RunHistoryStore historyStore,
-            int activeFailureCount) {
+            int activeFailureCount,
+            LocatorPatcher locatorPatcher) {
         ConductorConfig cfg = loadConfig();
         Instant now = Instant.now();
+
+        // 0. Blast-Radius Circuit Breaker evaluation
+        BlastRadiusStatus breaker = evaluateBlastRadius(workspace, cfg.blastRadiusThresholdPercent());
+
+        // Autopilot housekeeping: confidence-gated bulk auto-heal when breaker is NOT tripped
+        final int initialHealConf = cfg.autoHealConfidencePercent();
+        if (MODE_AUTOPILOT.equals(cfg.mode()) && !breaker.tripped() && locatorPatcher != null
+                && workspace != null && workspace.healingEvents() != null) {
+            boolean hasEligible = workspace.healingEvents().stream()
+                    .anyMatch(h -> h != null && !h.patched()
+                            && (h.confidence() * 100.0) >= initialHealConf);
+            if (hasEligible) {
+                try {
+                    runConfidenceGatedAutoHeal(workspace, locatorPatcher);
+                } catch (IOException ignored) {
+                    // Best-effort autopilot healing
+                }
+            }
+        }
 
         // Co-Pilot / Autopilot housekeeping: auto-graduate quarantined tests after N clean passes
         HistoryInsights effectiveHistory = history;
@@ -209,6 +503,24 @@ public final class ConductorService {
         }
 
         List<ConductorAlert> alerts = new ArrayList<>();
+
+        // 0. Blast-Radius Circuit Breaker alert (CRITICAL)
+        if (breaker.tripped()) {
+            String id = "blast-radius-breaker";
+            alerts.add(new ConductorAlert(
+                    id,
+                    "CRITICAL",
+                    "CIRCUIT_BREAKER",
+                    "Blast-Radius Circuit Breaker Tripped (" + breaker.affectedPercent() + "% affected)",
+                    breaker.affectedCount() + " of " + breaker.totalScenarios()
+                            + " scenario(s) failed or drifted (>=" + breaker.thresholdPercent()
+                            + "% limit). Auto-healing is paused to avoid masking an environment or auth outage.",
+                    "open-tab",
+                    "Inspect Failure Triage",
+                    "triage",
+                    isSnoozed(cfg, id, now)
+            ));
+        }
 
         // 1. Quarantine Watchdog: Expired (CRITICAL), Expiring Soon (WARNING), Ready to Graduate (ACTION)
         if (effectiveHistory != null && effectiveHistory.scenarioStability() != null) {
@@ -412,6 +724,57 @@ public final class ConductorService {
             }
         }
 
+        List<LocatorGroup> locatorGroups = locatorPatcher == null
+                ? List.of() : locatorPatcher.groupBrokenLocators(heals);
+        final int activeHealConf = cfg.autoHealConfidencePercent();
+        long highConfGroups = locatorGroups.stream()
+                .filter(g -> !g.allPatched()
+                        && (g.maxConfidence() * 100.0) >= activeHealConf)
+                .count();
+        if (highConfGroups > 0 && !breaker.tripped()) {
+            String id = "healing-auto-eligible";
+            alerts.add(new ConductorAlert(
+                    id,
+                    "ACTION",
+                    "SELF_HEALING",
+                    highConfGroups + " high-confidence locator group(s) ready for 1-click Bulk Auto-Heal",
+                    "Grouped broken selectors meet your >=" + cfg.autoHealConfidencePercent()
+                            + "% confidence gate. Auto-patch all occurrences across affected files in 1 click.",
+                    "run-auto-heal",
+                    "Auto-Heal >=" + cfg.autoHealConfidencePercent() + "% Now",
+                    "",
+                    isSnoozed(cfg, id, now)
+            ));
+        }
+
+        // 5. Performance Latency Drift Watchdog (runs are oldest-first; index size-1 is latest)
+        if (effectiveHistory != null && effectiveHistory.runs() != null
+                && effectiveHistory.runs().size() >= 4) {
+            List<RunHistoryEntry> recent = effectiveHistory.runs();
+            int n = recent.size();
+            long latestSec = recent.get(n - 1).durationSeconds();
+            double baselineSec = recent.subList(Math.max(0, n - 6), n - 1).stream()
+                    .mapToLong(RunHistoryEntry::durationSeconds)
+                    .average().orElse(0.0);
+            if (baselineSec >= 3.0 && latestSec >= baselineSec * 1.4 && (latestSec - baselineSec) >= 5.0) {
+                String id = "perf-latency-drift";
+                int pctSlower = (int) Math.round(((latestSec - baselineSec) * 100.0) / baselineSec);
+                alerts.add(new ConductorAlert(
+                        id,
+                        "WARNING",
+                        "PERFORMANCE",
+                        "Suite latency spiked +" + pctSlower + "% (" + latestSec + "s vs "
+                                + Math.round(baselineSec) + "s baseline)",
+                        "Latest execution ran significantly slower than the recent 5-run baseline. "
+                                + "Check Performance Observability for slow scenarios or API bottlenecks.",
+                        "open-tab",
+                        "Open Performance",
+                        "performance",
+                        isSnoozed(cfg, id, now)
+                ));
+            }
+        }
+
         int critical = 0;
         int warning = 0;
         int activeActions = 0;
@@ -435,6 +798,12 @@ public final class ConductorService {
                 cfg.mode(),
                 cfg.graduationPassStreak(),
                 cfg.expiryWarningDays(),
+                cfg.autoHealConfidencePercent(),
+                cfg.blastRadiusThresholdPercent(),
+                cfg.morningBriefEnabled(),
+                cfg.morningBriefTime(),
+                breaker,
+                locatorGroups,
                 headline,
                 sprintLabel,
                 activeActions,
@@ -445,6 +814,232 @@ public final class ConductorService {
                 cfg.activityLog(),
                 now.toString()
         );
+    }
+
+    /**
+     * Ask-Conductor Root-Cause &amp; Hardened Step Assistant — classifies real app/API/auth/JS
+     * failures into plain-English explanations, dev fixes, and resilient Gherkin/Java steps.
+     */
+    public RootCauseDiagnosis diagnoseFailure(
+            String scenarioName,
+            String errorMessage,
+            List<String> networkFailures,
+            List<String> consoleErrors) {
+        String name = (scenarioName == null || scenarioName.isBlank()) ? "Failed Scenario" : scenarioName.trim();
+        String err = errorMessage == null ? "" : errorMessage;
+        String netJoined = networkFailures == null ? "" : String.join(" | ", networkFailures);
+        String conJoined = consoleErrors == null ? "" : String.join(" | ", consoleErrors);
+        String combined = (err + " " + netJoined + " " + conJoined).toLowerCase(Locale.ROOT);
+
+        if (combined.contains("500") || combined.contains("502") || combined.contains("503")
+                || combined.contains("internal server error")) {
+            return new RootCauseDiagnosis(
+                    name,
+                    "BACKEND_5XX",
+                    "CRITICAL",
+                    "Backend service returned an HTTP 5xx server error during '" + name
+                            + "'. The UI assertion failed as a downstream symptom — this is a real server defect.",
+                    "Inspect server logs & stack trace for the failing endpoint ("
+                            + (netJoined.isBlank() ? "API endpoint" : netJoined)
+                            + "), add a regression unit test, and return a handled response.",
+                    "Then the API should respond with HTTP 200 within 3000 ms",
+                    "Conductor Local Root-Cause Engine"
+            );
+        }
+        if (combined.contains("401") || combined.contains("403") || combined.contains("unauthorized")
+                || combined.contains("session expired")) {
+            return new RootCauseDiagnosis(
+                    name,
+                    "AUTH_401_403",
+                    "HIGH",
+                    "Authentication or session token was rejected (HTTP 401/403) during '" + name + "'.",
+                    "Verify session cookie/JWT refresh logic and ensure test credentials/roles match "
+                            + "the target environment.",
+                    "Given the user authenticates with a valid session before checkout",
+                    "Conductor Local Root-Cause Engine"
+            );
+        }
+        if (combined.contains("typeerror") || combined.contains("referenceerror")
+                || combined.contains("uncaught") || combined.contains("undefined")) {
+            return new RootCauseDiagnosis(
+                    name,
+                    "FRONTEND_JS_CRASH",
+                    "HIGH",
+                    "Uncaught JavaScript runtime exception crashed client-side rendering in '" + name + "'.",
+                    "Guard against null/undefined state in the frontend handler reported in browser console "
+                            + "errors and add a frontend component unit test.",
+                    "Then the page should render with 0 uncaught console errors",
+                    "Conductor Local Root-Cause Engine"
+            );
+        }
+        if (combined.contains("nosuchelement") || combined.contains("selector") || combined.contains("locator")) {
+            return new RootCauseDiagnosis(
+                    name,
+                    "LOCATOR_DRIFT",
+                    "MEDIUM",
+                    "UI selector could not be located on the page in '" + name + "'.",
+                    "Add a stable data-test attribute to the interactive element, or use Self-Healing "
+                            + "inline Fix & Verify to patch the selector cleanly.",
+                    "When I click \"Submit\" using locator \"[data-test='submit-btn']\"",
+                    "Conductor Local Root-Cause Engine"
+            );
+        }
+        if (combined.contains("expected") || combined.contains("total:") || combined.contains("$")) {
+            return new RootCauseDiagnosis(
+                    name,
+                    "PRICING_ASSERTION_BUG",
+                    "HIGH",
+                    "Rendered business value did not match expected acceptance criteria in '" + name
+                            + "' (possible pricing, calculation, or copy regression).",
+                    "Verify business calculation logic on both backend API payload and UI subtotal formatter.",
+                    "Then I should see \"Order Confirmed — Total: $99.00\"",
+                    "Conductor Local Root-Cause Engine"
+            );
+        }
+        return new RootCauseDiagnosis(
+                name,
+                "TIMING_OR_ASSERTION",
+                "MEDIUM",
+                "Scenario '" + name + "' failed waiting for expected UI/API state: "
+                        + (err.isBlank() ? "check captured screenshot & logs." : err),
+                "Inspect captured screenshot and network trace in Failure Triage; if intermittent, "
+                        + "quarantine under 7-day SLA while stabilizing async waits.",
+                "Then I should see the expected confirmation state within 10 seconds",
+                "Conductor Local Root-Cause Engine"
+        );
+    }
+
+    /**
+     * Generates a printable, auditable HTML Release Quality Certificate with SHA-256 stamp.
+     */
+    public String buildReleaseCertificateHtml(
+            ConductorBriefing briefing,
+            WorkspaceSnapshot workspace,
+            SprintCycleSnapshot sprint,
+            HistoryInsights history,
+            String appVersion) {
+        String sprintLabel = (briefing == null || briefing.sprintLabel() == null)
+                ? "Sprint 1 · Cycle 1" : briefing.sprintLabel();
+        String modeLabel = (briefing == null || briefing.mode() == null)
+                ? MODE_ADVISOR : briefing.mode();
+        String generatedAt = (briefing == null || briefing.generatedAt() == null)
+                ? Instant.now().toString() : briefing.generatedAt();
+        String headline = (briefing == null || briefing.headline() == null)
+                ? "Release quality audit complete." : briefing.headline();
+        BlastRadiusStatus blast = briefing == null ? null : briefing.blastRadius();
+        int warnCount = briefing == null ? 0 : briefing.warningCount();
+
+        TestRunSummary run = workspace == null ? null : workspace.latestRun();
+        int total = run == null ? 0 : run.total();
+        int passed = run == null ? 0 : run.passed();
+        int failed = run == null ? 0 : run.failed() + run.broken();
+        int passRate = total > 0 ? (int) Math.round((passed * 100.0) / total) : 0;
+        int regTotal = (sprint == null || sprint.regressionPack() == null)
+                ? 0 : sprint.regressionPack().totalScenarios();
+        int expiredQ = history == null ? 0 : history.expiredQuarantineCount();
+        int activeQ = history == null ? 0 : history.quarantinedCount();
+        boolean breakerTripped = blast != null && blast.tripped();
+        String verdict = breakerTripped || expiredQ > 0 || failed > 0
+                ? "NO-GO"
+                : (warnCount > 0 || activeQ > 0 ? "GO WITH CAUTION" : "GO — APPROVED");
+        String verdictColor = verdict.startsWith("NO-GO") ? "#dc2626"
+                : (verdict.contains("CAUTION") ? "#d97706" : "#059669");
+        String payloadToHash = appVersion + "|" + sprintLabel + "|" + verdict
+                + "|" + passed + "/" + total + "|reg=" + regTotal
+                + "|q=" + activeQ + "/" + expiredQ + "|breaker=" + breakerTripped
+                + "|" + generatedAt;
+        String sha = shortSha256(payloadToHash);
+
+        return """
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                  <meta charset="UTF-8">
+                  <title>Aegis Release Quality Certificate — %s</title>
+                  <style>
+                    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                           background:#f8fafc; color:#0f172a; margin:32px; }
+                    .cert { max-width:860px; margin:0 auto; background:#fff; border:2px solid #1e293b;
+                            border-radius:14px; padding:32px 36px; box-shadow:0 12px 30px rgba(15,23,42,.08); }
+                    .top { display:flex; justify-content:space-between; align-items:center;
+                           border-bottom:2px solid #e2e8f0; padding-bottom:16px; margin-bottom:20px; }
+                    .stamp { padding:8px 18px; border-radius:999px; font-weight:800; color:#fff;
+                             background:%s; font-size:14px; letter-spacing:.04em; }
+                    .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin:18px 0; }
+                    .kpi { background:#f1f5f9; border:1px solid #cbd5e1; border-radius:10px; padding:12px; }
+                    .kpi span { display:block; font-size:11px; color:#64748b; text-transform:uppercase; }
+                    .kpi strong { font-size:22px; color:#0f172a; }
+                    .meta { font-size:13px; color:#475569; line-height:1.6; }
+                    .sig { margin-top:24px; padding-top:14px; border-top:1px dashed #cbd5e1;
+                           font-family:ui-monospace, Menlo, monospace; font-size:12px; color:#475569; }
+                  </style>
+                </head>
+                <body>
+                  <div class="cert">
+                    <div class="top">
+                      <div>
+                        <h1 style="margin:0; font-size:24px;">Aegis QA Studio — Release Quality Certificate</h1>
+                        <div class="meta">%s &bull; Engine Version v%s &bull; Conductor Mode: %s</div>
+                      </div>
+                      <span class="stamp">%s</span>
+                    </div>
+                    <div class="grid">
+                      <div class="kpi"><span>Execution Pass Rate</span><strong>%d%% (%d/%d)</strong></div>
+                      <div class="kpi"><span>Regression Pack</span><strong>%d tests</strong></div>
+                      <div class="kpi"><span>Quarantine SLAs</span><strong>%d active / %d exp</strong></div>
+                      <div class="kpi"><span>Blast-Radius Gate</span><strong>%s</strong></div>
+                    </div>
+                    <p class="meta"><strong>Conductor Summary:</strong> %s</p>
+                    <p class="meta"><strong>Blast-Radius Status:</strong> %s</p>
+                    <div class="sig">
+                      Issued At: %s<br>
+                      Integrity Digest (SHA-256): %s
+                    </div>
+                  </div>
+                </body>
+                </html>
+                """.formatted(
+                escHtml(sprintLabel),
+                verdictColor,
+                escHtml(sprintLabel),
+                escHtml(appVersion),
+                escHtml(modeLabel.toUpperCase(Locale.ROOT)),
+                escHtml(verdict),
+                passRate, passed, total,
+                regTotal,
+                activeQ, expiredQ,
+                breakerTripped ? "TRIPPED" : "CLEAR",
+                escHtml(headline),
+                escHtml(blast == null ? "Healthy" : blast.summary()),
+                escHtml(generatedAt),
+                sha
+        );
+    }
+
+    private static String normalizeBriefTime(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_MORNING_BRIEF_TIME;
+        }
+        String trimmed = raw.trim();
+        return trimmed.matches("^([01]\\d|2[0-3]):[0-5]\\d$") ? trimmed : DEFAULT_MORNING_BRIEF_TIME;
+    }
+
+    private static String shortSha256(String input) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(input.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash).substring(0, 32);
+        } catch (NoSuchAlgorithmException e) {
+            return "unavailable";
+        }
+    }
+
+    private static String escHtml(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 
     public String buildDigestMarkdown(ConductorBriefing briefing) {

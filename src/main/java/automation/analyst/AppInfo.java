@@ -16,9 +16,9 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** YYMM.<iteration> CalVer format: 2701.1 = January 2027, Iteration 1. */
-    public static final String VERSION = "2701.1";
-    public static final String RELEASE_LABEL = "January 2027 \u2022 Iteration 1";
+    /** YYMM.<iteration> CalVer format: 2701.2 = January 2027, Iteration 2. */
+    public static final String VERSION = "2701.2";
+    public static final String RELEASE_LABEL = "January 2027 \u2022 Iteration 2";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
     private AppInfo() {
@@ -130,7 +130,7 @@ public final class AppInfo {
                         "Optional Gemini AI (Free Tier)"
                 ),
                 List.of(
-                        "The Conductor v1 (Autonomous QA Supervisor & 3-Speed Autonomy Dial)",
+                        "The Conductor v2 (Bulk Auto-Heal, Blast-Radius Breaker, AI Triage & Certificates)",
                         "2-Week Agile Sprint Cycles, In-Sprint & Production Shipped Regression Pack",
                         "Multi-Engine Elastic Auto-Cloning Analysts",
                         "Story-to-Gherkin & Excel/Jira Import Validation",
@@ -202,7 +202,7 @@ public final class AppInfo {
                         "v2701.1",
                         "Flagship: The Conductor v1, 2-Week Sprint Cycles & Calm UI",
                         "SHIPPED",
-                        "Jan 2027 (Current)",
+                        "Jan 2027",
                         List.of(
                                 "The Conductor v1: Always-on Top-Bar Status Strip, Slide-Over Briefing Drawer & "
                                         + "3-Speed Autonomy Dial (Advisor / Co-Pilot / Autopilot)",
@@ -216,22 +216,21 @@ public final class AppInfo {
                 ),
                 new RoadmapMilestone(
                         "v2701.2",
-                        "AI Failure Assistant, Smart Auto-Healing & Visual Diffing",
-                        "UP_NEXT",
-                        "Jan 2027 (Up Next)",
+                        "The Conductor v2: Bulk Auto-Heal, Blast-Radius Breaker & AI Triage",
+                        "SHIPPED",
+                        "Jan 2027 (Current)",
                         List.of(
-                                "Ask-Aegis AI root-cause chat & custom Java step body generator",
-                                "Confidence-gated Auto-Healing (>=90% auto-patch & re-verify) "
-                                        + "plugged into Conductor Autopilot",
-                                "Pixel-level visual regression baseline diffing with tolerance masks",
-                                "API Contract OpenAPI/Swagger drift alerts"
+                                "Bulk Locator Grouping & Confidence-Gated Auto-Heal (>=90% bulk patch)",
+                                "Blast-Radius Circuit Breaker (>=30% limit halts auto-healing on outages)",
+                                "Ask-Conductor Root-Cause Assistant & Hardened Step Recommender",
+                                "Scheduled Daily Morning Briefs, Latency Drift & Quality Certificates"
                         )
                 ),
                 new RoadmapMilestone(
                         "v2702.1",
                         "Enterprise Team Governance & Performance Trend Alerts",
-                        "PLANNED",
-                        "Feb 2027",
+                        "UP_NEXT",
+                        "Feb 2027 (Up Next)",
                         List.of(
                                 "Multi-user Role-Based Access Control (Admin / QA Lead / Viewer)",
                                 "Immutable compliance audit trail & signed PDF release certificates",

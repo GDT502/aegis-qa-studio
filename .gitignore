@@ -12,6 +12,12 @@ playwright-report/
 test-results/
 cypress/screenshots/
 cypress/videos/
+cypress/downloads/
+docs/*.docx
+docs/test-datasets/
+~$*.docx
+~$*.xlsx
+*.tmp
 *.iml
 .idea/
 .vscode/

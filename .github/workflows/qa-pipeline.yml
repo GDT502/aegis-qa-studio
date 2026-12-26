@@ -2,7 +2,6 @@ name: Aegis QA Studio CI & PR Quality Gate
 
 permissions:
   contents: read
-  pull-requests: write
 
 on:
   push:
@@ -44,6 +43,9 @@ jobs:
     name: Headless Firefox BDD Suite & PR Quality Gate
     needs: unit-and-studio-self-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -58,6 +60,7 @@ jobs:
       - name: Run Java BDD Acceptance Tests (Headless Firefox)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MOZ_HEADLESS: "1"
           TAG_FILTER: ${{ github.event.inputs.tag_filter || 'not @pending and not @wip' }}
         run: |
           FEATURE_COUNT=$(find src/test/resources/features -name '*.feature' 2>/dev/null | wc -l)
@@ -77,24 +80,25 @@ jobs:
         env:
           AEGIS_WEBHOOK_URL: ${{ secrets.AEGIS_WEBHOOK_URL }}
         run: |
+          [ -d target/classes ] || ./mvnw --batch-mode -q compile
           ./mvnw --batch-mode -q dependency:build-classpath -Dmdep.outputFile=target/ci-cp.txt
           CP="target/classes:$(cat target/ci-cp.txt)"
-          if [ -n "$AEGIS_WEBHOOK_URL" ]; then
-            java -cp "$CP" automation.analyst.TeamNotificationService \
-              --project-root . --write-pr-summary target/aegis-pr-summary.md \
-              --webhook-url "$AEGIS_WEBHOOK_URL"
-          else
-            java -cp "$CP" automation.analyst.TeamNotificationService \
-              --project-root . --write-pr-summary target/aegis-pr-summary.md
+          java -cp "$CP" automation.analyst.TeamNotificationService \
+            --project-root . --write-pr-summary target/aegis-pr-summary.md
+          if [ -f target/aegis-pr-summary.md ]; then
+            cat target/aegis-pr-summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
-          cat target/aegis-pr-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post or Update GitHub PR Quality Gate Comment
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
+            if (!fs.existsSync('target/aegis-pr-summary.md')) {
+              core.warning('target/aegis-pr-summary.md not found — skipping PR comment.');
+              return;
+            }
             const body = fs.readFileSync('target/aegis-pr-summary.md', 'utf8');
             const marker = '<!-- aegis-qa-pr-summary -->';
             const { data: comments } = await github.rest.issues.listComments({

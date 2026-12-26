@@ -529,10 +529,11 @@ function renderCoverageExplorer(data) {
                 <h4 style="margin:0;">${escapeHtml(feature.featureTitle)} ${lockBadge}</h4>
                 <div style="display:flex; gap:6px; flex-shrink:0; align-items:center; flex-wrap:wrap;">
                     <select class="compact-input cov-stage-select" title="Move feature across Release Lifecycle Stages" style="font-size:11.5px; padding:4px 8px;">
-                        <option value="in_dev" ${curStage === "in_dev" ? "selected" : ""}>1. Backlog / In Dev</option>
-                        <option value="ready_in_qa" ${curStage === "ready_in_qa" ? "selected" : ""}>2. Ready in QA</option>
-                        <option value="self_healing" ${curStage === "self_healing" ? "selected" : ""}>3. Self-Healing</option>
-                        <option value="shipped" ${curStage === "shipped" ? "selected" : ""}>4. Shipped Regression</option>
+                        <option value="in_dev" ${curStage === "in_dev" ? "selected" : ""}>1. In Dev (Waiting)</option>
+                        <option value="ready_in_qa" ${curStage === "ready_in_qa" ? "selected" : ""}>2. Current Cycle</option>
+                        <option value="in_sprint_regression" ${curStage === "in_sprint_regression" ? "selected" : ""}>3. In-Sprint Regression</option>
+                        <option value="self_healing" ${curStage === "self_healing" ? "selected" : ""}>4. Self-Healing</option>
+                        <option value="shipped" ${curStage === "shipped" ? "selected" : ""}>5. Production Shipped</option>
                     </select>
                     <button type="button" class="btn btn-secondary btn-sm cov-lock-btn" data-path="${escapeHtml(fullPath)}">
                         ${isLocked ? "Unlock" : "Lock"}
@@ -801,9 +802,10 @@ function renderHealingTable(events) {
     const container = $("healing-table-container");
     const previewPanel = $("patch-preview-panel");
     const verifyAllBtn = $("healing-verify-all-btn");
+    const isVerifying = Boolean(latestInlineVerifyStatus && latestInlineVerifyStatus.running);
     if (verifyAllBtn) {
         const hasPatched = (events || []).some(e => e.patched);
-        verifyAllBtn.disabled = !hasPatched && !(workspaceData && (workspaceData.features || []).some(f => detectFeatureStageKey(f.tags) === "self_healing"));
+        verifyAllBtn.disabled = isVerifying || (!hasPatched && !(workspaceData && (workspaceData.features || []).some(f => detectFeatureStageKey(f.tags) === "self_healing")));
     }
     if (!events.length) {
         if (previewPanel) {
@@ -910,15 +912,16 @@ function renderHealingStageScenarios(data) {
         wrap.innerHTML = `<div class="empty-state">No scenarios currently sitting in the Self-Healing stage. Fixed and verified tests automatically graduate to <strong>In-Sprint Regression</strong>.</div>`;
         return;
     }
+    const isVerifying = Boolean(latestInlineVerifyStatus && latestInlineVerifyStatus.running);
     wrap.innerHTML = healingFeatures.map(f => `
         <div class="reg-feat-row">
             <div>
-                <strong>${escapeHtml(f.title)}</strong>
+                <strong>${escapeHtml(f.featureTitle || f.title || f.relativePath)}</strong>
                 <div class="feature-meta" style="margin:2px 0 0;"><code>${escapeHtml(f.relativePath)}</code> &bull; ${(f.scenarios || []).length} scenario(s)</div>
             </div>
             <div class="header-controls">
                 <span class="pill pill-amber">Self-Healing Stage</span>
-                <button type="button" class="btn btn-primary btn-sm verify-stage-feature-btn" data-feat-path="${escapeHtml(f.relativePath)}">Verify Inline</button>
+                <button type="button" class="btn btn-primary btn-sm verify-stage-feature-btn" data-feat-path="${escapeHtml(f.relativePath)}" ${isVerifying ? "disabled" : ""}>Verify Inline</button>
             </div>
         </div>
     `).join("");
@@ -933,13 +936,15 @@ async function startInlineFixAndVerify(evt, alreadyPatched = false) {
     try {
         const browser = ($("run-browser") && $("run-browser").value) || "firefox";
         const targetKey = `${evt.targetName || ""}::${evt.failedLocator || ""}`;
+        const featureOnlyPath = (evt.patchedFile && evt.patchedFile.toLowerCase().endsWith(".feature"))
+            ? evt.patchedFile : "";
         const res = await fetchJson("/api/healing/fix-and-verify", {
             method: "POST",
             body: JSON.stringify({
                 targetName: evt.targetName,
                 failedLocator: alreadyPatched ? "" : evt.failedLocator,
                 healedLocator: alreadyPatched ? "" : evt.healedLocator,
-                featurePath: evt.patchedFile || "",
+                featurePath: featureOnlyPath,
                 targetKey,
                 browser,
                 targetStage: "in_sprint_regression"
@@ -998,16 +1003,19 @@ async function startInlineVerifyAll() {
 
 function startInlineVerifyPolling() {
     if (inlineVerifyPollTimer) { clearInterval(inlineVerifyPollTimer); }
+    let consecutiveErrors = 0;
     inlineVerifyPollTimer = setInterval(async () => {
         try {
             const st = await fetchJson("/api/healing/verify-status");
+            consecutiveErrors = 0;
             latestInlineVerifyStatus = st;
             renderInlineVerifyBanner(st);
             renderHealingTable((workspaceData && workspaceData.healingEvents) || []);
             if (!st.running) {
                 clearInterval(inlineVerifyPollTimer);
                 inlineVerifyPollTimer = null;
-                if (st.outcome === "PASSED_CLEAN") {
+                const isPromoted = st.outcome === "PASSED_CLEAN" || st.outcome === "PASSED_PROMOTED";
+                if (isPromoted) {
                     showToast(st.message || "Verified clean and promoted to In-Sprint Regression!");
                 } else if (st.outcome === "PASSED_NEEDS_MORE_FIXES") {
                     showToast(st.message || "Passed, but another drifted locator was found — review below.");
@@ -1017,27 +1025,32 @@ function startInlineVerifyPolling() {
                 await loadWorkspace();
             }
         } catch {
-            // Keep polling on transient error
+            consecutiveErrors++;
+            if (consecutiveErrors >= 15) {
+                clearInterval(inlineVerifyPollTimer);
+                inlineVerifyPollTimer = null;
+            }
         }
     }, 1000);
 }
 
 function renderInlineVerifyBanner(st) {
     const banner = $("healing-verify-banner");
-    if (!banner || !st || (!st.running && !st.outcome)) {
+    if (!banner || !st || (!st.running && (!st.outcome || st.outcome === "IDLE"))) {
         if (banner) { banner.classList.add("hidden"); }
         return;
     }
+    const isPromoted = st.outcome === "PASSED_CLEAN" || st.outcome === "PASSED_PROMOTED";
     banner.classList.remove("hidden");
     banner.className = "inline-verify-banner"
-        + (!st.running && st.outcome === "PASSED_CLEAN" ? " outcome-pass"
+        + (!st.running && isPromoted ? " outcome-pass"
             : (!st.running && st.outcome === "PASSED_NEEDS_MORE_FIXES" ? " outcome-warn"
                 : (!st.running && st.outcome === "FAILED" ? " outcome-fail" : "")));
     const pct = Math.max(0, Math.min(100, st.progressPercent || 0));
     if ($("healing-verify-title")) {
         $("healing-verify-title").textContent = st.running
             ? (st.phase || "Verifying healed scenario...")
-            : (st.outcome === "PASSED_CLEAN" ? "Verified Clean & Auto-Promoted!"
+            : (isPromoted ? "Verified Clean & Auto-Promoted!"
                 : (st.outcome === "PASSED_NEEDS_MORE_FIXES" ? "Passed — Another Drifted Locator Needs Fixing"
                     : "Verification Failed"));
     }
@@ -1045,15 +1058,15 @@ function renderInlineVerifyBanner(st) {
         $("healing-verify-detail").textContent = st.message || st.phase || "";
     }
     if ($("healing-verify-pct")) {
-        $("healing-verify-pct").textContent = st.running ? `${pct}%` : (st.outcome === "PASSED_CLEAN" ? "PROMOTED" : st.outcome);
+        $("healing-verify-pct").textContent = st.running ? `${pct}%` : (isPromoted ? "PROMOTED" : st.outcome);
         $("healing-verify-pct").className = "pill " + (st.running ? "pill-indigo"
-            : (st.outcome === "PASSED_CLEAN" ? "pill-green"
+            : (isPromoted ? "pill-green"
                 : (st.outcome === "PASSED_NEEDS_MORE_FIXES" ? "pill-amber" : "pill-red")));
     }
     if ($("healing-verify-fill")) {
         $("healing-verify-fill").style.width = `${pct}%`;
         $("healing-verify-fill").className = "inline-verify-fill"
-            + (!st.running && st.outcome === "PASSED_CLEAN" ? " done-pass"
+            + (!st.running && isPromoted ? " done-pass"
                 : (!st.running && st.outcome === "PASSED_NEEDS_MORE_FIXES" ? " done-warn"
                     : (!st.running && st.outcome === "FAILED" ? " done-fail" : "")));
     }
@@ -1859,6 +1872,8 @@ async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
         });
         renderFailureDebugger(res.failures || [], (latestInsightsData && latestInsightsData.evidence) || []);
         renderHistoryInsights(res.history || {});
+        loadSprintCycleState();
+        loadConductorBriefing();
         showToast(!currentlyQuarantined
             ? `Quarantined "${scenarioName}" (7-day time-box — auto-expires if unfixed).`
             : `Released "${scenarioName}" from quarantine.`);
@@ -2040,16 +2055,56 @@ function renderFailureDebugger(failures, evidenceList) {
                     <pre class="code-editor" style="margin:6px 0; max-height:90px; overflow:auto;">${escapeHtml(f.errorMessage)}</pre>
                     ${evidenceHtml}
                     <div class="failure-actions">
+                        <button type="button" class="btn btn-primary btn-sm ask-conductor-diag-btn" data-idx="${idx}">Ask Conductor Root-Cause</button>
                         <button type="button" class="chip copy-ticket-btn" data-idx="${idx}">Copy Jira / GitHub Bug Ticket</button>
                         <button type="button" class="chip rerun-one-failure-btn" data-name="${escapeHtml(f.scenarioName)}">Re-run Scenario</button>
                         <button type="button" class="chip quarantine-failure-btn" data-name="${escapeHtml(f.scenarioName)}" data-q="${f.quarantined ? "1" : "0"}">${f.quarantined ? "Release Quarantine" : "Quarantine Flake"}</button>
                         <button type="button" class="chip dismiss-failure-btn" data-name="${escapeHtml(f.scenarioName)}">Mark Resolved</button>
                     </div>
+                    <div class="conductor-diag-box hidden" id="conductor-diag-box-${idx}" style="margin-top:8px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid rgba(99,102,241,0.45); font-size:12.5px;"></div>
                 </div>
                 ${thumb}
             </div>
         `;
         el.appendChild(card);
+    });
+    el.querySelectorAll(".ask-conductor-diag-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const idx = Number(btn.dataset.idx);
+            const f = failures[idx];
+            const box = $("conductor-diag-box-" + idx);
+            if (!f || !box) { return; }
+            btn.disabled = true;
+            btn.textContent = "Analyzing...";
+            try {
+                const netStrings = (f.networkFailures || []).map(n => `${n.status || "ERR"} ${n.method || "GET"} ${n.url || ""}`);
+                const conStrings = (f.consoleErrors || []).map(c => c.message || "");
+                const diag = await fetchJson("/api/conductor/diagnose", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        scenarioName: f.scenarioName,
+                        errorMessage: f.errorMessage || "",
+                        networkFailures: netStrings,
+                        consoleErrors: conStrings
+                    })
+                });
+                box.classList.remove("hidden");
+                box.innerHTML = `
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                        <strong>The Conductor Root-Cause Analysis</strong>
+                        <span class="pill pill-indigo">${escapeHtml(diag.category)} &bull; ${escapeHtml(diag.severity)}</span>
+                    </div>
+                    <div style="margin-bottom:5px;"><strong>Root Cause:</strong> ${escapeHtml(diag.rootCause)}</div>
+                    <div style="margin-bottom:5px;"><strong>Developer Fix:</strong> ${escapeHtml(diag.developerFix)}</div>
+                    <div><strong>Suggested Hardened Step:</strong> <code>${escapeHtml(diag.suggestedStep)}</code></div>
+                `;
+            } catch (err) {
+                showToast("Conductor diagnosis failed: " + err.message, true);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Ask Conductor Root-Cause";
+            }
+        });
     });
     el.querySelectorAll(".copy-ticket-btn").forEach(btn => {
         btn.addEventListener("click", async () => {
@@ -5042,7 +5097,8 @@ function escapeHtml(value) {
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 async function loadJiraEnvStatus() {
@@ -6003,6 +6059,8 @@ function bindEvents() {
             closeSelfTestModal();
             closeAboutModal();
             closeWallboard();
+            closeConductorDrawer();
+            closeTestModeModal();
         }
     });
     if ($("wallboard-open-btn")) { $("wallboard-open-btn").addEventListener("click", openWallboard); }
@@ -7510,8 +7568,8 @@ async function openAboutModal(defaultTab = "info") {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2701.1"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2701.1"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2701.2"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2701.2"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;
@@ -7673,7 +7731,7 @@ function renderTestModeStatus(st) {
         if (!steps.length) {
             listEl.innerHTML = st.running
                 ? `<div class="empty-state">Shadow Aegis server is booting &amp; launching Firefox E2E journey...</div>`
-                : `<div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across 10 end-to-end user journeys.</div>`;
+                : `<div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across ${st.totalSteps || 15} end-to-end user journeys.</div>`;
         } else {
             listEl.innerHTML = steps.map(s => {
                 const cls = s.status === "PASS" ? "pass" : (s.status === "WARN" ? "warn" : "fail");
@@ -7699,9 +7757,11 @@ function renderTestModeStatus(st) {
         if (shots.length) {
             const ts = Date.now();
             shotsGrid.innerHTML = shots.map(u => {
+                const safeUrl = safeAssetUrl(u);
+                if (!safeUrl) { return ""; }
                 const name = u.split("/").pop().replace(/\.png$/i, "").replace(/_/g, " ");
-                return `<a class="tm-shot-card" href="${escapeHtml(u)}?t=${ts}" target="_blank" rel="noopener noreferrer">
-                    <img src="${escapeHtml(u)}?t=${ts}" alt="${escapeHtml(name)}">
+                return `<a class="tm-shot-card" href="${escapeHtml(safeUrl)}?t=${ts}" target="_blank" rel="noopener noreferrer">
+                    <img src="${escapeHtml(safeUrl)}?t=${ts}" alt="${escapeHtml(name)}">
                     <span>${escapeHtml(name)}</span>
                 </a>`;
             }).join("");
@@ -7909,7 +7969,7 @@ function renderRegressionPack(snap) {
                     const stUpper = String(f.latestStatus || "NOT_RUN").toUpperCase();
                     const statusPill = stUpper === "FAILED"
                         ? `<span class="pill pill-red">Failed</span>`
-                        : (stUpper === "SUCCESS" ? `<span class="pill pill-green">${f.scenarioCount} passed</span>`
+                        : ((stUpper === "PASSED" || stUpper === "SUCCESS") ? `<span class="pill pill-green">${f.scenarioCount} passed</span>`
                             : `<span class="pill pill-muted">${f.scenarioCount} test(s)</span>`);
                     const qPill = f.quarantined
                         ? `<span class="pill ${f.quarantineExpired ? "pill-red" : "pill-amber"}">${f.quarantineExpired ? "Quarantine Expired" : "Quarantined"}</span>`
@@ -7997,11 +8057,105 @@ async function loadConductorBriefing() {
     try {
         latestConductorBriefing = await fetchJson("/api/conductor/briefing");
         renderConductorStrip(latestConductorBriefing);
+        renderHealingBulkGroups(latestConductorBriefing);
         if ($("conductor-drawer-backdrop") && !$("conductor-drawer-backdrop").classList.contains("hidden")) {
             renderConductorDrawer(latestConductorBriefing);
         }
     } catch {
         // Non-fatal
+    }
+}
+
+function renderHealingBulkGroups(b) {
+    const wrap = $("healing-groups-container");
+    const confGate = (b && b.autoHealConfidencePercent) || 90;
+    if ($("healing-autoheal-btn")) {
+        $("healing-autoheal-btn").textContent = `Auto-Heal \u2265${confGate}%`;
+    }
+    if (!wrap) { return; }
+    const groups = (b && b.locatorGroups) || [];
+    const unpatchedGroups = groups.filter(g => !g.allPatched);
+    if (!unpatchedGroups.length) {
+        wrap.classList.add("hidden");
+        wrap.innerHTML = "";
+        return;
+    }
+    wrap.classList.remove("hidden");
+    wrap.innerHTML = `
+        <div class="conductor-dial-card" style="padding:12px 14px;">
+            <div class="card-header" style="margin-bottom:8px;">
+                <strong style="font-size:13.5px;">Bulk Locator Groups (${unpatchedGroups.length} unique selector${unpatchedGroups.length === 1 ? "" : "s"})</strong>
+                <span class="feature-meta" style="margin:0;">1 broken UI selector affecting multiple tests can be bulk-patched in 1 click</span>
+            </div>
+            <div class="stack-list" style="gap:6px;">
+                ${unpatchedGroups.map((g, i) => `
+                    <div class="reg-feat-row">
+                        <div>
+                            <strong>${escapeHtml(g.targetName)}</strong>
+                            <span class="pill ${Math.round(g.maxConfidence * 100) >= confGate ? "pill-green" : "pill-amber"}" style="margin-left:6px;">${Math.round(g.maxConfidence * 100)}% conf</span>
+                            <span class="pill pill-indigo" style="margin-left:4px;">${g.unpatchedOccurrences} occurrence(s) &bull; ${(g.matchingFiles || []).length} file(s)</span>
+                            <div class="feature-meta" style="margin-top:3px;"><code>${escapeHtml(g.failedLocator)}</code> &rarr; <code>${escapeHtml(g.healedLocator)}</code></div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm bulk-patch-group-btn" data-grp-idx="${i}">Bulk Patch All</button>
+                    </div>
+                `).join("")}
+            </div>
+        </div>
+    `;
+    wrap.querySelectorAll(".bulk-patch-group-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const g = unpatchedGroups[Number(btn.dataset.grpIdx)];
+            if (!g) { return; }
+            try {
+                const res = await fetchJson("/api/healing/bulk-fix", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        targetName: g.targetName,
+                        failedLocator: g.failedLocator,
+                        healedLocator: g.healedLocator
+                    })
+                });
+                showToast((res && res.result && res.result.message) || "Bulk patch applied!");
+                await loadWorkspace();
+            } catch (err) {
+                showToast("Bulk patch failed: " + err.message, true);
+            }
+        });
+    });
+}
+
+async function runConductorAutoHeal() {
+    try {
+        const res = await fetchJson("/api/conductor/auto-heal", { method: "POST", body: "{}" });
+        const sum = res && res.summary;
+        showToast((sum && sum.message) || "Confidence-gated auto-heal completed.", !!(sum && sum.blockedByBreaker));
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Auto-heal failed: " + err.message, true);
+    }
+}
+
+async function saveConductorPolicy() {
+    try {
+        const autoHealConfidencePercent = Number($("conductor-heal-conf-select") ? $("conductor-heal-conf-select").value : 90);
+        const blastRadiusThresholdPercent = Number($("conductor-blast-select") ? $("conductor-blast-select").value : 30);
+        const morningBriefEnabled = Boolean($("conductor-brief-enabled") && $("conductor-brief-enabled").checked);
+        const morningBriefTime = ($("conductor-brief-time") && $("conductor-brief-time").value) || "09:00";
+        const briefing = await fetchJson("/api/conductor/config", {
+            method: "POST",
+            body: JSON.stringify({
+                autoHealConfidencePercent,
+                blastRadiusThresholdPercent,
+                morningBriefEnabled,
+                morningBriefTime
+            })
+        });
+        latestConductorBriefing = briefing;
+        renderConductorStrip(briefing);
+        renderConductorDrawer(briefing);
+        showToast("Saved Conductor v2 guardrails & Morning Brief policy!");
+    } catch (err) {
+        showToast("Could not save policy: " + err.message, true);
     }
 }
 
@@ -8078,6 +8232,25 @@ function renderConductorDrawer(b) {
     }
     if ($("conductor-drawer-sprint-label")) {
         $("conductor-drawer-sprint-label").textContent = b.sprintLabel || "Sprint 1 · Cycle 1";
+    }
+    if ($("conductor-breaker-pill") && b.blastRadius) {
+        const br = b.blastRadius;
+        $("conductor-breaker-pill").textContent = br.tripped
+            ? `TRIPPED (${br.affectedPercent}% / ${br.thresholdPercent}%)`
+            : `Breaker Clear (${br.affectedPercent}% / ${br.thresholdPercent}%)`;
+        $("conductor-breaker-pill").className = "pill " + (br.tripped ? "pill-red" : "pill-green");
+    }
+    if ($("conductor-heal-conf-select") && b.autoHealConfidencePercent) {
+        $("conductor-heal-conf-select").value = String(b.autoHealConfidencePercent);
+    }
+    if ($("conductor-blast-select") && b.blastRadiusThresholdPercent) {
+        $("conductor-blast-select").value = String(b.blastRadiusThresholdPercent);
+    }
+    if ($("conductor-brief-enabled")) {
+        $("conductor-brief-enabled").checked = Boolean(b.morningBriefEnabled);
+    }
+    if ($("conductor-brief-time") && b.morningBriefTime) {
+        $("conductor-brief-time").value = b.morningBriefTime;
     }
 
     const summary = $("conductor-sprint-summary");
@@ -8166,7 +8339,11 @@ async function executeConductorAction(actionType, actionTarget) {
     }
     if (actionType === "rerun-scenario") {
         closeConductorDrawer();
-        triggerTagRun("@stage:In_Sprint_Regression or @stage:Shipped_Regression or @stage:Ready_in_QA");
+        if (actionTarget) {
+            handleRerunScenarios([actionTarget], `Re-running "${actionTarget}" via The Conductor...`);
+        } else {
+            triggerTagRun("@stage:In_Sprint_Regression or @stage:Shipped_Regression or @stage:Ready_in_QA");
+        }
         return;
     }
     try {
@@ -8247,6 +8424,9 @@ function initSprintAndConductorUi() {
         });
     });
 
+    if ($("healing-autoheal-btn")) {
+        $("healing-autoheal-btn").addEventListener("click", runConductorAutoHeal);
+    }
     if ($("healing-verify-all-btn")) {
         $("healing-verify-all-btn").addEventListener("click", startInlineVerifyAll);
     }
@@ -8288,6 +8468,12 @@ function initSprintAndConductorUi() {
     document.querySelectorAll("#conductor-autonomy-dial .seg-btn").forEach(btn => {
         btn.addEventListener("click", () => setConductorMode(btn.dataset.conductorMode));
     });
+    if ($("conductor-save-policy-btn")) {
+        $("conductor-save-policy-btn").addEventListener("click", saveConductorPolicy);
+    }
+    if ($("conductor-autoheal-btn")) {
+        $("conductor-autoheal-btn").addEventListener("click", runConductorAutoHeal);
+    }
     if ($("conductor-refresh-btn")) {
         $("conductor-refresh-btn").addEventListener("click", loadConductorBriefing);
     }

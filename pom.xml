@@ -23,6 +23,7 @@
         <logback.version>1.5.12</logback.version>
         <gson.version>2.15.0</gson.version>
         <maven.surefire.version>3.5.2</maven.surefire.version>
+        <skipUTs>false</skipUTs>
         <maven.checkstyle.version>3.6.0</maven.checkstyle.version>
         <checkstyle.version>10.21.4</checkstyle.version>
         <exec.maven.version>3.5.0</exec.maven.version>
@@ -142,6 +143,7 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>${maven.surefire.version}</version>
                 <configuration>
+                    <skipTests>${skipUTs}</skipTests>
                     <includes>
                         <include>**/*Test.java</include>
                     </includes>

@@ -154,4 +154,91 @@ class SprintCycleAndConductorTest {
         assertEquals("shipped", WorkspaceScanner.classifyFeatureStage(List.of("@stage:Shipped_Regression",
                 "@self_healing")));
     }
+
+    @Test
+    void bulkLocatorGroupingConfidenceAutoHealAndBlastRadiusBreaker(@TempDir Path tempDir) throws Exception {
+        Path featuresDir = tempDir.resolve("src/test/resources/features/self_healing");
+        Files.createDirectories(featuresDir);
+        Path f1 = featuresDir.resolve("heal_a.feature");
+        Path f2 = featuresDir.resolve("heal_b.feature");
+        Files.writeString(f1, """
+                @stage:Self_Healing_Demo
+                Feature: Heal A
+                  Scenario: Click legacy button A
+                    When I click "Sign In" using locator "[data-test='legacy-bulk-v1']"
+                """, StandardCharsets.UTF_8);
+        Files.writeString(f2, """
+                @stage:Self_Healing_Demo
+                Feature: Heal B
+                  Scenario: Click legacy button B
+                    When I click "Sign In" using locator "[data-test='legacy-bulk-v1']"
+                """, StandardCharsets.UTF_8);
+
+        LocatorPatcher patcher = new LocatorPatcher(tempDir);
+        ConductorService conductor = new ConductorService(tempDir);
+
+        AnalystModels.HealingRecord rec1 = new AnalystModels.HealingRecord(
+                Instant.now().toString(), "Sign In", "By.cssSelector: [data-test='legacy-bulk-v1']",
+                "By.cssSelector: [data-test='sign-in']", "FALLBACK_LOCATOR", 0.94,
+                "Matched by label", "http://localhost:8080/playground", false, "", 0);
+        AnalystModels.HealingRecord rec2 = new AnalystModels.HealingRecord(
+                Instant.now().toString(), "Sign In", "By.cssSelector: [data-test='legacy-bulk-v1']",
+                "By.cssSelector: [data-test='sign-in']", "FALLBACK_LOCATOR", 0.92,
+                "Matched by label", "http://localhost:8080/playground", false, "", 0);
+
+        // 1. Blast-Radius Circuit Breaker: 3/4 failed (75% >= 30%) MUST trip and block auto-heal
+        TestRunSummary outageRun = new TestRunSummary(4, 1, 3, 0, 0, false, false, List.of());
+        WorkspaceSnapshot outageWs = new WorkspaceSnapshot(
+                false, "Local", List.of(), List.of(), outageRun, List.of(rec1, rec2));
+        ConductorService.BlastRadiusStatus tripped = conductor.evaluateBlastRadius(outageWs, 30);
+        assertTrue(tripped.tripped());
+        assertTrue(tripped.affectedPercent() >= 75);
+        ConductorService.AutoHealSummary blocked = conductor.runConfidenceGatedAutoHeal(outageWs, patcher);
+        assertTrue(blocked.blockedByBreaker());
+        assertEquals(0, blocked.filesPatched());
+        assertTrue(Files.readString(f1, StandardCharsets.UTF_8).contains("legacy-bulk-v1"));
+
+        // 2. Healthy suite (10 scenarios, 2 heals = 20% < 30%) -> Bulk Auto-Heal patches BOTH files in 1 shot!
+        TestRunSummary healthyRun = new TestRunSummary(10, 10, 0, 0, 0, false, false, List.of());
+        WorkspaceSnapshot healthyWs = new WorkspaceSnapshot(
+                false, "Local", List.of(), List.of(), healthyRun, List.of(rec1, rec2));
+        List<LocatorPatcher.LocatorGroup> groups = patcher.groupBrokenLocators(List.of(rec1, rec2));
+        assertEquals(1, groups.size());
+        assertEquals(2, groups.get(0).totalOccurrences());
+        assertEquals(2, groups.get(0).matchingFiles().size());
+
+        ConductorService.AutoHealSummary healed = conductor.runConfidenceGatedAutoHeal(healthyWs, patcher);
+        assertFalse(healed.blockedByBreaker());
+        assertEquals(1, healed.groupsPatched());
+        assertEquals(2, healed.filesPatched());
+        assertTrue(Files.readString(f1, StandardCharsets.UTF_8).contains("[data-test='sign-in']"));
+        assertTrue(Files.readString(f2, StandardCharsets.UTF_8).contains("[data-test='sign-in']"));
+    }
+
+    @Test
+    void conductorDiagnosesRootCauseAndBuildsQualityCertificate(@TempDir Path tempDir) {
+        ConductorService conductor = new ConductorService(tempDir);
+        var diag500 = conductor.diagnoseFailure(
+                "Checkout Payment", "Timeout waiting for confirmation",
+                List.of("500 POST /api/orders"), List.of());
+        assertEquals("BACKEND_5XX", diag500.category());
+
+        var diagJs = conductor.diagnoseFailure(
+                "Cart Total", "TypeError: Cannot read properties of undefined",
+                List.of(), List.of("Uncaught TypeError"));
+        assertEquals("FRONTEND_JS_CRASH", diagJs.category());
+
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        SprintCycleStore sprintStore = new SprintCycleStore(tempDir);
+        RunHistoryStore historyStore = new RunHistoryStore(tempDir);
+        WorkspaceSnapshot ws = scanner.scan(false, "");
+        HistoryInsights hi = historyStore.computeInsights();
+        SprintCycleSnapshot sprint = sprintStore.buildSnapshot(scanner, ws.latestRun(), hi);
+        ConductorBriefing brief = conductor.evaluateBriefing(ws, sprint, hi, historyStore, 0);
+
+        String certHtml = conductor.buildReleaseCertificateHtml(brief, ws, sprint, hi, "2701.2");
+        assertTrue(certHtml.contains("Release Quality Certificate"));
+        assertTrue(certHtml.contains("v2701.2"));
+        assertTrue(certHtml.contains("Integrity Digest (SHA-256)"));
+    }
 }

@@ -796,7 +796,7 @@ public final class TeamNotificationService {
             delivered = statusCode >= 200 && statusCode < 300;
             message = delivered
                     ? "Delivered " + platformLabel(effectivePlatform) + " alert (HTTP " + statusCode + ")."
-                    : "Webhook returned HTTP " + statusCode + ": " + truncate(safeText(res.body()), 120);
+                    : "Webhook returned HTTP " + statusCode + " (" + platformLabel(effectivePlatform) + ").";
         } catch (IOException | InterruptedException ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -881,6 +881,13 @@ public final class TeamNotificationService {
                 default -> {
                     // Ignore unknown flags for forward compatibility
                 }
+            }
+        }
+
+        if (webhookUrl == null || webhookUrl.isBlank()) {
+            String envHook = System.getenv("AEGIS_WEBHOOK_URL");
+            if (envHook != null && !envHook.isBlank()) {
+                webhookUrl = envHook.trim();
             }
         }
 
@@ -995,8 +1002,19 @@ public final class TeamNotificationService {
         if (!"https".equals(scheme) && !"http".equals(scheme)) {
             throw new IllegalArgumentException("Webhook URL must start with https:// or http://");
         }
-        if (uri.getHost() == null || uri.getHost().isBlank()) {
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
             throw new IllegalArgumentException("Webhook URL must include a valid hostname.");
+        }
+        if (uri.getRawUserInfo() != null && !uri.getRawUserInfo().isBlank()) {
+            throw new IllegalArgumentException("Webhook URL must not contain embedded credentials.");
+        }
+        String lowHost = host.trim().toLowerCase(Locale.ROOT);
+        if ("169.254.169.254".equals(lowHost)
+                || "metadata.google.internal".equals(lowHost)
+                || "metadata.goog".equals(lowHost)
+                || lowHost.startsWith("169.254.")) {
+            throw new IllegalArgumentException("Cloud metadata / link-local webhook endpoints are blocked.");
         }
     }
 

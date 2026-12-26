@@ -376,7 +376,8 @@ public final class WorkspaceScanner {
             String message) {
     }
 
-    public StagePromotionResult updateFeatureStage(String rawRelativePath, String rawTargetStage) throws IOException {
+    public synchronized StagePromotionResult updateFeatureStage(
+            String rawRelativePath, String rawTargetStage) throws IOException {
         String targetStage = normalizeStageKey(rawTargetStage);
         String cleaned = rawRelativePath == null ? "" : rawRelativePath.trim().replace('\\', '/');
         if (cleaned.startsWith("src/test/resources/features/")) {
@@ -384,16 +385,22 @@ public final class WorkspaceScanner {
         } else if (cleaned.startsWith("features/")) {
             cleaned = cleaned.substring("features/".length());
         }
-        if (cleaned.isBlank() || cleaned.contains("..") || cleaned.startsWith("/")) {
+        if (cleaned.isBlank() || cleaned.contains("..") || cleaned.startsWith("/")
+                || !cleaned.toLowerCase(Locale.ROOT).endsWith(".feature")) {
             throw new IllegalArgumentException("Invalid feature path.");
         }
-        Path featuresRoot = projectRoot.resolve("src/test/resources/features").normalize();
+        Path featuresRoot = projectRoot.resolve("src/test/resources/features").toAbsolutePath().normalize();
         Path file = featuresRoot.resolve(cleaned).normalize();
         if (!file.startsWith(featuresRoot) || !Files.isRegularFile(file)) {
             throw new IllegalArgumentException("Feature file not found: " + cleaned);
         }
+        if (!file.toRealPath().startsWith(featuresRoot.toRealPath())) {
+            throw new IllegalArgumentException("Feature path escapes workspace sandbox: " + cleaned);
+        }
         String updated = rewriteFeatureStageTags(Files.readString(file, StandardCharsets.UTF_8), targetStage);
-        Files.writeString(file, updated, StandardCharsets.UTF_8);
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(tmp, updated, StandardCharsets.UTF_8);
+        Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         String rel = projectRoot.relativize(file).toString().replace('\\', '/');
         return new StagePromotionResult(
                 1,
@@ -718,7 +725,8 @@ public final class WorkspaceScanner {
 
     private static String rewriteFeatureStageTags(String content, String targetStage) {
         String targetTag = stageTagFor(targetStage);
-        String[] lines = content.split("\n", -1);
+        String normalized = content.replace("\r\n", "\n").replace("\r", "\n");
+        String[] lines = normalized.split("\n", -1);
         List<String> out = new ArrayList<>();
         boolean insertedAtFeature = false;
         for (String line : lines) {
@@ -1023,7 +1031,8 @@ public final class WorkspaceScanner {
             Type listType = new TypeToken<List<HealingRecord>>() {
             }.getType();
             List<HealingRecord> parsed = GSON.fromJson(raw, listType);
-            return parsed == null ? List.of() : parsed;
+            return parsed == null ? List.of()
+                    : parsed.stream().filter(java.util.Objects::nonNull).toList();
         } catch (IOException | JsonParseException ignored) {
             return List.of();
         }

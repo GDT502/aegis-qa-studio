@@ -154,7 +154,8 @@ public final class SprintCycleStore {
             String end = (parsed.endDate() == null || parsed.endDate().isBlank())
                     ? today.plusDays(DEFAULT_SPRINT_DAYS).toString() : parsed.endDate().trim();
             List<ClosedSprintRecord> closed = parsed.closedSprints() == null
-                    ? List.of() : List.copyOf(parsed.closedSprints());
+                    ? List.of()
+                    : parsed.closedSprints().stream().filter(java.util.Objects::nonNull).toList();
             return new SprintState(parsed.sprintNumber(), name, cycle, start, end,
                     parsed.updatedAt() == null ? "" : parsed.updatedAt(), closed);
         } catch (IOException | JsonParseException ignored) {
@@ -218,8 +219,8 @@ public final class SprintCycleStore {
             String stage = WorkspaceScanner.classifyFeatureStage(f.tags());
             int scCount = Math.max(1, f.scenarios() == null ? 1 : f.scenarios().size());
             String status = "UNRUN";
-            boolean anyPass = false;
-            boolean anyFail = false;
+            int featurePassed = 0;
+            int featureFailed = 0;
             boolean flaky = false;
             boolean quarantined = false;
             boolean qExpired = false;
@@ -230,11 +231,11 @@ public final class SprintCycleStore {
                     OutcomeSummary match = findOutcome(outcomeByNorm, norm);
                     if (match != null && match.result() != null) {
                         if ("SUCCESS".equalsIgnoreCase(match.result())) {
-                            anyPass = true;
+                            featurePassed++;
                         } else if ("FAILURE".equalsIgnoreCase(match.result())
                                 || "ERROR".equalsIgnoreCase(match.result())
                                 || "BROKEN".equalsIgnoreCase(match.result())) {
-                            anyFail = true;
+                            featureFailed++;
                         }
                     }
                     ScenarioStability stab = findStability(stabilityByNorm, norm);
@@ -251,9 +252,9 @@ public final class SprintCycleStore {
                     }
                 }
             }
-            if (anyFail) {
+            if (featureFailed > 0) {
                 status = "FAILED";
-            } else if (anyPass) {
+            } else if (featurePassed >= scCount && featurePassed > 0) {
                 status = "PASSED";
             }
 
@@ -277,11 +278,8 @@ public final class SprintCycleStore {
                 case "ready_in_qa" -> {
                     currentCycle.add(item);
                     currentCycleCount += scCount;
-                    if ("PASSED".equals(status)) {
-                        currentCyclePassed += scCount;
-                    } else if ("FAILED".equals(status)) {
-                        currentCycleFailed += scCount;
-                    }
+                    currentCyclePassed += featurePassed;
+                    currentCycleFailed += featureFailed;
                 }
                 case "in_sprint_regression" -> {
                     inSprintReg.add(item);

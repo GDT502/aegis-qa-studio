@@ -45,12 +45,13 @@ public final class StudioSelfTestAnalyst {
             "/webapp/node-canvas.js",
             "/webapp/perf-dashboard.js",
             "/webapp/testdata-graph.js",
-            "/webapp/demo-tour.js"
+            "/webapp/demo-tour.js",
+            "/editor-webapp/index.html"
     );
 
     private static final List<String> EXPECTED_TABS = List.of(
-            "workbench", "coverage", "runner", "testdata",
-            "triage", "insights", "performance", "reporting", "labs", "playground"
+            "workbench", "coverage", "testdata", "runner", "regression", "healing",
+            "triage", "reporting", "insights", "performance", "labs", "comms", "playground"
     );
 
     private static final HttpClient LOOPBACK_HTTP = HttpClient.newBuilder()
@@ -897,6 +898,10 @@ public final class StudioSelfTestAnalyst {
                     "src/main/java/automation/analyst/RunHistoryStore.java",
                     "src/main/java/automation/analyst/RunScheduler.java",
                     "src/main/java/automation/analyst/EnvironmentProfileStore.java",
+                    "src/main/java/automation/analyst/SprintCycleStore.java",
+                    "src/main/java/automation/analyst/ConductorService.java",
+                    "src/main/java/automation/analyst/TeamNotificationService.java",
+                    "src/main/java/automation/analyst/CustomTestLockStore.java",
                     "src/test/java/automation/quality/AccessibilityAudit.java",
                     "src/test/java/automation/quality/VisualRegressionCheck.java"
             );
@@ -913,7 +918,27 @@ public final class StudioSelfTestAnalyst {
             if (!nonAtomic.isEmpty()) {
                 return CheckOutcome.fail("Non-atomic writes in: " + String.join(", ", nonAtomic));
             }
-            return CheckOutcome.pass("All 5 JSON history/schedule/env/quality stores use atomic temp-file moves.");
+            return CheckOutcome.pass("All 9 JSON stores use atomic temp-file moves.");
+        }));
+
+        tasks.add(new CheckTask("Concurrency & Lifecycle Audit",
+                "Conductor v2 Blast-Radius, Root-Cause & Certificate check", () -> {
+            ConductorService cond = new ConductorService(projectRoot);
+            var diag = cond.diagnoseFailure("Probe", "HTTP 500 error",
+                    List.of("500 POST /api/orders"), List.of());
+            if (!"BACKEND_5XX".equals(diag.category())) {
+                return CheckOutcome.fail("Conductor root-cause classifier failed on HTTP 500 probe.");
+            }
+            var sprint = new SprintCycleStore(projectRoot).buildSnapshot(
+                    scanner, scanner.scanTestOutcomes(), historyStore.computeInsights());
+            var brief = cond.evaluateBriefing(
+                    scanner.scan(false, "Local"), sprint, historyStore.computeInsights(), null, 0, locatorPatcher);
+            String cert = cond.buildReleaseCertificateHtml(
+                    brief, scanner.scan(false, "Local"), sprint, historyStore.computeInsights(), AppInfo.VERSION);
+            if (!cert.contains("Release Quality Certificate") || !cert.contains("SHA-256")) {
+                return CheckOutcome.fail("Release Quality Certificate missing required integrity markers.");
+            }
+            return CheckOutcome.pass("Conductor v2 (Breaker, Bulk Groups, AI Triage & SHA-256 Certificate) verified.");
         }));
 
         // === DEEP SUITE 4: CI, DOCKER & LIVE QUALITY GATES ===
