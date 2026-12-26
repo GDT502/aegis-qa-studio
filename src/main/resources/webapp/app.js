@@ -366,9 +366,12 @@ async function loadWorkspace() {
         renderTagSelectors(workspaceData.availableTags || []);
         renderSprintStageBoard(workspaceData.sprintStages || [], latestRunStatus);
         renderHealingTable(workspaceData.healingEvents || []);
+        renderHealingStageScenarios(workspaceData);
         if (window.AegisNodeCanvas) {
             window.AegisNodeCanvas.updateWorkspace(workspaceData);
         }
+        await loadSprintCycleState();
+        await loadConductorBriefing();
         await loadInsights();
         await loadFilmstrips();
         await loadSchedules();
@@ -455,6 +458,7 @@ function detectFeatureStageKey(tags) {
     const lower = (tags || []).map(t => String(t).toLowerCase());
     if (lower.some(t => t === "@pending" || t === "@wip" || t.includes("in_dev"))) { return "in_dev"; }
     if (lower.some(t => t.includes("shipped_regression"))) { return "shipped"; }
+    if (lower.some(t => t.includes("in_sprint_regression"))) { return "in_sprint_regression"; }
     if (lower.some(t => t === "@self-healing" || t.includes("self_healing"))) { return "self_healing"; }
     if (lower.some(t => t.includes("ready_in_qa") || t === "@automated" || t.startsWith("@story:"))) {
         return "ready_in_qa";
@@ -578,10 +582,11 @@ let cachedSprintStages = [];
 
 function shortStageLabel(stage, idx) {
     switch (stage.key) {
-        case "in_dev": return "Backlog / In Dev";
-        case "ready_in_qa": return "Ready in QA";
-        case "shipped": return "Shipped Regression";
+        case "in_dev": return "In Dev";
+        case "ready_in_qa": return "Current Cycle";
+        case "in_sprint_regression": return "In-Sprint Reg.";
         case "self_healing": return "Self-Healing";
+        case "shipped": return "Shipped";
         default: return stage.label || `Stage ${idx + 1}`;
     }
 }
@@ -682,21 +687,23 @@ function renderBpfStageFlyout(runStatus) {
 
     let promoteBtnHtml = "";
     if (stage.key === "in_dev" && stage.totalScenarios > 0) {
-        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Promote All to Ready in QA &rarr;</button>`;
+        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Pull into Current Cycle &rarr;</button>`;
+    } else if (stage.key === "in_sprint_regression" && stage.totalScenarios > 0) {
+        promoteBtnHtml = `<button type="button" class="btn btn-success btn-sm" id="bpf-promote-next-btn">Ship to Production Regression &rarr;</button>`;
     } else if ((stage.key === "ready_in_qa" || stage.key === "self_healing") && stage.totalScenarios > 0) {
         const promoCount = Number(stage.promotableCount || 0);
         const needsRerun = Boolean(stage.rerunRequired);
         const canPromote = promoCount > 0;
         const promoLabel = canPromote
-            ? `Promote ${promoCount} Passed to Shipped &rarr;`
+            ? `Promote ${promoCount} Passed to In-Sprint Reg. &rarr;`
             : (needsRerun
-                ? (stage.key === "self_healing" ? "Fix &amp; Re-run to Promote" : "Re-run Stage to Verify Fix")
-                : "Promote Passed to Shipped &rarr;");
+                ? (stage.key === "self_healing" ? "Fix &amp; Verify in Self-Healing" : "Re-run Stage to Verify Fix")
+                : "Promote Passed to Regression &rarr;");
         const promoTitle = canPromote
-            ? "Promote verified green scenarios to Stage 4: Shipped Regression"
+            ? "Promote verified green scenarios into In-Sprint Regression"
             : (needsRerun
-                ? "Apply all self-healing fixes in Triage & Healing, then re-run this stage cleanly before promoting"
-                : "Run this stage and confirm scenarios pass before promoting to Shipped Regression");
+                ? "Apply locator fixes in the Self-Healing tab and verify inline before promoting"
+                : "Run this stage and confirm scenarios pass before promoting");
         promoteBtnHtml = `<button type="button" class="btn ${canPromote ? "btn-success" : "btn-secondary"} btn-sm" id="bpf-promote-next-btn" ${canPromote ? "" : "disabled"} title="${escapeHtml(promoTitle)}">${promoLabel}</button>`;
     }
 
@@ -720,6 +727,8 @@ function renderBpfStageFlyout(runStatus) {
         $("bpf-promote-next-btn").addEventListener("click", () => {
             if (stage.key === "in_dev") {
                 promoteAllFromStage("in_dev", "ready_in_qa");
+            } else if (stage.key === "in_sprint_regression") {
+                handleCloseSprintAndShip();
             } else {
                 promotePassedQaStage(stage.key);
             }
@@ -785,24 +794,60 @@ function renderTagSelectors(tags) {
     triageSelect.value = previousValue;
 }
 
+let inlineVerifyPollTimer = null;
+let latestInlineVerifyStatus = null;
+
 function renderHealingTable(events) {
     const container = $("healing-table-container");
     const previewPanel = $("patch-preview-panel");
+    const verifyAllBtn = $("healing-verify-all-btn");
+    if (verifyAllBtn) {
+        const hasPatched = (events || []).some(e => e.patched);
+        verifyAllBtn.disabled = !hasPatched && !(workspaceData && (workspaceData.features || []).some(f => detectFeatureStageKey(f.tags) === "self_healing"));
+    }
     if (!events.length) {
         if (previewPanel) {
             previewPanel.classList.add("hidden");
             previewPanel.innerHTML = "";
         }
-        container.innerHTML = `<div class="empty-state">No UI locator drift detected in the latest run. Real backend, auth, JS, or assertion failures appear in <strong>Failure Triage</strong> below and are intentionally not auto-healed.</div>`;
+        container.innerHTML = `<div class="empty-state">All clear &mdash; no drifted UI locators detected in the latest run. Real backend, API, auth, or JavaScript failures live in <strong>Failure Triage</strong> and are intentionally never auto-healed.</div>`;
         return;
     }
 
+    const activeVerify = latestInlineVerifyStatus;
     const rows = events.map((e, idx) => {
         const badgeClass = e.strategy === "GEMINI_AI" ? "pill-indigo"
             : e.strategy === "FALLBACK_LOCATOR" ? "pill-green" : "pill-amber";
+        const rowKey = `${e.targetName || ""}::${e.failedLocator || ""}`;
+        const isThisRowVerifying = activeVerify && activeVerify.running && activeVerify.targetKey === rowKey;
+        const isThisRowFinished = activeVerify && !activeVerify.running && activeVerify.targetKey === rowKey && activeVerify.outcome;
+
+        let inlineFeedbackHtml = "";
+        if (isThisRowVerifying) {
+            const pct = Math.max(5, Math.min(100, activeVerify.progressPercent || 15));
+            inlineFeedbackHtml = `
+                <div class="inline-row-progress">
+                    <div class="feature-meta" style="margin:0;">${escapeHtml(activeVerify.phase || "Verifying...")} (${pct}%)</div>
+                    <div class="inline-verify-track"><div class="inline-verify-fill" style="width:${pct}%;"></div></div>
+                </div>`;
+        } else if (isThisRowFinished) {
+            const cls = activeVerify.outcome === "PASSED_CLEAN" ? "pill-green"
+                : (activeVerify.outcome === "PASSED_NEEDS_MORE_FIXES" ? "pill-amber" : "pill-red");
+            inlineFeedbackHtml = `
+                <div class="inline-row-outcome">
+                    <span class="pill ${cls}">${escapeHtml(activeVerify.message || activeVerify.outcome)}</span>
+                </div>`;
+        }
+
         const actionCell = e.patched
-            ? `<span class="pill pill-green" title="${escapeHtml((e.patchedFile || "Patched") + (e.patchedLine ? ":" + e.patchedLine : ""))}">&#10003; Fixed</span>`
-            : `<button type="button" class="chip preview-fix-btn" data-heal-idx="${idx}">Preview &amp; Fix Code</button>`;
+            ? `<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                   <span class="pill pill-green" title="${escapeHtml((e.patchedFile || "Patched") + (e.patchedLine ? ":" + e.patchedLine : ""))}">&#10003; Fixed</span>
+                   <button type="button" class="btn btn-primary btn-sm inline-verify-only-btn" data-heal-idx="${idx}" ${activeVerify && activeVerify.running ? "disabled" : ""}>Verify Now</button>
+               </div>${inlineFeedbackHtml}`
+            : `<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                   <button type="button" class="btn btn-success btn-sm inline-fix-verify-btn" data-heal-idx="${idx}" ${activeVerify && activeVerify.running ? "disabled" : ""}>Fix &amp; Verify</button>
+                   <button type="button" class="chip preview-fix-btn" data-heal-idx="${idx}">Preview Patch</button>
+               </div>${inlineFeedbackHtml}`;
         return `
             <tr class="${e.patched ? "healing-row-fixed" : ""}">
                 <td><strong>${escapeHtml(e.targetName)}</strong></td>
@@ -816,7 +861,7 @@ function renderHealingTable(events) {
     }).join("");
 
     container.innerHTML = `
-        <table>
+        <table class="data-table">
             <thead>
                 <tr>
                     <th>Target</th>
@@ -824,7 +869,7 @@ function renderHealingTable(events) {
                     <th>Healed Locator</th>
                     <th>Strategy</th>
                     <th>Confidence</th>
-                    <th>Auto-Patch</th>
+                    <th>Inline Fix &amp; Verify</th>
                 </tr>
             </thead>
             <tbody>${rows}</tbody>
@@ -839,6 +884,182 @@ function renderHealingTable(events) {
             }
         });
     });
+    container.querySelectorAll(".inline-fix-verify-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const evt = events[Number(btn.dataset.healIdx)];
+            if (evt) {
+                startInlineFixAndVerify(evt);
+            }
+        });
+    });
+    container.querySelectorAll(".inline-verify-only-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const evt = events[Number(btn.dataset.healIdx)];
+            if (evt) {
+                startInlineFixAndVerify(evt, true);
+            }
+        });
+    });
+}
+
+function renderHealingStageScenarios(data) {
+    const wrap = $("healing-stage-scenarios");
+    if (!wrap || !data) { return; }
+    const healingFeatures = (data.features || []).filter(f => detectFeatureStageKey(f.tags) === "self_healing");
+    if (!healingFeatures.length) {
+        wrap.innerHTML = `<div class="empty-state">No scenarios currently sitting in the Self-Healing stage. Fixed and verified tests automatically graduate to <strong>In-Sprint Regression</strong>.</div>`;
+        return;
+    }
+    wrap.innerHTML = healingFeatures.map(f => `
+        <div class="reg-feat-row">
+            <div>
+                <strong>${escapeHtml(f.title)}</strong>
+                <div class="feature-meta" style="margin:2px 0 0;"><code>${escapeHtml(f.relativePath)}</code> &bull; ${(f.scenarios || []).length} scenario(s)</div>
+            </div>
+            <div class="header-controls">
+                <span class="pill pill-amber">Self-Healing Stage</span>
+                <button type="button" class="btn btn-primary btn-sm verify-stage-feature-btn" data-feat-path="${escapeHtml(f.relativePath)}">Verify Inline</button>
+            </div>
+        </div>
+    `).join("");
+    wrap.querySelectorAll(".verify-stage-feature-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            startInlineVerifyFeature(btn.dataset.featPath);
+        });
+    });
+}
+
+async function startInlineFixAndVerify(evt, alreadyPatched = false) {
+    try {
+        const browser = ($("run-browser") && $("run-browser").value) || "firefox";
+        const targetKey = `${evt.targetName || ""}::${evt.failedLocator || ""}`;
+        const res = await fetchJson("/api/healing/fix-and-verify", {
+            method: "POST",
+            body: JSON.stringify({
+                targetName: evt.targetName,
+                failedLocator: alreadyPatched ? "" : evt.failedLocator,
+                healedLocator: alreadyPatched ? "" : evt.healedLocator,
+                featurePath: evt.patchedFile || "",
+                targetKey,
+                browser,
+                targetStage: "in_sprint_regression"
+            })
+        });
+        if ($("patch-preview-panel")) { $("patch-preview-panel").classList.add("hidden"); }
+        latestInlineVerifyStatus = (res && (res.verify || res.verifyStatus)) || null;
+        renderInlineVerifyBanner(latestInlineVerifyStatus);
+        renderHealingTable((workspaceData && workspaceData.healingEvents) || []);
+        startInlineVerifyPolling();
+        showToast((res && res.patch && res.patch.message) || "Patch applied — verifying scenario inline right here!");
+    } catch (err) {
+        showToast("Inline Fix & Verify failed: " + err.message, true);
+    }
+}
+
+async function startInlineVerifyFeature(featurePath) {
+    try {
+        const browser = ($("run-browser") && $("run-browser").value) || "firefox";
+        const res = await fetchJson("/api/healing/verify-all", {
+            method: "POST",
+            body: JSON.stringify({
+                featurePath,
+                browser,
+                targetStage: "in_sprint_regression"
+            })
+        });
+        latestInlineVerifyStatus = res;
+        renderInlineVerifyBanner(latestInlineVerifyStatus);
+        startInlineVerifyPolling();
+        showToast("Verifying " + featurePath + " inline...");
+    } catch (err) {
+        showToast("Could not start verification: " + err.message, true);
+    }
+}
+
+async function startInlineVerifyAll() {
+    try {
+        const browser = ($("run-browser") && $("run-browser").value) || "firefox";
+        const res = await fetchJson("/api/healing/verify-all", {
+            method: "POST",
+            body: JSON.stringify({
+                browser,
+                targetStage: "in_sprint_regression"
+            })
+        });
+        latestInlineVerifyStatus = res;
+        renderInlineVerifyBanner(latestInlineVerifyStatus);
+        renderHealingTable((workspaceData && workspaceData.healingEvents) || []);
+        startInlineVerifyPolling();
+        showToast("Verifying all fixed Self-Healing scenarios right here...");
+    } catch (err) {
+        showToast("Verify All failed: " + err.message, true);
+    }
+}
+
+function startInlineVerifyPolling() {
+    if (inlineVerifyPollTimer) { clearInterval(inlineVerifyPollTimer); }
+    inlineVerifyPollTimer = setInterval(async () => {
+        try {
+            const st = await fetchJson("/api/healing/verify-status");
+            latestInlineVerifyStatus = st;
+            renderInlineVerifyBanner(st);
+            renderHealingTable((workspaceData && workspaceData.healingEvents) || []);
+            if (!st.running) {
+                clearInterval(inlineVerifyPollTimer);
+                inlineVerifyPollTimer = null;
+                if (st.outcome === "PASSED_CLEAN") {
+                    showToast(st.message || "Verified clean and promoted to In-Sprint Regression!");
+                } else if (st.outcome === "PASSED_NEEDS_MORE_FIXES") {
+                    showToast(st.message || "Passed, but another drifted locator was found — review below.");
+                } else if (st.outcome === "FAILED") {
+                    showToast(st.message || "Verification failed — check Failure Triage.", true);
+                }
+                await loadWorkspace();
+            }
+        } catch {
+            // Keep polling on transient error
+        }
+    }, 1000);
+}
+
+function renderInlineVerifyBanner(st) {
+    const banner = $("healing-verify-banner");
+    if (!banner || !st || (!st.running && !st.outcome)) {
+        if (banner) { banner.classList.add("hidden"); }
+        return;
+    }
+    banner.classList.remove("hidden");
+    banner.className = "inline-verify-banner"
+        + (!st.running && st.outcome === "PASSED_CLEAN" ? " outcome-pass"
+            : (!st.running && st.outcome === "PASSED_NEEDS_MORE_FIXES" ? " outcome-warn"
+                : (!st.running && st.outcome === "FAILED" ? " outcome-fail" : "")));
+    const pct = Math.max(0, Math.min(100, st.progressPercent || 0));
+    if ($("healing-verify-title")) {
+        $("healing-verify-title").textContent = st.running
+            ? (st.phase || "Verifying healed scenario...")
+            : (st.outcome === "PASSED_CLEAN" ? "Verified Clean & Auto-Promoted!"
+                : (st.outcome === "PASSED_NEEDS_MORE_FIXES" ? "Passed — Another Drifted Locator Needs Fixing"
+                    : "Verification Failed"));
+    }
+    if ($("healing-verify-detail")) {
+        $("healing-verify-detail").textContent = st.message || st.phase || "";
+    }
+    if ($("healing-verify-pct")) {
+        $("healing-verify-pct").textContent = st.running ? `${pct}%` : (st.outcome === "PASSED_CLEAN" ? "PROMOTED" : st.outcome);
+        $("healing-verify-pct").className = "pill " + (st.running ? "pill-indigo"
+            : (st.outcome === "PASSED_CLEAN" ? "pill-green"
+                : (st.outcome === "PASSED_NEEDS_MORE_FIXES" ? "pill-amber" : "pill-red")));
+    }
+    if ($("healing-verify-fill")) {
+        $("healing-verify-fill").style.width = `${pct}%`;
+        $("healing-verify-fill").className = "inline-verify-fill"
+            + (!st.running && st.outcome === "PASSED_CLEAN" ? " done-pass"
+                : (!st.running && st.outcome === "PASSED_NEEDS_MORE_FIXES" ? " done-warn"
+                    : (!st.running && st.outcome === "FAILED" ? " done-fail" : "")));
+    }
+    if ($("healing-verify-dismiss-btn")) {
+        $("healing-verify-dismiss-btn").classList.toggle("hidden", !!st.running);
+    }
 }
 
 async function handlePreviewLocatorFix(evt) {
@@ -862,8 +1083,8 @@ async function handlePreviewLocatorFix(evt) {
                 <strong>Patch Preview: ${escapeHtml(preview.relativePath)}:${preview.lineNumber}</strong>
                 <div class="header-controls">
                     <button type="button" id="copy-commit-msg-btn" class="chip">Copy Commit Message</button>
-                    <button type="button" id="apply-locator-fix-btn" class="btn btn-success btn-sm">Apply Fix</button>
-                    <button type="button" id="apply-and-rerun-fix-btn" class="btn btn-primary btn-sm">Apply Fix &amp; Re-run</button>
+                    <button type="button" id="apply-locator-fix-btn" class="btn btn-secondary btn-sm">Apply Fix Only</button>
+                    <button type="button" id="apply-and-rerun-fix-btn" class="btn btn-success btn-sm">Fix &amp; Verify Here</button>
                 </div>
             </div>
             <p class="subtitle">${escapeHtml(preview.note)}</p>
@@ -895,28 +1116,7 @@ async function handlePreviewLocatorFix(evt) {
             }
         });
         $("apply-and-rerun-fix-btn").addEventListener("click", async () => {
-            try {
-                const res = await fetchJson("/api/healing/apply-fix", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        targetName: evt.targetName,
-                        failedLocator: evt.failedLocator,
-                        healedLocator: evt.healedLocator
-                    })
-                });
-                showToast(res.message + " Re-running Self-Healing verification...");
-                panel.classList.add("hidden");
-                await loadWorkspace();
-                if ($("run-tags")) {
-                    $("run-tags").value = "(@self_healing or @self-healing or @stage:Self_Healing_Demo) and not @stage:Shipped_Regression";
-                }
-                pendingAutoPromoteHealingAfterRun = true;
-                pendingAutoPromoteFeaturePath = (res && res.relativePath) || (preview && preview.relativePath) || "";
-                switchTab("runner");
-                await handleStartRun();
-            } catch (err) {
-                showToast("Could not apply patch & re-run: " + err.message, true);
-            }
+            await startInlineFixAndVerify(evt, false);
         });
     } catch (err) {
         showToast("Preview failed: " + err.message, true);
@@ -1736,8 +1936,13 @@ async function dismissFailureItem(scenarioName) {
 
 function renderFailureDebugger(failures, evidenceList) {
     const el = $("failure-debugger-container");
+    const failCount = Array.isArray(failures) ? failures.length : 0;
+    const failNavBadge = $("nav-badge-failures");
+    if (failNavBadge) {
+        failNavBadge.textContent = String(failCount);
+        failNavBadge.classList.toggle("hidden", failCount === 0);
+    }
     if ($("evidence-count-badge")) {
-        const failCount = Array.isArray(failures) ? failures.length : 0;
         const evCount = Array.isArray(evidenceList) ? evidenceList.length : 0;
         if (failCount === 0) {
             $("evidence-count-badge").textContent = "All clear (0 active failures)";
@@ -2558,6 +2763,22 @@ function initExecutionLayout() {
     });
 }
 
+function switchCommsView(view) {
+    const target = view === "cicd" ? "cicd" : "webhooks";
+    document.querySelectorAll(".comms-subtab-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.commsView === target);
+    });
+    if ($("comms-view-webhooks")) { $("comms-view-webhooks").classList.toggle("hidden", target !== "webhooks"); }
+    if ($("comms-view-cicd")) { $("comms-view-cicd").classList.toggle("hidden", target !== "cicd"); }
+    if (target === "cicd") {
+        loadCiPackState();
+        loadCloudBlueprints();
+    } else {
+        loadTeamWebhookStudio();
+        loadSchedules();
+    }
+}
+
 function switchTab(tabKey) {
     const cleanKey = String(tabKey || "").replace(/^tab-/, "");
     if (cleanKey === "canvas") {
@@ -2567,6 +2788,14 @@ function switchTab(tabKey) {
         }
         switchRunnerView("java");
         setExecutionLayout("canvas", true);
+        return;
+    }
+    if (cleanKey === "cicd") {
+        const commsBtn = document.querySelector(`.tab[data-tab="comms"]`);
+        if (commsBtn) {
+            commsBtn.click();
+        }
+        switchCommsView("cicd");
         return;
     }
     const btn = document.querySelector(`.tab[data-tab="${cleanKey}"]`);
@@ -5237,19 +5466,18 @@ function bindEvents() {
             if (tab.dataset.tab === "reporting") {
                 refreshAllReportingViews();
             }
-            if (tab.dataset.tab === "triage" || tab.dataset.tab === "insights") {
+            if (tab.dataset.tab === "regression") {
+                loadSprintCycleState();
+            }
+            if (tab.dataset.tab === "healing" || tab.dataset.tab === "triage" || tab.dataset.tab === "insights") {
                 loadWorkspace();
             }
             if (tab.dataset.tab === "labs") {
                 loadLabsTab();
             }
             if (tab.dataset.tab === "comms") {
-                loadTeamWebhookStudio();
-                loadSchedules();
-            }
-            if (tab.dataset.tab === "cicd") {
-                loadCiPackState();
-                loadCloudBlueprints();
+                const activeComms = document.querySelector(".comms-subtab-btn.active");
+                switchCommsView(activeComms ? activeComms.dataset.commsView : "webhooks");
             }
             if (tab.dataset.tab === "playground") {
                 loadPlaygroundState();
@@ -7282,8 +7510,8 @@ async function openAboutModal(defaultTab = "info") {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2612.4"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2612.4"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2701.1"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2701.1"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;
@@ -7531,8 +7759,546 @@ function initTestModeModal() {
     }
 }
 
+/* =========================================================================
+   v2701.1 — 2-WEEK SPRINT CYCLES, REGRESSION PACK & THE CONDUCTOR v1
+   ========================================================================= */
+
+let latestSprintSnapshot = null;
+let latestConductorBriefing = null;
+let activeRegressionTierFilter = "all";
+
+async function loadSprintCycleState() {
+    try {
+        latestSprintSnapshot = await fetchJson("/api/sprints/state");
+        renderSprintCycleBanner(latestSprintSnapshot);
+        renderRegressionPack(latestSprintSnapshot);
+    } catch {
+        // Non-fatal during initial boot
+    }
+}
+
+function renderSprintCycleBanner(snap) {
+    if (!snap || !snap.state) { return; }
+    const st = snap.state;
+    const cycleLabel = `${st.sprintName || ("Sprint " + st.sprintNumber)} · Cycle ${st.cycleNumber || 1}`;
+    if ($("sprint-hero-name")) { $("sprint-hero-name").textContent = cycleLabel; }
+    if ($("sprint-hero-dates")) {
+        $("sprint-hero-dates").textContent = `${st.startDate || ""} → ${st.endDate || ""}`;
+    }
+    if ($("sprint-hero-goal-pill")) {
+        $("sprint-hero-goal-pill").textContent = `2-Week Agile Sprint`;
+    }
+    if ($("conductor-sprint-pill")) {
+        $("conductor-sprint-pill").textContent = cycleLabel;
+    }
+
+    const tiles = $("sprint-cycle-tiles");
+    if (!tiles) { return; }
+    const regTotal = (snap.inSprintRegressionCount || 0) + (snap.shippedRegressionCount || 0);
+    tiles.innerHTML = `
+        <button type="button" class="sprint-cycle-tile" data-cycle-action="in_dev">
+            <span class="tile-label">Waiting in Dev</span>
+            <span class="tile-value">${snap.inDevCount || 0}</span>
+            <span class="tile-sub">Feature(s) ready for next cycle</span>
+        </button>
+        <button type="button" class="sprint-cycle-tile tile-active" data-cycle-action="current">
+            <span class="tile-label">Current Cycle (Cycle ${st.cycleNumber || 1})</span>
+            <span class="tile-value">${snap.currentCycleCount || 0}</span>
+            <span class="tile-sub">${snap.currentCyclePassed || 0} passed &bull; ${snap.currentCycleFailed || 0} failed</span>
+        </button>
+        <button type="button" class="sprint-cycle-tile tile-reg" data-cycle-action="regression">
+            <span class="tile-label">Regression Pack</span>
+            <span class="tile-value">${regTotal}</span>
+            <span class="tile-sub">${snap.inSprintRegressionCount || 0} in-sprint &bull; ${snap.shippedRegressionCount || 0} shipped</span>
+        </button>
+        <button type="button" class="sprint-cycle-tile tile-heal" data-cycle-action="healing">
+            <span class="tile-label">Self-Healing Queue</span>
+            <span class="tile-value">${snap.selfHealingCount || 0}</span>
+            <span class="tile-sub">Click to fix &amp; verify inline</span>
+        </button>
+    `;
+    tiles.querySelectorAll(".sprint-cycle-tile").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const act = btn.dataset.cycleAction;
+            if (act === "regression") { switchTab("regression"); }
+            else if (act === "healing") { switchTab("healing"); }
+            else if (act === "current") {
+                if ($("run-tags")) { $("run-tags").value = snap.currentCycleTag || "@stage:Ready_in_QA"; }
+                showToast("Filtered runner to Current Cycle (@stage:Ready_in_QA)");
+            } else if (act === "in_dev") {
+                if ($("run-tags")) { $("run-tags").value = "@stage:In_Dev_Backlog"; }
+                if ($("run-include-pending")) { $("run-include-pending").checked = true; }
+                showToast("Filtered runner to Waiting in Dev (@stage:In_Dev_Backlog)");
+            }
+        });
+    });
+}
+
+function renderRegressionPack(snap) {
+    if (!snap || !snap.regressionPack) { return; }
+    const pack = snap.regressionPack;
+    const st = snap.state || {};
+    const total = pack.totalScenarios || 0;
+    const passed = pack.passedScenarios || 0;
+    const failed = pack.failedScenarios || 0;
+    const passRate = total > 0 ? Math.round((passed * 100) / total) : 0;
+    const totalQuarantined = (pack.activeQuarantinedCount || 0) + (pack.expiredQuarantinedCount || 0);
+
+    const regNav = $("nav-badge-regression");
+    if (regNav) { regNav.textContent = String(total); }
+    if ($("reg-sprint-badge")) {
+        $("reg-sprint-badge").textContent = `${st.sprintName || "Sprint 1"} · Cycle ${st.cycleNumber || 1}`;
+    }
+    if ($("reg-health-badge")) {
+        $("reg-health-badge").textContent = total === 0 ? "Empty Pack" : `${passRate}% Pass Rate`;
+        $("reg-health-badge").className = "pill " + (total === 0 ? "pill-muted"
+            : (failed > 0 ? "pill-red" : "pill-green"));
+    }
+
+    const kpiGrid = $("reg-kpi-grid");
+    if (kpiGrid) {
+        kpiGrid.innerHTML = `
+            <div class="reg-kpi-card">
+                <span>Total Regression</span>
+                <strong>${total}</strong>
+                <small>Protected scenarios across all capabilities</small>
+            </div>
+            <div class="reg-kpi-card">
+                <span>In-Sprint Regression</span>
+                <strong>${pack.inSprintScenarios || 0}</strong>
+                <small>Passed in earlier cycles of ${escapeHtml(st.sprintName || "this sprint")}</small>
+            </div>
+            <div class="reg-kpi-card">
+                <span>Production Shipped</span>
+                <strong>${pack.shippedScenarios || 0}</strong>
+                <small>Locked production customer journeys</small>
+            </div>
+            <div class="reg-kpi-card">
+                <span>Latest Health</span>
+                <strong>${passed} / ${total}</strong>
+                <small>${failed} failing &bull; ${passRate}% green</small>
+            </div>
+            <div class="reg-kpi-card">
+                <span>Flaky / Quarantined</span>
+                <strong>${pack.flakyCount || 0} / ${totalQuarantined}</strong>
+                <small>${pack.expiredQuarantinedCount ? pack.expiredQuarantinedCount + " expired!" : "Monitored by The Conductor"}</small>
+            </div>
+        `;
+    }
+
+    const capGrid = $("regression-capabilities-grid");
+    if (capGrid) {
+        const groups = (pack.capabilities || []).map(g => {
+            const filtered = (g.features || []).filter(f => {
+                if (activeRegressionTierFilter === "in_sprint") { return f.stage === "in_sprint_regression"; }
+                if (activeRegressionTierFilter === "shipped") { return f.stage === "shipped"; }
+                return true;
+            });
+            return { ...g, features: filtered };
+        }).filter(g => g.features.length > 0);
+
+        if (!groups.length) {
+            capGrid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No regression tests in this filter yet. Pass scenarios in <strong>Sprint Execution</strong> and click <strong>Start Next Cycle</strong> to lock them into In-Sprint Regression, or <strong>Close Sprint &amp; Ship</strong> to promote them to Production Shipped Regression.</div>`;
+        } else {
+            capGrid.innerHTML = groups.map(g => {
+                const featRows = g.features.map(f => {
+                    const isShipped = f.stage === "shipped";
+                    const tierPill = isShipped
+                        ? `<span class="pill pill-green">Production Shipped</span>`
+                        : `<span class="pill pill-indigo">In-Sprint Reg.</span>`;
+                    const stUpper = String(f.latestStatus || "NOT_RUN").toUpperCase();
+                    const statusPill = stUpper === "FAILED"
+                        ? `<span class="pill pill-red">Failed</span>`
+                        : (stUpper === "SUCCESS" ? `<span class="pill pill-green">${f.scenarioCount} passed</span>`
+                            : `<span class="pill pill-muted">${f.scenarioCount} test(s)</span>`);
+                    const qPill = f.quarantined
+                        ? `<span class="pill ${f.quarantineExpired ? "pill-red" : "pill-amber"}">${f.quarantineExpired ? "Quarantine Expired" : "Quarantined"}</span>`
+                        : "";
+                    return `
+                        <div class="reg-feat-row">
+                            <div>
+                                <strong>${escapeHtml(f.title)}</strong>
+                                <div class="feature-meta" style="margin:2px 0 0;"><code>${escapeHtml(f.relativePath)}</code></div>
+                            </div>
+                            <div class="header-controls">
+                                ${qPill}
+                                ${tierPill}
+                                ${statusPill}
+                            </div>
+                        </div>
+                    `;
+                }).join("");
+                const capTag = pack.allRegressionTag || "@stage:Shipped_Regression or @stage:In_Sprint_Regression";
+                return `
+                    <div class="reg-cap-card">
+                        <div class="reg-cap-head">
+                            <div>
+                                <strong style="font-size:15px; text-transform:capitalize;">${escapeHtml(g.capability)}</strong>
+                                <div class="feature-meta" style="margin:2px 0 0;">${g.features.length} feature(s) &bull; ${g.inSprintCount} in-sprint &bull; ${g.shippedCount} shipped</div>
+                            </div>
+                            <button type="button" class="btn btn-primary btn-sm reg-run-cap-btn" data-cap-tag="${escapeHtml(capTag)}">Run Pack</button>
+                        </div>
+                        <div class="reg-feat-list">${featRows}</div>
+                    </div>
+                `;
+            }).join("");
+            capGrid.querySelectorAll(".reg-run-cap-btn").forEach(btn => {
+                btn.addEventListener("click", () => triggerTagRun(btn.dataset.capTag));
+            });
+        }
+    }
+
+    const histCard = $("reg-closed-history-card");
+    const histList = $("reg-closed-history-list");
+    const closed = (st.closedSprints || []);
+    if (histCard && histList) {
+        histCard.classList.toggle("hidden", closed.length === 0);
+        if (closed.length) {
+            histList.innerHTML = closed.slice(0, 6).map(c => `
+                <div class="reg-feat-row">
+                    <div>
+                        <strong>${escapeHtml(c.sprintName)}</strong>
+                        <span class="feature-meta" style="margin-left:8px;">${c.cyclesCompleted} cycle(s) &bull; closed ${escapeHtml((c.closedAt || "").slice(0, 10))}</span>
+                    </div>
+                    <span class="pill pill-green">${c.shippedFeatureCount} feature(s) shipped</span>
+                </div>
+            `).join("");
+        }
+    }
+}
+
+async function handleStartNextCycle(pullInDev = true) {
+    try {
+        const res = await fetchJson("/api/sprints/next-cycle", {
+            method: "POST",
+            body: JSON.stringify({ pullInDev })
+        });
+        showToast(res.message || "Advanced to next Test Cycle!");
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Could not advance cycle: " + err.message, true);
+    }
+}
+
+async function handleCloseSprintAndShip() {
+    try {
+        const res = await fetchJson("/api/sprints/close-sprint", {
+            method: "POST",
+            body: JSON.stringify({})
+        });
+        showToast(res.message || "Sprint closed and shipped to Production Regression!");
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Could not close sprint: " + err.message, true);
+    }
+}
+
+async function loadConductorBriefing() {
+    try {
+        latestConductorBriefing = await fetchJson("/api/conductor/briefing");
+        renderConductorStrip(latestConductorBriefing);
+        if ($("conductor-drawer-backdrop") && !$("conductor-drawer-backdrop").classList.contains("hidden")) {
+            renderConductorDrawer(latestConductorBriefing);
+        }
+    } catch {
+        // Non-fatal
+    }
+}
+
+function formatConductorModeLabel(mode) {
+    if (mode === "copilot") { return "Co-Pilot"; }
+    if (mode === "autopilot") { return "Autopilot"; }
+    return "Advisor";
+}
+
+function renderConductorStrip(b) {
+    if (!b) { return; }
+    const strip = $("conductor-strip");
+    if (strip) {
+        strip.className = "conductor-strip"
+            + (b.criticalCount > 0 ? " sev-critical"
+                : (b.warningCount > 0 ? " sev-warning" : ""));
+    }
+    if ($("conductor-sprint-pill")) {
+        $("conductor-sprint-pill").textContent = b.sprintLabel || "Sprint 1 · Cycle 1";
+    }
+    if ($("conductor-headline")) {
+        $("conductor-headline").textContent = b.headline || "Monitoring workspace — all clear.";
+    }
+    const mode = b.mode || "advisor";
+    if ($("conductor-mode-pill")) {
+        $("conductor-mode-pill").textContent = formatConductorModeLabel(mode);
+        $("conductor-mode-pill").className = "pill " + (mode === "autopilot" ? "pill-green"
+            : (mode === "copilot" ? "pill-indigo" : "pill-muted"));
+    }
+    const actionable = b.actionCount || 0;
+    if ($("conductor-alert-count-pill")) {
+        $("conductor-alert-count-pill").textContent = actionable === 0
+            ? "All Clear" : `${actionable} action${actionable === 1 ? "" : "s"}`;
+        $("conductor-alert-count-pill").className = "pill " + (b.criticalCount > 0 ? "pill-red"
+            : (b.warningCount > 0 ? "pill-amber" : (actionable > 0 ? "pill-indigo" : "pill-green")));
+    }
+}
+
+function openConductorDrawer() {
+    const bd = $("conductor-drawer-backdrop");
+    if (!bd) { return; }
+    bd.classList.remove("hidden");
+    loadConductorBriefing().then(() => renderConductorDrawer(latestConductorBriefing));
+}
+
+function closeConductorDrawer() {
+    const bd = $("conductor-drawer-backdrop");
+    if (bd) { bd.classList.add("hidden"); }
+}
+
+function renderConductorDrawer(b) {
+    if (!b) { return; }
+    const mode = b.mode || "advisor";
+    if ($("conductor-drawer-verdict")) {
+        $("conductor-drawer-verdict").textContent = b.criticalCount > 0 ? "Action Required"
+            : (b.warningCount > 0 ? "Attention Needed" : "Healthy");
+        $("conductor-drawer-verdict").className = "pill " + (b.criticalCount > 0 ? "pill-red"
+            : (b.warningCount > 0 ? "pill-amber" : "pill-green"));
+    }
+    if ($("conductor-dial-badge")) {
+        $("conductor-dial-badge").textContent = formatConductorModeLabel(mode);
+    }
+    document.querySelectorAll("#conductor-autonomy-dial .seg-btn").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.conductorMode === mode);
+    });
+    if ($("conductor-dial-desc")) {
+        if (mode === "copilot") {
+            $("conductor-dial-desc").innerHTML = "<strong>Co-Pilot:</strong> Auto-graduates quarantined tests after 3 consecutive clean passes and recommends cycle &amp; healing actions.";
+        } else if (mode === "autopilot") {
+            $("conductor-dial-desc").innerHTML = "<strong>Autopilot:</strong> Full hands-free supervision — auto-graduates stable tests and fast-tracks clean cycle handoffs.";
+        } else {
+            $("conductor-dial-desc").innerHTML = "<strong>Advisor (Safe Default):</strong> Flags sprint cycle readiness, expiring quarantines, and healing actions for your 1-click approval.";
+        }
+    }
+    if ($("conductor-drawer-sprint-label")) {
+        $("conductor-drawer-sprint-label").textContent = b.sprintLabel || "Sprint 1 · Cycle 1";
+    }
+
+    const summary = $("conductor-sprint-summary");
+    if (summary && latestSprintSnapshot) {
+        const s = latestSprintSnapshot;
+        summary.innerHTML = `
+            <div class="conductor-mini-kpi"><strong>${s.inDevCount || 0}</strong><span>In Dev</span></div>
+            <div class="conductor-mini-kpi"><strong>${s.currentCycleCount || 0}</strong><span>Cycle ${s.state ? s.state.cycleNumber : 1}</span></div>
+            <div class="conductor-mini-kpi"><strong>${s.inSprintRegressionCount || 0}</strong><span>In-Sprint Reg</span></div>
+            <div class="conductor-mini-kpi"><strong>${s.shippedRegressionCount || 0}</strong><span>Prod Shipped</span></div>
+        `;
+    }
+
+    const list = $("conductor-alerts-list");
+    if (list) {
+        const activeAlerts = (b.alerts || []).filter(a => !a.snoozed);
+        if (!activeAlerts.length) {
+            list.innerHTML = `<div class="empty-state">All clear — no pending Conductor alerts${b.snoozedCount ? ` (${b.snoozedCount} snoozed)` : ""}.</div>`;
+        } else {
+            list.innerHTML = activeAlerts.map(a => {
+                const sevCls = "sev-" + String(a.severity || "info").toLowerCase();
+                const pillCls = a.severity === "CRITICAL" ? "pill-red"
+                    : (a.severity === "WARNING" ? "pill-amber"
+                        : (a.severity === "ACTION" ? "pill-indigo" : "pill-green"));
+                const primaryBtn = a.actionType && a.actionLabel
+                    ? `<button type="button" class="btn btn-primary btn-sm conductor-act-btn" data-act-type="${escapeHtml(a.actionType)}" data-act-target="${escapeHtml(a.actionTarget || "")}">${escapeHtml(a.actionLabel)}</button>`
+                    : "";
+                const snoozeBtn = a.severity !== "INFO"
+                    ? `<button type="button" class="chip conductor-snooze-btn" data-alert-id="${escapeHtml(a.id)}">Snooze 24h</button>`
+                    : "";
+                return `
+                    <div class="conductor-alert-card ${sevCls}">
+                        <div class="conductor-alert-head">
+                            <span class="conductor-alert-title">${escapeHtml(a.title)}</span>
+                            <span class="pill ${pillCls}">${escapeHtml(a.severity)}</span>
+                        </div>
+                        <div class="conductor-alert-detail">${escapeHtml(a.detail)}</div>
+                        <div class="conductor-alert-actions">
+                            ${primaryBtn}
+                            ${snoozeBtn}
+                        </div>
+                    </div>
+                `;
+            }).join("");
+
+            list.querySelectorAll(".conductor-act-btn").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    executeConductorAction(btn.dataset.actType, btn.dataset.actTarget);
+                });
+            });
+            list.querySelectorAll(".conductor-snooze-btn").forEach(btn => {
+                btn.addEventListener("click", () => snoozeConductorAlert(btn.dataset.alertId));
+            });
+        }
+    }
+
+    const actList = $("conductor-activity-list");
+    if (actList) {
+        const items = b.recentActivity || [];
+        actList.innerHTML = items.length
+            ? items.slice(0, 8).map(x => `<div class="conductor-activity-item">${escapeHtml(x)}</div>`).join("")
+            : `<div class="feature-meta">No Conductor actions logged yet.</div>`;
+    }
+}
+
+async function setConductorMode(mode) {
+    try {
+        const briefing = await fetchJson("/api/conductor/config", {
+            method: "POST",
+            body: JSON.stringify({ mode })
+        });
+        latestConductorBriefing = briefing;
+        renderConductorStrip(briefing);
+        renderConductorDrawer(briefing);
+        showToast("The Conductor switched to " + formatConductorModeLabel(mode) + " mode.");
+    } catch (err) {
+        showToast("Could not update Conductor mode: " + err.message, true);
+    }
+}
+
+async function executeConductorAction(actionType, actionTarget) {
+    if (actionType === "open-tab") {
+        closeConductorDrawer();
+        switchTab(actionTarget || "runner");
+        return;
+    }
+    if (actionType === "rerun-scenario") {
+        closeConductorDrawer();
+        triggerTagRun("@stage:In_Sprint_Regression or @stage:Shipped_Regression or @stage:Ready_in_QA");
+        return;
+    }
+    try {
+        const res = await fetchJson("/api/conductor/action", {
+            method: "POST",
+            body: JSON.stringify({ actionType, actionTarget })
+        });
+        showToast(res.message || "Conductor action completed.");
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Conductor action failed: " + err.message, true);
+    }
+}
+
+async function snoozeConductorAlert(alertId) {
+    try {
+        await fetchJson("/api/conductor/snooze", {
+            method: "POST",
+            body: JSON.stringify({ alertId, hours: 24 })
+        });
+        showToast("Alert snoozed for 24 hours.");
+        await loadConductorBriefing();
+    } catch (err) {
+        showToast("Snooze failed: " + err.message, true);
+    }
+}
+
+async function sendConductorDigest() {
+    try {
+        const res = await fetchJson("/api/conductor/digest", { method: "POST", body: "{}" });
+        showToast(res.message || "Conductor digest ready.");
+        await loadConductorBriefing();
+    } catch (err) {
+        showToast("Digest failed: " + err.message, true);
+    }
+}
+
+function initSprintAndConductorUi() {
+    if ($("sprint-run-cycle-btn")) {
+        $("sprint-run-cycle-btn").addEventListener("click", () => triggerTagRun("@stage:Ready_in_QA"));
+    }
+    if ($("sprint-run-cycle-reg-btn")) {
+        $("sprint-run-cycle-reg-btn").addEventListener("click", () => {
+            triggerTagRun("@stage:Ready_in_QA or @stage:In_Sprint_Regression or @stage:Shipped_Regression");
+        });
+    }
+    if ($("sprint-next-cycle-btn")) {
+        $("sprint-next-cycle-btn").addEventListener("click", () => handleStartNextCycle(true));
+    }
+    if ($("sprint-close-ship-btn")) {
+        $("sprint-close-ship-btn").addEventListener("click", handleCloseSprintAndShip);
+    }
+
+    if ($("reg-run-full-btn")) {
+        $("reg-run-full-btn").addEventListener("click", () => {
+            triggerTagRun("@stage:In_Sprint_Regression or @stage:Shipped_Regression");
+        });
+    }
+    if ($("reg-run-insprint-btn")) {
+        $("reg-run-insprint-btn").addEventListener("click", () => triggerTagRun("@stage:In_Sprint_Regression"));
+    }
+    if ($("reg-run-shipped-btn")) {
+        $("reg-run-shipped-btn").addEventListener("click", () => triggerTagRun("@stage:Shipped_Regression"));
+    }
+    if ($("reg-close-sprint-btn")) {
+        $("reg-close-sprint-btn").addEventListener("click", handleCloseSprintAndShip);
+    }
+    if ($("reg-refresh-btn")) {
+        $("reg-refresh-btn").addEventListener("click", loadSprintCycleState);
+    }
+    document.querySelectorAll("#reg-tier-filter .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            activeRegressionTierFilter = btn.dataset.regTier || "all";
+            document.querySelectorAll("#reg-tier-filter .seg-btn").forEach(b => {
+                b.classList.toggle("active", b === btn);
+            });
+            renderRegressionPack(latestSprintSnapshot);
+        });
+    });
+
+    if ($("healing-verify-all-btn")) {
+        $("healing-verify-all-btn").addEventListener("click", startInlineVerifyAll);
+    }
+    if ($("healing-open-triage-btn")) {
+        $("healing-open-triage-btn").addEventListener("click", () => switchTab("triage"));
+    }
+    if ($("healing-refresh-btn")) {
+        $("healing-refresh-btn").addEventListener("click", loadWorkspace);
+    }
+    if ($("healing-verify-dismiss-btn")) {
+        $("healing-verify-dismiss-btn").addEventListener("click", () => {
+            latestInlineVerifyStatus = null;
+            if ($("healing-verify-banner")) { $("healing-verify-banner").classList.add("hidden"); }
+            renderHealingTable((workspaceData && workspaceData.healingEvents) || []);
+        });
+    }
+    if ($("triage-open-healing-btn")) {
+        $("triage-open-healing-btn").addEventListener("click", () => switchTab("healing"));
+    }
+    if ($("triage-open-flaky-btn")) {
+        $("triage-open-flaky-btn").addEventListener("click", () => switchTab("insights"));
+    }
+
+    document.querySelectorAll(".comms-subtab-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchCommsView(btn.dataset.commsView));
+    });
+
+    if ($("conductor-open-btn")) {
+        $("conductor-open-btn").addEventListener("click", openConductorDrawer);
+    }
+    if ($("conductor-close-btn")) {
+        $("conductor-close-btn").addEventListener("click", closeConductorDrawer);
+    }
+    if ($("conductor-drawer-backdrop")) {
+        $("conductor-drawer-backdrop").addEventListener("click", e => {
+            if (e.target === $("conductor-drawer-backdrop")) { closeConductorDrawer(); }
+        });
+    }
+    document.querySelectorAll("#conductor-autonomy-dial .seg-btn").forEach(btn => {
+        btn.addEventListener("click", () => setConductorMode(btn.dataset.conductorMode));
+    });
+    if ($("conductor-refresh-btn")) {
+        $("conductor-refresh-btn").addEventListener("click", loadConductorBriefing);
+    }
+    if ($("conductor-digest-btn")) {
+        $("conductor-digest-btn").addEventListener("click", sendConductorDigest);
+    }
+}
+
 bindEvents();
 initExecutionLayout();
+initSprintAndConductorUi();
 initTestModeModal();
 if (window.AegisNodeCanvas) {
     window.AegisNodeCanvas.init();

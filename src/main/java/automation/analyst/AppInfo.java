@@ -16,9 +16,9 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** YYMM.<iteration> CalVer format: 2612.4 = December 2026, Iteration 4. */
-    public static final String VERSION = "2612.4";
-    public static final String RELEASE_LABEL = "December 2026 \u2022 Iteration 4";
+    /** YYMM.<iteration> CalVer format: 2701.1 = January 2027, Iteration 1. */
+    public static final String VERSION = "2701.1";
+    public static final String RELEASE_LABEL = "January 2027 \u2022 Iteration 1";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
     private AppInfo() {
@@ -130,12 +130,14 @@ public final class AppInfo {
                         "Optional Gemini AI (Free Tier)"
                 ),
                 List.of(
+                        "The Conductor v1 (Autonomous QA Supervisor & 3-Speed Autonomy Dial)",
+                        "2-Week Agile Sprint Cycles, In-Sprint & Production Shipped Regression Pack",
                         "Multi-Engine Elastic Auto-Cloning Analysts",
                         "Story-to-Gherkin & Excel/Jira Import Validation",
-                        "4-Tier Self-Healing Locators & Auto-Patcher",
+                        "Inline 4-Tier Self-Healing Locators & Auto-Patcher",
                         "Synthetic Test Data Lineage Graph",
                         "Self-Test Lite (Startup) & Full Codebase Hardening Audit",
-                        "Failure Evidence (Console + Network Capture) & Flaky Triage",
+                        "Dedicated Failure Triage (Console + Network Capture) & Flaky Radar",
                         "Protected Custom Tests & Sandboxed Test Code Editor",
                         "GitHub Actions CI, PR Quality Gates & Slack / Teams / Discord Webhooks",
                         "Cross-Platform Native Windows, macOS & Linux Support",
@@ -188,7 +190,7 @@ public final class AppInfo {
                         "v2612.4",
                         "GitHub Actions CI, PR Quality Gates & Slack/Teams Webhooks",
                         "SHIPPED",
-                        "Dec 2026 (Current)",
+                        "Dec 2026",
                         List.of(
                                 "One-click .github/workflows/qa-pipeline.yml CI & PR Quality Gate generator",
                                 "Automated GitHub PR Quality Gate Markdown with Go/No-Go verdict & Failure Evidence",
@@ -198,13 +200,29 @@ public final class AppInfo {
                 ),
                 new RoadmapMilestone(
                         "v2701.1",
+                        "Flagship: The Conductor v1, 2-Week Sprint Cycles & Calm UI",
+                        "SHIPPED",
+                        "Jan 2027 (Current)",
+                        List.of(
+                                "The Conductor v1: Always-on Top-Bar Status Strip, Slide-Over Briefing Drawer & "
+                                        + "3-Speed Autonomy Dial (Advisor / Co-Pilot / Autopilot)",
+                                "2-Week Sprint & Test Cycles (Cycle 1 -> In-Sprint Regression -> Close Sprint & Ship "
+                                        + "-> Production Shipped Regression)",
+                                "Dedicated Regression Pack page grouped by capability with 1-click Full / In-Sprint / "
+                                        + "Shipped runs",
+                                "Dedicated Self-Healing Workbench with inline Fix & Verify progress bar (separated "
+                                        + "from Failure Triage) & calm readable UI"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2701.2",
                         "AI Failure Assistant, Smart Auto-Healing & Visual Diffing",
                         "UP_NEXT",
-                        "Jan 2027 (Next)",
+                        "Jan 2027 (Up Next)",
                         List.of(
                                 "Ask-Aegis AI root-cause chat & custom Java step body generator",
-                                "Confidence-gated Auto-Healing (>=90% auto-patch & re-verify), "
-                                        + "bulk locator grouping & 30% blast-radius circuit breaker",
+                                "Confidence-gated Auto-Healing (>=90% auto-patch & re-verify) "
+                                        + "plugged into Conductor Autopilot",
                                 "Pixel-level visual regression baseline diffing with tolerance masks",
                                 "API Contract OpenAPI/Swagger drift alerts"
                         )

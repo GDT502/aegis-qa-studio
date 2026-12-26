@@ -32,7 +32,7 @@ import java.util.zip.ZipOutputStream;
 public final class AppTestModeService {
 
     private static final int MAX_LOG_LINES = 400;
-    private static final int TOTAL_E2E_STEPS = 12;
+    private static final int TOTAL_E2E_STEPS = 14;
 
     private final Path realProjectRoot;
     private final List<TestModeStep> steps = new ArrayList<>();
@@ -588,6 +588,7 @@ public final class AppTestModeService {
             boolean allEngines) {
         return """
                 import { test, expect } from '@playwright/test';
+                import * as fs from 'fs';
                 import * as path from 'path';
 
                 const ORIGIN = '%s';
@@ -633,7 +634,7 @@ public final class AppTestModeService {
 
                   // STEP 1: Login Gate + Startup Self-Test Lite
                   let t0 = Date.now();
-                  emitPhase('Step 1/12: Signing in via Login Gate & checking Startup Self-Test...');
+                  emitPhase('Step 1/14: Signing in via Login Gate & checking Startup Self-Test...');
                   await page.goto(ORIGIN + '/');
                   await page.locator('#login-username').fill('admin');
                   await page.locator('#login-password').fill('aegis2026');
@@ -644,12 +645,12 @@ public final class AppTestModeService {
                   emitStep('PASS', 'Login Gate & Startup Self-Test',
                     'Signed in cleanly and startup diagnostics passed', Date.now() - t0);
 
-                  // STEP 2: All 12 Sidebar Tabs, Layout Overflow Check & About Modal
+                  // STEP 2: All 13 Sidebar Tabs, Layout Overflow Check & About Modal
                   t0 = Date.now();
-                  emitPhase('Step 2/12: Clicking all 12 sidebar tabs, checking layout & About modal...');
+                  emitPhase('Step 2/14: Clicking all 13 sidebar tabs, checking layout & About modal...');
                   const tabs = [
-                    'workbench', 'coverage', 'testdata', 'runner', 'triage',
-                    'performance', 'reporting', 'insights', 'labs', 'comms', 'cicd', 'playground'
+                    'workbench', 'coverage', 'testdata', 'runner', 'regression', 'healing',
+                    'triage', 'reporting', 'insights', 'performance', 'labs', 'comms', 'playground'
                   ];
                   for (const tab of tabs) {
                     await page.locator(`.nav-item.tab[data-tab="${tab}"]`).click();
@@ -660,17 +661,17 @@ public final class AppTestModeService {
                   }
                   await page.locator('#about-trigger-btn').click();
                   await expect(page.locator('#about-modal-backdrop')).toBeVisible();
-                  await expect(page.locator('#about-version-badge')).toContainText('v2612.4');
+                  await expect(page.locator('#about-version-badge')).toContainText('v2701.1');
                   await page.locator('#about-tab-roadmap').click();
-                  await expect(page.locator('#about-roadmap-list')).toContainText('v2701.1');
+                  await expect(page.locator('#about-roadmap-list')).toContainText('v2701.2');
                   await page.screenshot({ path: path.join(SHOT_DIR, '02_tabs_about_modal.png') });
                   await page.locator('#about-close-btn').click();
-                  emitStep('PASS', '12 Sidebar Tabs, Layout & About Modal',
-                    'All 12 tabs visible, 0 horizontal overflow, About v2612.4 & Roadmap verified', Date.now() - t0);
+                  emitStep('PASS', '13 Sidebar Tabs, Layout & About Modal',
+                    'All 13 tabs visible, 0 horizontal overflow, About v2701.1 & Roadmap verified', Date.now() - t0);
 
                   // STEP 3: Upload .xlsx in Requirements Studio & Run Java BDD via Batch Autopilot
                   t0 = Date.now();
-                  emitPhase('Step 3/12: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
+                  emitPhase('Step 3/14: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
                   await page.locator('.nav-item.tab[data-tab="workbench"]').click();
                   await page.locator('#story-import-drawer summary').click();
                   await page.locator('#excel-file-input').setInputFiles(XLSX_PATH);
@@ -692,7 +693,7 @@ public final class AppTestModeService {
 
                   // STEP 4: Execution Studio (Runner / Hybrid / Canvas) & Hardware-Aware Capacity
                   await runStep('Execution Studio (Runner / Hybrid / Canvas)', async () => {
-                    emitPhase('Step 4/12: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
+                    emitPhase('Step 4/14: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
                     await page.locator('.nav-item.tab[data-tab="runner"]').click();
                     const hwResp = await request.get(ORIGIN + '/api/runs/capacity');
                     const hwJson = await hwResp.json();
@@ -716,30 +717,33 @@ public final class AppTestModeService {
                     };
                   });
 
-                  // STEP 5: Triage & Healing — Apply Self-Healing Fix + HTTP 500 Evidence + Mark Resolved
+                  // STEP 5: Dedicated Self-Healing Inline Fix & Verify + Failure Triage Evidence
                   t0 = Date.now();
-                  emitPhase('Step 5/12: Verifying Self-Healing Apply Fix & HTTP 500 Failure Evidence...');
-                  await page.locator('.nav-item.tab[data-tab="triage"]').click();
+                  emitPhase('Step 5/14: Verifying Inline Self-Healing Fix & Verify + HTTP 500 Failure Evidence...');
+                  await page.locator('.nav-item.tab[data-tab="healing"]').click();
                   await expect(page.locator('#healing-table-container'))
                     .toContainText('legacy-sign-in-v1', { timeout: 15000 });
-                  await page.locator('.preview-fix-btn').first().click();
-                  await expect(page.locator('#apply-locator-fix-btn')).toBeVisible({ timeout: 10000 });
-                  await page.locator('#apply-locator-fix-btn').click();
-                  await expect(page.locator('#healing-table-container'))
-                    .toContainText('Fixed', { timeout: 10000 });
+                  await expect(page.locator('.inline-fix-verify-btn').first()).toBeVisible({ timeout: 10000 });
+                  await page.locator('.inline-fix-verify-btn').first().click();
+                  await expect(page.locator('#healing-verify-banner')).toBeVisible({ timeout: 10000 });
+                  await expect(page.locator('#healing-verify-pct'))
+                    .toContainText('PROMOTED', { timeout: 90000 });
+                  // Confirm user stayed right on Self-Healing tab (never jumped away!)
+                  await expect(page.locator('#tab-healing')).toBeVisible();
+                  await page.locator('.nav-item.tab[data-tab="triage"]').click();
                   await expect(page.locator('#failure-debugger-container'))
-                    .toContainText('Backend / API Error (HTTP 500)');
+                    .toContainText('Backend / API Error (HTTP 500)', { timeout: 10000 });
                   await page.screenshot({ path: path.join(SHOT_DIR, '05_triage_healing_evidence.png') });
                   await page.locator('.dismiss-failure-btn').first().click();
                   await expect(page.locator('#failure-debugger-container'))
                     .toContainText('All clear', { timeout: 10000 });
-                  emitStep('PASS', 'Self-Healing Patch & Failure Evidence Triage',
-                    'Patched drifted locator (-> Fixed), verified HTTP 500 evidence & cleared queue',
+                  emitStep('PASS', 'Inline Self-Healing Fix & Verify + Failure Triage',
+                    'Ran inline Fix & Verify on Self-Healing (stayed on tab -> PROMOTED), verified HTTP 500 triage',
                     Date.now() - t0);
 
                   // STEP 6: Reporting — Full Report, Filmstrip & RTM Timeframe Breakdown
                   t0 = Date.now();
-                  emitPhase('Step 6/12: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
+                  emitPhase('Step 6/14: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
                   await page.locator('.nav-item.tab[data-tab="reporting"]').click();
                   await page.locator('.rep-subtab-btn[data-rep-view="rtm"]').click();
                   await expect(page.locator('#rtm-timeframe-bar')).toBeVisible();
@@ -758,7 +762,7 @@ public final class AppTestModeService {
 
                   // STEP 7: Test Data Graph & Insights Flaky Quarantine
                   t0 = Date.now();
-                  emitPhase('Step 7/12: Checking Synthetic Test Data Graph & Insights Quarantine...');
+                  emitPhase('Step 7/14: Checking Synthetic Test Data Graph & Insights Quarantine...');
                   await page.locator('.nav-item.tab[data-tab="testdata"]').click();
                   const tdResp = await request.get(ORIGIN + '/api/testdata/graph');
                   const tdJson = await tdResp.json();
@@ -791,7 +795,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 2: TypeScript Playwright',
                       'Playwright TS runtime not installed locally — skipped', Date.now() - t0);
                   } else {
-                    emitPhase('Step 8/12: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
+                    emitPhase('Step 8/14: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'playwright-ts', browser: 'firefox', tags: '@shopping or @api',
@@ -813,7 +817,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 3: Native Karate API DSL',
                       'Skipped (Core UI + Java BDD quick mode selected)', Date.now() - t0);
                   } else {
-                    emitPhase('Step 9/12: Executing API suite on Engine 3 (Native Karate API DSL)...');
+                    emitPhase('Step 9/14: Executing API suite on Engine 3 (Native Karate API DSL)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'karate-api', browser: 'firefox', tags: '@api',
@@ -833,7 +837,7 @@ public final class AppTestModeService {
                   await runStep('Engines 4 & 5 (Pytest / Cypress) + Zero JS Errors', async () => {
                     const engineNotes: string[] = [];
                     if (ALL_ENGINES && readyMap['pytest-playwright']) {
-                      emitPhase('Step 10/12: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
+                      emitPhase('Step 10/14: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
                       await request.post(ORIGIN + '/api/runs/start', {
                         data: {
                           engine: 'pytest-playwright', browser: 'firefox', tags: '@shopping or @api',
@@ -872,7 +876,7 @@ public final class AppTestModeService {
 
                   // STEP 11: Custom Test Locking, Flush Guard & Test Code Editor
                   await runStep('Custom Test Lock, Flush Guard & Test Code Editor', async () => {
-                    emitPhase('Step 11/12: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
+                    emitPhase('Step 11/14: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
                     await expect(page.locator('#nav-code-editor-btn')).toBeVisible({ timeout: 8000 });
                     await page.locator('.nav-item.tab[data-tab="coverage"]').click({ timeout: 10000 });
                     await expect(page.locator('#tab-coverage')).toHaveClass(/active/);
@@ -1014,7 +1018,7 @@ public final class AppTestModeService {
 
                   // STEP 12: GitHub PR Quality Gate, Workflow Sync & Rich Slack/Teams/Discord Webhooks
                   await runStep('GitHub PR Quality Gate & Slack/Teams Webhooks', async () => {
-                    emitPhase('Step 12/12: Verifying GitHub PR Quality Gate, Workflow YAML & Rich Webhooks...');
+                    emitPhase('Step 12/14: Verifying GitHub PR Quality Gate, Workflow YAML & Rich Webhooks...');
                     const http = require('http');
                     let receivedBody = '';
                     const mockServer = http.createServer((req, res) => {
@@ -1063,9 +1067,9 @@ public final class AppTestModeService {
 
                       await page.screenshot({ path: path.join(SHOT_DIR, '12_github_pr_webhooks.png') });
 
-                      // Navigate to Comms -> CI/CD & PR Gates & sync GitHub Actions workflow YAML
-                      await page.locator('.nav-item.tab[data-tab="cicd"]').click({ timeout: 10000 });
-                      await expect(page.locator('#tab-cicd')).toBeVisible({ timeout: 10000 });
+                      // Switch to unified Comms -> GitHub Actions CI & Cloud subtab & sync workflow YAML
+                      await page.locator('.comms-subtab-btn[data-comms-view="cicd"]').click({ timeout: 10000 });
+                      await expect(page.locator('#comms-view-cicd')).toBeVisible({ timeout: 10000 });
                       await page.locator('#ci-sync-workflow-btn').click();
                       await expect(page.locator('#ci-preview-editor')).toHaveValue(/TeamNotificationService/,
                         { timeout: 8000 });
@@ -1079,6 +1083,153 @@ public final class AppTestModeService {
                     } finally {
                       mockServer.close();
                     }
+                  });
+
+                  // STEP 13: Manual Story, Edge Data, Multi-Sprint Pack & Real Cycle Transitions
+                  await runStep('Manual Story, Multi-Sprint Pack & Cycle Transitions', async () => {
+                    emitPhase('Step 13/14: Manual In-Dev story, Multi-Sprint Pack & Cycle handoff...');
+
+                    // 1. Verify 1-click 18-story Multi-Sprint Showcase Pack download endpoint
+                    const packResp = await request.get(ORIGIN + '/api/import/template?format=multisprint');
+                    expect(packResp.status()).toBe(200);
+                    const packBuf = await packResp.body();
+                    expect(packBuf.length).toBeGreaterThan(1000);
+                    expect(packBuf[0]).toBe(0x50); // 'P'
+                    expect(packBuf[1]).toBe(0x4b); // 'K'
+
+                    // 2. Author a manual In-Dev story + Edge-Case Data in Requirements Studio & Save
+                    await page.locator('.nav-item.tab[data-tab="workbench"]').click({ timeout: 10000 });
+                    await page.locator('#story-id').fill('MANUAL-701');
+                    await page.locator('#story-stage').selectOption('in-dev');
+                    await page.locator('#story-url').fill(ORIGIN + '/playground');
+                    await page.locator('#story-input').fill(
+                      'As a QA trainee I want to checkout a USB-C Travel Dock for $49.00');
+                    await page.locator('#analyze-btn').click();
+                    await expect(page.locator('#gherkin-card')).toBeVisible({ timeout: 15000 });
+                    await page.locator('#generate-edge-data-btn').click();
+                    await expect(page.locator('#gherkin-editor')).toHaveValue(/Examples:/, { timeout: 8000 });
+                    await page.locator('#save-gherkin-btn').click();
+
+                    // 3. Open Sprint Execution, verify Waiting in Dev >= 1, advance Cycle 1 -> Cycle 2
+                    await page.locator('.nav-item.tab[data-tab="runner"]').click({ timeout: 10000 });
+                    await expect(page.locator('#sprint-cycle-banner')).toBeVisible({ timeout: 10000 });
+                    await expect(page.locator('#sprint-hero-name')).toContainText('Sprint 1', { timeout: 8000 });
+                    await expect(page.locator('.sprint-cycle-tile[data-cycle-action="in_dev"] .tile-value'))
+                      .not.toHaveText('0', { timeout: 10000 });
+                    await page.locator('#sprint-next-cycle-btn').click();
+                    await expect(page.locator('#sprint-hero-name')).toContainText('Cycle 2', { timeout: 10000 });
+                    await expect(page.locator('.sprint-cycle-tile[data-cycle-action="in_dev"] .tile-value'))
+                      .toHaveText('0', { timeout: 10000 });
+
+                    // 4. Open dedicated Regression Pack & Close Sprint & Ship -> Sprint 2 Cycle 1
+                    await page.locator('.nav-item.tab[data-tab="regression"]').click({ timeout: 10000 });
+                    await expect(page.locator('#tab-regression')).toBeVisible({ timeout: 10000 });
+                    await expect(page.locator('#reg-kpi-grid')).toContainText('Total Regression', { timeout: 8000 });
+                    await page.locator('#reg-close-sprint-btn').click();
+                    await expect(page.locator('#reg-sprint-badge')).toContainText('Sprint 2', { timeout: 10000 });
+                    await expect(page.locator('#reg-closed-history-card')).toBeVisible({ timeout: 8000 });
+                    await page.screenshot({ path: path.join(SHOT_DIR, '13_conductor_sprint_edition.png') });
+
+                    expect(pageErrors, 'Uncaught browser page errors during Step 13').toEqual([]);
+                    return {
+                      status: 'PASS',
+                      detail: 'Verified 18-story Multi-Sprint Pack, manual In-Dev story + Edge Data, '
+                        + 'In-Dev -> Cycle 2 pull, Regression Pack & Close Sprint -> Sprint 2'
+                    };
+                  });
+
+                  // STEP 14: Quarantine SLA Expiry, Snooze & The Conductor Co-Pilot Auto-Graduation
+                  await runStep('Quarantine SLA Expiry & Conductor Co-Pilot Graduation', async () => {
+                    emitPhase('Step 14/14: Testing Quarantine SLA expiry, Snooze & Conductor Co-Pilot graduation...');
+                    const shadowRoot = path.dirname(XLSX_PATH);
+                    const dataDir = path.join(shadowRoot, '.analyst-data');
+                    fs.mkdirSync(dataDir, { recursive: true });
+
+                    // Seed 3 consecutive clean passes for Conductor Auto-Graduate Probe + 1 expired SLA quarantine
+                    const nowIso = new Date().toISOString();
+                    const pastIso = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+                    const futureIso = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
+                    const histPath = path.join(dataDir, 'run-history.json');
+                    let history: any[] = [];
+                    if (fs.existsSync(histPath)) {
+                      try { history = JSON.parse(fs.readFileSync(histPath, 'utf8')); } catch { history = []; }
+                    }
+                    for (let i = 1; i <= 3; i++) {
+                      history.push({
+                        runId: `sla-seed-${i}`,
+                        timestamp: nowIso,
+                        browser: 'firefox',
+                        tags: '@stage:Shipped_Regression',
+                        totalScenarios: 2,
+                        passed: 2,
+                        failed: 0,
+                        pending: 0,
+                        durationSeconds: 1,
+                        analystsUsed: 1,
+                        clonesSpawned: 0,
+                        healingCount: 0,
+                        failedScenarios: [],
+                        scenarioResults: {
+                          'Conductor Auto-Graduate Probe': 'SUCCESS',
+                          'Expired SLA Blocker Probe': 'FAILED'
+                        }
+                      });
+                    }
+                    fs.writeFileSync(histPath, JSON.stringify(history, null, 2));
+
+                    const qPath = path.join(dataDir, 'quarantine.json');
+                    let qMap: Record<string, any> = {};
+                    if (fs.existsSync(qPath)) {
+                      try { qMap = JSON.parse(fs.readFileSync(qPath, 'utf8')); } catch { qMap = {}; }
+                    }
+                    qMap['expired sla blocker probe'] = {
+                      scenarioName: 'Expired SLA Blocker Probe',
+                      reason: '7-day SLA exceeded in Test Mode',
+                      quarantinedAt: pastIso,
+                      expiresAt: pastIso
+                    };
+                    qMap['conductor auto-graduate probe'] = {
+                      scenarioName: 'Conductor Auto-Graduate Probe',
+                      reason: 'Fixed flake awaiting 3 clean passes',
+                      quarantinedAt: nowIso,
+                      expiresAt: futureIso
+                    };
+                    fs.writeFileSync(qPath, JSON.stringify(qMap, null, 2));
+
+                    // Open The Conductor drawer -> verify CRITICAL expired SLA + ACTION graduation candidate
+                    await expect(page.locator('#conductor-strip')).toBeVisible({ timeout: 8000 });
+                    await page.locator('#conductor-open-btn').click();
+                    await expect(page.locator('#conductor-drawer')).toBeVisible({ timeout: 8000 });
+                    await page.locator('#conductor-refresh-btn').click();
+                    await expect(page.locator('#conductor-alerts-list'))
+                      .toContainText('Expired SLA Blocker Probe', { timeout: 10000 });
+                    await expect(page.locator('#conductor-alerts-list'))
+                      .toContainText('Conductor Auto-Graduate Probe', { timeout: 10000 });
+
+                    // Verify Snooze 24h on the expired SLA alert
+                    const expiredCard = page.locator('.conductor-alert-card')
+                      .filter({ hasText: 'Expired SLA Blocker Probe' });
+                    await expiredCard.locator('.conductor-snooze-btn').click();
+                    await expect(page.locator('#conductor-alerts-list'))
+                      .not.toContainText('Expired SLA Blocker Probe', { timeout: 10000 });
+
+                    // Switch Autonomy Dial Advisor -> Co-Pilot & watch Conductor auto-graduate 3x-clean test!
+                    await page.locator('#conductor-autonomy-dial button[data-conductor-mode="copilot"]').click();
+                    await expect(page.locator('#conductor-dial-badge')).toContainText('Co-Pilot', { timeout: 8000 });
+                    await expect(page.locator('#conductor-activity-list'))
+                      .toContainText('Co-Pilot auto-graduated', { timeout: 10000 });
+                    await expect(page.locator('#conductor-alerts-list'))
+                      .not.toContainText('Conductor Auto-Graduate Probe', { timeout: 10000 });
+
+                    await page.screenshot({ path: path.join(SHOT_DIR, '14_conductor_sla_graduation.png') });
+                    await page.locator('#conductor-close-btn').click();
+
+                    expect(pageErrors, 'Uncaught browser page errors during Step 14').toEqual([]);
+                    return {
+                      status: 'PASS',
+                      detail: 'Verified Expired Quarantine CRITICAL alert, 24h Snooze, and Co-Pilot live '
+                        + 'auto-graduation after 3 clean passes'
+                    };
                   });
                 });
                 """.formatted(

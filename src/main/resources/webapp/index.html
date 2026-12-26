@@ -60,32 +60,40 @@
             </button>
 
             <div class="nav-section-label">Execute</div>
-            <button class="nav-item tab" data-tab="runner" role="tab" data-title="Execution Studio — Test Runner & Live Canvas">
+            <button class="nav-item tab" data-tab="runner" role="tab" data-title="Sprint Execution — 2-Week Cycles & Live Runner">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                 </span>
-                <span class="nav-label">Execution Studio</span>
+                <span class="nav-label">Sprint Execution</span>
                 <span id="nav-dot-running" class="live-dot hidden" title="Suite running"></span>
                 <span id="nav-badge-analysts" class="nav-badge nav-badge-cyan">1A</span>
             </button>
 
-            <button class="nav-item tab" data-tab="triage" role="tab" data-title="Failure Triage & Self-Healing">
+            <button class="nav-item tab" data-tab="regression" role="tab" data-title="Regression Pack — In-Sprint & Production Shipped">
                 <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
                 </span>
-                <span class="nav-label">Triage &amp; Healing</span>
+                <span class="nav-label">Regression Pack</span>
+                <span id="nav-badge-regression" class="nav-badge">0</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="healing" role="tab" data-title="Self-Healing — Inline Locator Repair & Verification">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+                </span>
+                <span class="nav-label">Self-Healing</span>
                 <span id="nav-badge-healing" class="nav-badge nav-badge-amber hidden">0</span>
             </button>
 
-            <div class="nav-section-label">Observe</div>
-            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance & Load Observability">
+            <button class="nav-item tab" data-tab="triage" role="tab" data-title="Failure Triage — App Defects, Evidence & Bug Tickets">
                 <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
                 </span>
-                <span class="nav-label">Performance</span>
-                <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
+                <span class="nav-label">Failure Triage</span>
+                <span id="nav-badge-failures" class="nav-badge nav-badge-red hidden">0</span>
             </button>
 
+            <div class="nav-section-label">Observe</div>
             <button class="nav-item tab" data-tab="reporting" role="tab" data-title="Reporting Hub — Dashboard, RTM & Executive Reports">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13h2v4H8z"/><path d="M12 11h2v6h-2z"/><path d="M16 14h2v3h-2z"/></svg>
@@ -94,12 +102,20 @@
                 <span id="nav-badge-report" class="nav-badge">--</span>
             </button>
 
-            <button class="nav-item tab" data-tab="insights" role="tab" data-title="Insights, Quality Gates & Backlog">
+            <button class="nav-item tab" data-tab="insights" role="tab" data-title="Insights, Flaky Radar & Quality Gates">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
                 </span>
                 <span class="nav-label">Insights &amp; Quality</span>
                 <span id="nav-badge-runs" class="nav-badge">0</span>
+            </button>
+
+            <button class="nav-item tab" data-tab="performance" role="tab" data-title="Performance & Load Observability">
+                <span class="nav-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                </span>
+                <span class="nav-label">Performance</span>
+                <span id="nav-badge-perf" class="nav-badge nav-badge-orange">LIVE</span>
             </button>
 
             <button class="nav-item tab" data-tab="labs" role="tab" data-title="Security & Quality Tools — Recorder, Chaos, OWASP, Mutation & Contracts">
@@ -110,18 +126,11 @@
             </button>
 
             <div class="nav-section-label">Comms</div>
-            <button class="nav-item tab" data-tab="comms" role="tab" data-title="Comms — Slack, MS Teams, Discord Webhooks & Scheduler">
+            <button class="nav-item tab" data-tab="comms" role="tab" data-title="Comms & CI/CD — Webhooks, Scheduler, PR Gates & Cloud">
                 <span class="nav-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
                 </span>
-                <span class="nav-label">Webhooks &amp; Alerts</span>
-            </button>
-
-            <button class="nav-item tab" data-tab="cicd" role="tab" data-title="Comms — GitHub Actions CI, PR Gates & Cloud Blueprints">
-                <span class="nav-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
-                </span>
-                <span class="nav-label">CI/CD &amp; PR Gates</span>
+                <span class="nav-label">Comms &amp; CI/CD</span>
             </button>
 
             <div class="nav-section-label">Labs</div>
@@ -175,7 +184,7 @@
             </div>
             <div class="sidebar-user-line">
                 <span class="nav-label">Signed in: <strong id="sidebar-user-badge">admin</strong></span>
-                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v2612.4</button>
+                <button id="about-trigger-btn" type="button" class="about-version-pill" title="About Aegis QA Studio — Version, Runtime &amp; Diagnostics">v2701.1</button>
             </div>
         </div>
         <div id="sidebar-resizer" class="sidebar-resizer" title="Drag to resize sidebar (double-click to reset)"></div>
@@ -208,6 +217,23 @@
                 <button id="refresh-workspace-btn" class="icon-btn" type="button" title="Refresh Workspace">&#8635;</button>
             </div>
         </header>
+
+        <!-- THE CONDUCTOR — LIVE SUPERVISOR STATUS STRIP -->
+        <div id="conductor-strip" class="conductor-strip">
+            <div class="conductor-strip-left">
+                <span class="conductor-badge">
+                    <span class="conductor-pulse-dot" aria-hidden="true"></span>
+                    <span>The Conductor</span>
+                </span>
+                <span id="conductor-sprint-pill" class="pill pill-indigo">Sprint 1 &middot; Cycle 1</span>
+                <span id="conductor-headline" class="conductor-headline">Monitoring Sprint 1 &middot; Cycle 1 — All clear.</span>
+            </div>
+            <div class="conductor-strip-right">
+                <span id="conductor-mode-pill" class="pill pill-muted" title="Conductor Autonomy Mode">Advisor</span>
+                <span id="conductor-alert-count-pill" class="pill pill-green">0 actions</span>
+                <button id="conductor-open-btn" type="button" class="btn btn-primary btn-sm">Open Conductor</button>
+            </div>
+        </div>
 
         <!-- PERSISTENT LIVE RUN DOCK (VISIBLE ACROSS EVERY TAB WHILE RUNNING) -->
         <div id="live-run-dock" class="live-run-dock hidden">
@@ -271,6 +297,7 @@
                                 </div>
                                 <div class="header-controls" style="padding-bottom:2px;">
                                     <button id="excel-upload-validate-btn" type="button" class="btn btn-primary btn-sm">Validate &amp; Preview Upload</button>
+                                    <a id="download-multisprint-pack-btn" href="/api/import/template?format=multisprint" class="btn btn-success btn-sm" download="aegis-multisprint-showcase-pack.xlsx" title="Download 18-story Multi-Sprint Pack (Cycle 1, In Dev Cycle 2, Self-Healing, Failure Evidence & Flaky SLA)">Download Multi-Sprint Pack (.xlsx)</a>
                                     <a href="/api/import/template?format=xlsx" class="btn btn-secondary btn-sm" download="aegis-stories-template.xlsx">Download .xlsx Template</a>
                                     <a href="/api/import/template?format=csv" class="btn btn-secondary btn-sm" download="aegis-stories-template.csv">Download .csv</a>
                                 </div>
@@ -611,6 +638,29 @@ Acceptance Criteria:
 
                 <!-- RUNNER SUB-VIEW 1: UNIFIED EXECUTION (RUNNER + HYBRID + LIVE CANVAS) -->
                 <div id="runner-view-java" class="runner-subview" data-exec-layout="hybrid">
+                <!-- 2-WEEK SPRINT & TEST CYCLE HEADER -->
+                <div id="sprint-cycle-banner" class="card sprint-hero-bar">
+                    <div class="sprint-hero-top">
+                        <div>
+                            <div class="sprint-hero-title-row">
+                                <h2 id="sprint-hero-name" class="sprint-hero-title">Sprint 1 &middot; Cycle 1</h2>
+                                <span id="sprint-hero-dates" class="pill pill-indigo">2-Week Sprint</span>
+                                <span id="sprint-hero-goal-pill" class="pill pill-muted">Active Test Cycle</span>
+                            </div>
+                            <p id="sprint-hero-explain" class="subtitle" style="margin-top:4px;">
+                                Run features ready in the current cycle. Features that pass in Cycle 1 lock into <strong>In-Sprint Regression</strong> for Cycle 2, then ship to <strong>Production Regression</strong> when you close the sprint.
+                            </p>
+                        </div>
+                        <div class="header-controls">
+                            <button id="sprint-run-cycle-btn" type="button" class="btn btn-primary btn-sm">Run Current Cycle</button>
+                            <button id="sprint-run-cycle-reg-btn" type="button" class="btn btn-secondary btn-sm">Run Cycle + Regression</button>
+                            <button id="sprint-next-cycle-btn" type="button" class="btn btn-success btn-sm" title="Lock passing Current Cycle features into In-Sprint Regression and start the next Test Cycle">Start Next Cycle &rarr;</button>
+                            <button id="sprint-close-ship-btn" type="button" class="btn btn-secondary btn-sm" title="Roll all In-Sprint Regression into Production Shipped Regression and open the next 2-week Sprint">Close Sprint &amp; Ship</button>
+                        </div>
+                    </div>
+                    <div id="sprint-cycle-tiles" class="sprint-cycle-pills"></div>
+                </div>
+
                 <div id="sprint-stages-card" class="card bpf-card">
                     <div class="bpf-header">
                         <div class="bpf-header-left">
@@ -923,21 +973,87 @@ Acceptance Criteria:
                 </div>
             </section>
 
-            <!-- TAB 5: FAILURE TRIAGE & SELF-HEALING -->
-            <section id="tab-triage" class="tab-panel">
+            <!-- TAB 4: DEDICATED REGRESSION PACK (IN-SPRINT + PRODUCTION SHIPPED) -->
+            <section id="tab-regression" class="tab-panel">
+                <div class="card sprint-hero-bar">
+                    <div class="card-header" style="margin-bottom:8px;">
+                        <div>
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <h2 style="margin:0; font-size:19px;">Regression Pack</h2>
+                                <span id="reg-sprint-badge" class="pill pill-indigo">Sprint 1 &middot; Cycle 1</span>
+                                <span id="reg-health-badge" class="pill pill-green">Ready</span>
+                            </div>
+                            <p class="subtitle" style="margin-top:4px;">
+                                Clearly separates features passed earlier in this sprint (<strong>In-Sprint Regression</strong>) from your permanent <strong>Production Shipped Regression</strong> pack.
+                            </p>
+                        </div>
+                        <div class="header-controls">
+                            <button id="reg-run-full-btn" type="button" class="btn btn-primary btn-sm">Run Full Regression</button>
+                            <button id="reg-run-insprint-btn" type="button" class="btn btn-secondary btn-sm">Run In-Sprint Only</button>
+                            <button id="reg-run-shipped-btn" type="button" class="btn btn-secondary btn-sm">Run Production Shipped</button>
+                            <button id="reg-close-sprint-btn" type="button" class="btn btn-success btn-sm">Close Sprint &amp; Ship &rarr;</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="reg-kpi-grid" class="reg-kpi-grid"></div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <div class="header-controls">
+                            <h2 style="margin:0;">Regression Coverage by Capability</h2>
+                            <div class="segmented" id="reg-tier-filter">
+                                <button type="button" class="seg-btn active" data-reg-tier="all">All Regression</button>
+                                <button type="button" class="seg-btn" data-reg-tier="in_sprint">In-Sprint (Cycle Passed)</button>
+                                <button type="button" class="seg-btn" data-reg-tier="shipped">Production Shipped</button>
+                            </div>
+                        </div>
+                        <button id="reg-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh Pack</button>
+                    </div>
+                    <div id="regression-capabilities-grid" class="reg-cap-grid"></div>
+                </div>
+
+                <div id="reg-closed-history-card" class="card hidden">
+                    <div class="card-header">
+                        <h2 style="margin:0;">Shipped Sprint History</h2>
+                        <span class="feature-meta" style="margin:0;">Completed sprints rolled into Production Shipped Regression</span>
+                    </div>
+                    <div id="reg-closed-history-list" class="stack-list"></div>
+                </div>
+            </section>
+
+            <!-- TAB 5A: DEDICATED SELF-HEALING (INLINE FIX & VERIFY — NEVER JUMPS TABS) -->
+            <section id="tab-healing" class="tab-panel">
                 <div class="card">
                     <div class="card-header">
                         <div>
-                            <h2>Self-Healing Telemetry &amp; One-Click Code Fixer</h2>
-                            <p class="subtitle">Repairs drifted UI selectors only &mdash; real app, API, auth &amp; JS defects are intentionally not auto-healed and are triaged below</p>
+                            <h2>Self-Healing Workbench &mdash; Inline Locator Repair</h2>
+                            <p class="subtitle">Fix drifted UI selectors and verify right here with a live progress bar. Verified green scenarios auto-promote to <strong>In-Sprint Regression</strong> without leaving this screen.</p>
                         </div>
                         <div class="header-controls">
                             <span id="healing-locator-count-badge" class="pill pill-muted">0 locators</span>
-                            <button id="triage-open-reporting-btn" type="button" class="btn btn-secondary btn-sm">
-                                Open Reporting &amp; Sign-Off &rarr;
-                            </button>
+                            <button id="healing-verify-all-btn" type="button" class="btn btn-success btn-sm">Verify All Fixed</button>
+                            <button id="healing-open-triage-btn" type="button" class="btn btn-secondary btn-sm">Failure Triage &rarr;</button>
                         </div>
                     </div>
+
+                    <!-- INLINE VERIFICATION PROGRESS & OUTCOME BANNER -->
+                    <div id="healing-verify-banner" class="inline-verify-banner hidden">
+                        <div class="card-header" style="margin-bottom:4px;">
+                            <div>
+                                <strong id="healing-verify-title">Verifying healed scenario...</strong>
+                                <div id="healing-verify-detail" class="feature-meta" style="margin-top:2px;">Running targeted scenario verification right here...</div>
+                            </div>
+                            <div class="header-controls">
+                                <span id="healing-verify-pct" class="pill pill-indigo">0%</span>
+                                <button id="healing-verify-dismiss-btn" type="button" class="icon-btn hidden" title="Dismiss">&times;</button>
+                            </div>
+                        </div>
+                        <div class="inline-verify-track">
+                            <div id="healing-verify-fill" class="inline-verify-fill" style="width:0%;"></div>
+                        </div>
+                    </div>
+
                     <div id="healing-table-container"></div>
                     <div id="patch-preview-panel" class="patch-preview-panel hidden"></div>
                 </div>
@@ -945,12 +1061,29 @@ Acceptance Criteria:
                 <div class="card">
                     <div class="card-header">
                         <div>
+                            <h2>Scenarios Waiting in Self-Healing Stage</h2>
+                            <p class="subtitle">Once a feature's locators are fixed and pass cleanly here, it graduates straight into Regression.</p>
+                        </div>
+                        <button id="healing-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                    </div>
+                    <div id="healing-stage-scenarios" class="stack-list"></div>
+                </div>
+            </section>
+
+            <!-- TAB 5B: DEDICATED FAILURE TRIAGE (APP / API / AUTH / JS DEFECTS ONLY) -->
+            <section id="tab-triage" class="tab-panel">
+                <div class="card">
+                    <div class="card-header">
+                        <div>
                             <h2>Failure Triage, Console/Network Evidence &amp; Bug Tickets</h2>
-                            <p class="subtitle">Genuine product, backend, auth &amp; JS failures with captured network calls, console logs &amp; ready-to-file bug tickets</p>
+                            <p class="subtitle">Genuine product, backend, auth &amp; JS failures with captured network calls, console logs &amp; ready-to-file bug tickets (UI selector drift lives in Self-Healing)</p>
                         </div>
                         <div class="header-controls">
                             <span id="evidence-count-badge" class="pill pill-indigo">0 evidence bundles</span>
-                            <button id="refresh-debugger-btn" type="button" class="btn btn-secondary btn-sm">Refresh Failures</button>
+                            <button id="triage-open-healing-btn" type="button" class="btn btn-secondary btn-sm">Open Self-Healing</button>
+                            <button id="triage-open-flaky-btn" type="button" class="btn btn-secondary btn-sm">Flaky Radar</button>
+                            <button id="triage-open-reporting-btn" type="button" class="btn btn-secondary btn-sm">Reporting &amp; Sign-Off &rarr;</button>
+                            <button id="refresh-debugger-btn" type="button" class="btn btn-primary btn-sm">Refresh Failures</button>
                         </div>
                     </div>
                     <div id="failure-debugger-container"></div>
@@ -1873,8 +2006,19 @@ STORY-302: As a shopper..."></textarea>
                 </div>
             </section>
 
-            <!-- TAB 10B: COMMS — WEBHOOKS, PR SUMMARIES & CONTINUOUS SCHEDULER -->
+            <!-- TAB 10B: COMMS & CI/CD (UNIFIED WEBHOOKS, SCHEDULER, GITHUB ACTIONS & CLOUD) -->
             <section id="tab-comms" class="tab-panel">
+                <div class="card rep-header-card">
+                    <div class="card-header" style="margin-bottom:0;">
+                        <div class="segmented subtab-strip" id="comms-subtab-bar">
+                            <button type="button" class="seg-btn comms-subtab-btn active" data-comms-view="webhooks">Webhooks &amp; Scheduler</button>
+                            <button type="button" class="seg-btn comms-subtab-btn" data-comms-view="cicd">GitHub Actions CI &amp; Cloud</button>
+                        </div>
+                        <span class="feature-meta" style="margin:0;">Team Slack / MS Teams / Discord alerts + CI Quality Gates</span>
+                    </div>
+                </div>
+
+                <div id="comms-view-webhooks" class="comms-subview">
                 <div class="card">
                     <div class="card-header">
                         <div>
@@ -1979,10 +2123,9 @@ STORY-302: As a shopper..."></textarea>
                     </div>
                     <div id="schedules-list-container"></div>
                 </div>
-            </section>
+                </div>
 
-            <!-- TAB 10C: COMMS — CI/CD PIPELINES, PR GATES & CLOUD BLUEPRINTS -->
-            <section id="tab-cicd" class="tab-panel">
+                <div id="comms-view-cicd" class="comms-subview hidden">
                 <div class="card">
                     <div class="card-header">
                         <div>
@@ -2038,6 +2181,7 @@ STORY-302: As a shopper..."></textarea>
                         </div>
                     </div>
                     <textarea id="bp-preview-editor" rows="12" class="code-editor" spellcheck="false" readonly></textarea>
+                </div>
                 </div>
             </section>
 
@@ -2600,10 +2744,10 @@ STORY-302: As a shopper..."></textarea>
                 <div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <h2 id="about-app-name" style="margin:0; font-size:19px;">Aegis QA Studio</h2>
-                        <span id="about-version-badge" class="pill pill-indigo">v2612.4</span>
+                        <span id="about-version-badge" class="pill pill-indigo">v2701.1</span>
                     </div>
                     <p id="about-tagline" class="subtitle" style="margin:3px 0 0;">Autonomous Quality Command Center</p>
-                    <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">December 2026 &bull; Iteration 1</div>
+                    <div id="about-release-label" class="feature-meta" style="margin:2px 0 0;">January 2027 &bull; Iteration 1</div>
                 </div>
             </div>
             <button id="about-close-btn" type="button" class="icon-btn" title="Close">&times;</button>
@@ -2688,7 +2832,7 @@ STORY-302: As a shopper..."></textarea>
             </button>
         </form>
         <div class="aegis-login-footer">
-            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v2612.4</strong></span>
+            <span>Demo: <code>admin</code> / <code>aegis2026</code> &bull; <strong style="color:var(--accent-soft);">v2701.1</strong></span>
             <button id="login-fill-demo-btn" type="button" class="chip">Fill Demo</button>
         </div>
     </div>
@@ -2711,6 +2855,69 @@ STORY-302: As a shopper..."></textarea>
         <div id="splash-check-counter" class="feature-meta" style="margin-top:8px;">Preparing diagnostic checks...</div>
         <div id="splash-ticker" class="splash-ticker"></div>
     </div>
+</div>
+
+<!-- THE CONDUCTOR — SLIDE-OVER QA SUPERVISOR BRIEFING DRAWER -->
+<div id="conductor-drawer-backdrop" class="conductor-drawer-backdrop hidden">
+    <aside id="conductor-drawer" class="conductor-drawer" role="dialog" aria-label="The Conductor QA Supervisor">
+        <div class="conductor-drawer-header">
+            <div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h2 style="margin:0; font-size:18px;">The Conductor</h2>
+                    <span id="conductor-drawer-verdict" class="pill pill-green">Monitoring</span>
+                </div>
+                <p id="conductor-drawer-sub" class="subtitle" style="margin-top:3px;">
+                    Autonomous QA Supervisor &mdash; Sprint cycles, quarantine expiry, self-healing &amp; triage briefing
+                </p>
+            </div>
+            <button id="conductor-close-btn" type="button" class="icon-btn" title="Close Conductor">&times;</button>
+        </div>
+
+        <div class="conductor-drawer-body">
+            <!-- 3-SPEED AUTONOMY DIAL -->
+            <div class="conductor-dial-card">
+                <div class="card-header" style="margin-bottom:8px;">
+                    <strong style="font-size:13.5px;">Autonomy Dial</strong>
+                    <span id="conductor-dial-badge" class="pill pill-indigo">Advisor</span>
+                </div>
+                <div class="segmented" id="conductor-autonomy-dial" style="width:100%; justify-content:space-between;">
+                    <button type="button" class="seg-btn active" data-conductor-mode="advisor" style="flex:1;">Advisor</button>
+                    <button type="button" class="seg-btn" data-conductor-mode="copilot" style="flex:1;">Co-Pilot</button>
+                    <button type="button" class="seg-btn" data-conductor-mode="autopilot" style="flex:1;">Autopilot</button>
+                </div>
+                <p id="conductor-dial-desc" class="conductor-dial-desc">
+                    <strong>Advisor (Safe Default):</strong> Flags sprint cycle readiness, expiring quarantines, and healing actions for your 1-click approval.
+                </p>
+            </div>
+
+            <!-- SPRINT & REGRESSION SNAPSHOT -->
+            <div>
+                <div class="card-header" style="margin-bottom:8px;">
+                    <h3 style="margin:0;">Live Sprint &amp; Cycle Snapshot</h3>
+                    <span id="conductor-drawer-sprint-label" class="pill pill-indigo">Sprint 1 &middot; Cycle 1</span>
+                </div>
+                <div id="conductor-sprint-summary" class="conductor-sprint-summary"></div>
+            </div>
+
+            <!-- PRIORITIZED ACTIONABLE BRIEFING -->
+            <div>
+                <div class="card-header" style="margin-bottom:8px;">
+                    <h3 style="margin:0;">Prioritized Briefing &amp; Actions</h3>
+                    <div class="header-controls">
+                        <button id="conductor-refresh-btn" type="button" class="btn btn-secondary btn-sm">Refresh</button>
+                        <button id="conductor-digest-btn" type="button" class="btn btn-primary btn-sm" title="Send Conductor briefing digest to configured Slack/Teams webhook">Send Digest</button>
+                    </div>
+                </div>
+                <div id="conductor-alerts-list" class="conductor-alerts-list"></div>
+            </div>
+
+            <!-- RECENT CONDUCTOR ACTIVITY LOG -->
+            <div>
+                <h3 style="margin:0 0 8px;">Recent Conductor Activity</h3>
+                <div id="conductor-activity-list" class="conductor-activity-list"></div>
+            </div>
+        </div>
+    </aside>
 </div>
 
 <!-- CMD+K COMMAND PALETTE MODAL -->

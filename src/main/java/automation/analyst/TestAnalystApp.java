@@ -14,6 +14,9 @@ import automation.analyst.ChaosProxyService.ChaosProbeResult;
 import automation.analyst.ChaosProxyService.ChaosSnapshot;
 import automation.analyst.CiPackService.CiPackSnapshot;
 import automation.analyst.CiPackService.WorkflowOptions;
+import automation.analyst.ConductorService.ConductorBriefing;
+import automation.analyst.SprintCycleStore.CycleActionResult;
+import automation.analyst.SprintCycleStore.SprintCycleSnapshot;
 import automation.analyst.TeamNotificationService.NotificationBundle;
 import automation.analyst.TeamNotificationService.RunSummaryContext;
 import automation.analyst.TeamNotificationService.WebhookConfigSnapshot;
@@ -120,6 +123,8 @@ public final class TestAnalystApp {
     private final SecurityAuditService securityAuditService;
     private final CiPackService ciPackService;
     private final TeamNotificationService teamNotificationService;
+    private final SprintCycleStore sprintCycleStore;
+    private final ConductorService conductorService;
     private final TestQualityAuditorService testQualityAuditor;
     private final ExploratorySessionService exploratoryService;
     private final CloudGridProfileService cloudGridService;
@@ -158,6 +163,8 @@ public final class TestAnalystApp {
         this.securityAuditService = new SecurityAuditService(this.projectRoot);
         this.ciPackService = new CiPackService(this.projectRoot);
         this.teamNotificationService = new TeamNotificationService(this.projectRoot);
+        this.sprintCycleStore = new SprintCycleStore(this.projectRoot);
+        this.conductorService = new ConductorService(this.projectRoot);
         this.testQualityAuditor = new TestQualityAuditorService(this.projectRoot);
         this.exploratoryService = new ExploratorySessionService(this.projectRoot);
         this.cloudGridService = new CloudGridProfileService(this.projectRoot);
@@ -286,6 +293,18 @@ public final class TestAnalystApp {
         registerContext("/api/evidence", this::handleEvidence);
         registerContext("/api/healing/preview-fix", this::handlePreviewFix);
         registerContext("/api/healing/apply-fix", this::handleApplyFix);
+        registerContext("/api/healing/fix-and-verify", this::handleHealingFixAndVerify);
+        registerContext("/api/healing/verify-all", this::handleHealingVerifyAll);
+        registerContext("/api/healing/verify-status", this::handleHealingVerifyStatus);
+        registerContext("/api/sprints/state", this::handleSprintState);
+        registerContext("/api/sprints/next-cycle", this::handleSprintNextCycle);
+        registerContext("/api/sprints/close-sprint", this::handleSprintClose);
+        registerContext("/api/sprints/update", this::handleSprintUpdate);
+        registerContext("/api/conductor/briefing", this::handleConductorBriefing);
+        registerContext("/api/conductor/config", this::handleConductorConfig);
+        registerContext("/api/conductor/snooze", this::handleConductorSnooze);
+        registerContext("/api/conductor/action", this::handleConductorAction);
+        registerContext("/api/conductor/digest", this::handleConductorDigest);
         registerContext("/api/insights", this::handleInsights);
         registerContext("/api/quality/accept-baseline", this::handleAcceptBaseline);
         registerContext("/api/backlog/import", this::handleBacklogImport);
@@ -789,8 +808,18 @@ public final class TestAnalystApp {
             return;
         }
         String query = exchange.getRequestURI().getQuery();
-        boolean isXlsx = query != null && query.toLowerCase(Locale.ROOT).contains("format=xlsx");
-        if (isXlsx) {
+        String lowerQ = query == null ? "" : query.toLowerCase(Locale.ROOT);
+        if (lowerQ.contains("format=multisprint")) {
+            String host = exchange.getRequestHeaders().getFirst("Host");
+            String origin = (host == null || host.isBlank())
+                    ? "http://localhost:" + (server == null ? 8080 : server.getAddress().getPort())
+                    : "http://" + host.trim();
+            byte[] xlsx = StoryImportValidationService.generateMultiSprintShowcaseXlsx(origin);
+            exchange.getResponseHeaders().set(
+                    "Content-Disposition", "attachment; filename=\"aegis-multisprint-showcase-pack.xlsx\"");
+            sendBytes(exchange, 200,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx);
+        } else if (lowerQ.contains("format=xlsx")) {
             byte[] xlsx = StoryImportValidationService.generateSampleXlsxTemplate();
             exchange.getResponseHeaders().set(
                     "Content-Disposition", "attachment; filename=\"aegis-stories-template.xlsx\"");
@@ -1002,6 +1031,276 @@ public final class TestAnalystApp {
                     req.targetName(), req.failedLocator(), req.healedLocator());
             sendJson(exchange, result.applied() ? 200 : 400, result);
         } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleHealingFixAndVerify(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            InlineVerifyRequest req = readJson(exchange, InlineVerifyRequest.class);
+            String featurePath = req.featurePath() == null ? "" : req.featurePath().trim();
+            PatchResult patch = null;
+            if (req.failedLocator() != null && !req.failedLocator().isBlank()
+                    && req.healedLocator() != null && !req.healedLocator().isBlank()) {
+                patch = locatorPatcher.applyFix(
+                        req.targetName(), req.failedLocator(), req.healedLocator());
+                if (patch.applied() && patch.relativePath() != null && !patch.relativePath().isBlank()) {
+                    featurePath = patch.relativePath();
+                }
+            }
+            if (featurePath.isBlank()) {
+                sendJson(exchange, 400, Map.of("error",
+                        patch != null ? patch.message() : "Could not locate feature file to verify."));
+                return;
+            }
+            TestRunManager.InlineVerifyStatus status = runManager.startInlineHealingVerify(
+                    "single",
+                    req.targetKey() == null ? featurePath : req.targetKey(),
+                    List.of(featurePath),
+                    req.browser(),
+                    req.targetStage(),
+                    conductorService
+            );
+            sendJson(exchange, 200, Map.of(
+                    "patch", patch == null ? Map.of("applied", false) : patch,
+                    "verify", status
+            ));
+        } catch (IllegalArgumentException | IllegalStateException | JsonParseException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleHealingVerifyAll(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            InlineVerifyRequest req = readJson(exchange, InlineVerifyRequest.class);
+            List<String> paths = new ArrayList<>();
+            if (req != null && req.featurePath() != null && !req.featurePath().isBlank()) {
+                paths.add(req.featurePath().trim());
+            } else {
+                for (AnalystModels.HealingRecord rec : scanner.readHealingEvents()) {
+                    if (rec.patched() && rec.patchedFile() != null && rec.patchedFile().endsWith(".feature")) {
+                        paths.add(rec.patchedFile());
+                    }
+                }
+                if (paths.isEmpty()) {
+                    for (AnalystModels.FeatureSummary f : scanner.scanFeatures()) {
+                        if ("self_healing".equals(WorkspaceScanner.classifyFeatureStage(f.tags()))) {
+                            paths.add(f.relativePath());
+                        }
+                    }
+                }
+            }
+            TestRunManager.InlineVerifyStatus status = runManager.startInlineHealingVerify(
+                    paths.size() == 1 ? "single" : "all",
+                    paths.size() == 1 ? paths.get(0) : "all",
+                    paths,
+                    req == null ? "firefox" : req.browser(),
+                    req == null ? "in_sprint_regression" : req.targetStage(),
+                    conductorService
+            );
+            sendJson(exchange, 200, status);
+        } catch (IllegalArgumentException | IllegalStateException | JsonParseException e) {
+            sendJson(exchange, 409, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleHealingVerifyStatus(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, runManager.inlineVerifyStatus());
+    }
+
+    private void handleSprintState(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        SprintCycleSnapshot snap = sprintCycleStore.buildSnapshot(
+                scanner, scanner.scanTestOutcomes(), history);
+        sendJson(exchange, 200, snap);
+    }
+
+    private void handleSprintNextCycle(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SprintActionRequest req = readJson(exchange, SprintActionRequest.class);
+            boolean pullInDev = req != null && Boolean.TRUE.equals(req.pullInDev());
+            HistoryInsights history = runManager.historyStore().computeInsights();
+            CycleActionResult res = sprintCycleStore.startNextCycle(
+                    scanner, scanner.scanTestOutcomes(), history, pullInDev);
+            conductorService.recordActivity(res.message());
+            sendJson(exchange, 200, res);
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleSprintClose(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        CycleActionResult res = sprintCycleStore.closeSprintAndShip(
+                scanner, scanner.scanTestOutcomes(), history);
+        conductorService.recordActivity(res.message());
+        sendJson(exchange, 200, res);
+    }
+
+    private void handleSprintUpdate(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            SprintActionRequest req = readJson(exchange, SprintActionRequest.class);
+            sprintCycleStore.updateState(
+                    req == null ? null : req.sprintName(),
+                    req == null ? null : req.cycleNumber(),
+                    req == null ? null : req.startDate(),
+                    req == null ? null : req.endDate());
+            HistoryInsights history = runManager.historyStore().computeInsights();
+            sendJson(exchange, 200, sprintCycleStore.buildSnapshot(
+                    scanner, scanner.scanTestOutcomes(), history));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private ConductorBriefing buildLiveConductorBriefing() {
+        WorkspaceSnapshot ws = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        SprintCycleSnapshot sprint = sprintCycleStore.buildSnapshot(scanner, ws.latestRun(), history);
+        int activeFails = failureDebugger.inspectLatestFailures(history).size();
+        return conductorService.evaluateBriefing(
+                ws, sprint, history, runManager.historyStore(), activeFails);
+    }
+
+    private void handleConductorBriefing(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "GET")) {
+            return;
+        }
+        sendJson(exchange, 200, buildLiveConductorBriefing());
+    }
+
+    private void handleConductorConfig(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ConductorConfigRequest req = readJson(exchange, ConductorConfigRequest.class);
+            conductorService.updateConfig(
+                    req == null ? null : req.mode(),
+                    req == null ? null : req.graduationPassStreak(),
+                    req == null ? null : req.expiryWarningDays(),
+                    req == null ? null : req.autoNotifyExpiringQuarantine());
+            sendJson(exchange, 200, buildLiveConductorBriefing());
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleConductorSnooze(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ConductorActionRequest req = readJson(exchange, ConductorActionRequest.class);
+            int hours = req == null || req.hours() == null ? 24 : req.hours();
+            conductorService.snoozeAlert(req == null ? "" : req.alertId(), hours);
+            sendJson(exchange, 200, buildLiveConductorBriefing());
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleConductorAction(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ConductorActionRequest req = readJson(exchange, ConductorActionRequest.class);
+            String action = req == null || req.actionType() == null ? "" : req.actionType().trim();
+            String target = req == null || req.actionTarget() == null ? "" : req.actionTarget().trim();
+            String message;
+            switch (action) {
+                case "release-quarantine" -> {
+                    runManager.historyStore().setQuarantined(target, false, "");
+                    message = "Conductor graduated '" + target + "' out of quarantine!";
+                }
+                case "extend-quarantine" -> {
+                    runManager.historyStore().setQuarantined(
+                            target, true, "Extended +7d via Conductor", RunHistoryStore.DEFAULT_QUARANTINE_DAYS);
+                    message = "Conductor extended quarantine for '" + target + "' by 7 days.";
+                }
+                case "start-next-cycle" -> {
+                    HistoryInsights hi = runManager.historyStore().computeInsights();
+                    CycleActionResult cr = sprintCycleStore.startNextCycle(
+                            scanner, scanner.scanTestOutcomes(), hi, "pull-in-dev".equals(target));
+                    message = cr.message();
+                }
+                case "close-sprint" -> {
+                    HistoryInsights hi = runManager.historyStore().computeInsights();
+                    CycleActionResult cr = sprintCycleStore.closeSprintAndShip(
+                            scanner, scanner.scanTestOutcomes(), hi);
+                    message = cr.message();
+                }
+                case "pull-in-dev" -> {
+                    var res = scanner.promoteAllInStage("in_dev", "ready_in_qa");
+                    message = res.message();
+                }
+                case "promote-healing" -> {
+                    var res = scanner.promotePassedToTargetStage(
+                            scanner.scanTestOutcomes(), "self_healing", "", "in_sprint_regression");
+                    message = res.message();
+                }
+                default -> throw new IllegalArgumentException("Unsupported Conductor action: " + action);
+            }
+            conductorService.recordActivity(message);
+            sendJson(exchange, 200, Map.of(
+                    "message", message,
+                    "briefing", buildLiveConductorBriefing()
+            ));
+        } catch (IllegalArgumentException | JsonParseException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+        }
+    }
+
+    private void handleConductorDigest(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        try {
+            ConductorBriefing briefing = buildLiveConductorBriefing();
+            String digestMd = conductorService.buildDigestMarkdown(briefing);
+            TeamNotificationService.WebhookConfigSnapshot cfg = teamNotificationService.readConfigSnapshot();
+            if (!cfg.configured()) {
+                sendJson(exchange, 200, Map.of(
+                        "delivered", false,
+                        "message", "Conductor digest generated (configure a Team Webhook in Comms to send live).",
+                        "markdown", digestMd,
+                        "briefing", briefing
+                ));
+                return;
+            }
+            RunSummaryContext ctx = buildNotificationContext();
+            WebhookDeliveryRecord rec = teamNotificationService.dispatchRichWebhook("", "", ctx);
+            conductorService.recordActivity("Dispatched Conductor Digest -> " + rec.message());
+            sendJson(exchange, 200, Map.of(
+                    "delivered", rec.delivered(),
+                    "message", rec.message(),
+                    "delivery", rec,
+                    "markdown", digestMd,
+                    "briefing", buildLiveConductorBriefing()
+            ));
+        } catch (IllegalArgumentException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
         }
     }
@@ -2777,6 +3076,38 @@ public final class TestAnalystApp {
 
     private record QuarantineRequest(
             String scenarioName, Boolean quarantined, String reason, Integer expiryDays) {
+    }
+
+    private record InlineVerifyRequest(
+            String targetKey,
+            String targetName,
+            String failedLocator,
+            String healedLocator,
+            String featurePath,
+            String browser,
+            String targetStage) {
+    }
+
+    private record SprintActionRequest(
+            String sprintName,
+            Integer cycleNumber,
+            String startDate,
+            String endDate,
+            Boolean pullInDev) {
+    }
+
+    private record ConductorConfigRequest(
+            String mode,
+            Integer graduationPassStreak,
+            Integer expiryWarningDays,
+            Boolean autoNotifyExpiringQuarantine) {
+    }
+
+    private record ConductorActionRequest(
+            String alertId,
+            Integer hours,
+            String actionType,
+            String actionTarget) {
     }
 
     private record RerunScenariosRequest(List<String> scenarioNames, String browser, String viewport) {

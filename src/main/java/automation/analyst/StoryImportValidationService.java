@@ -469,6 +469,184 @@ public final class StoryImportValidationService {
         return buildMinimalXlsx(rows);
     }
 
+    /**
+     * Generates a comprehensive 18-story Multi-Sprint Showcase Excel workbook targeting
+     * the live built-in QA Training Playground (Cycle 1 Ready in QA, Cycle 2 In Dev,
+     * Single &amp; Chained Self-Healing, Real HTTP 500/401/JS Failure Evidence, and
+     * Deterministic Flaky / 7-Day Quarantine SLA scenarios).
+     */
+    public static byte[] generateMultiSprintShowcaseXlsx(String originBaseUrl) throws IOException {
+        String base = (originBaseUrl == null || originBaseUrl.isBlank())
+                ? "http://localhost:8080" : originBaseUrl.replaceAll("/+$", "");
+        String pg = base + "/playground";
+        String api = base + "/api/playground/products";
+        List<List<String>> rows = List.of(
+                List.of("Story ID", "Summary", "Target URL", "Capability", "Sprint Stage", "Acceptance Criteria"),
+                List.of("S1C1-101", "Valid trainee login opens store dashboard", pg, "authentication", "ready-for-qa",
+                        "1. Valid trainee login opens store dashboard\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* Then I should see \"Welcome, trainee\""),
+                List.of("S1C1-102", "Invalid trainee password displays error banner", pg,
+                        "authentication", "ready-for-qa",
+                        "1. Invalid password shows error alert\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"wrongpass\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* Then I should see \"Invalid credentials\""),
+                List.of("S1C1-103", "Single-item instant checkout for Mechanical Keyboard", pg,
+                        "shopping", "ready-for-qa",
+                        "1. Checkout Mechanical Keyboard calculates exact total\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed — Total: $99.00\""),
+                List.of("S1C1-104", "Playground REST API products catalog returns HTTP 200", api,
+                        "api", "ready-for-qa",
+                        "1. GET Playground products catalog returns HTTP 200\n"
+                                + "* When the API client sends a GET request to \"" + api + "\"\n"
+                                + "* Then the API should respond with HTTP 200 within 3000 ms\n"
+                                + "* And the response should contain \"Aegis Mechanical Keyboard\""),
+                List.of("S1C1-105", "Playground REST API unknown product returns HTTP 404", api + "/9999",
+                        "api", "ready-for-qa",
+                        "1. GET unknown product returns HTTP 404\n"
+                                + "* When the API client sends a GET request to \"" + api + "/9999\"\n"
+                                + "* Then the API should respond with HTTP 404 within 3000 ms"),
+                List.of("S1C2-201", "Multi-item bundle checkout calculates exact $134.00 total", pg,
+                        "shopping", "in-dev",
+                        "1. Two-item bundle checkout calculates exact total\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Add QA Automation Handbook\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed — Total: $134.00\""),
+                List.of("S1C2-202", "Three-item checkout calculates exact $283.00 total", pg,
+                        "shopping", "in-dev",
+                        "1. Three-item checkout calculates exact $283.00 total\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Add QA Automation Handbook\"\n"
+                                + "* And I click \"Add Noise-Canceling Headset\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed — Total: $283.00\""),
+                List.of("S1C2-203", "Sign out returns trainee safely to login screen", pg,
+                        "authentication", "in-dev",
+                        "1. Sign out clears session and returns to login\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Sign Out\"\n"
+                                + "* Then I should see \"Sign In\""),
+                List.of("S1C2-204", "Playground REST API product lookup by ID returns HTTP 200", api + "/1",
+                        "api", "in-dev",
+                        "1. GET product by ID returns HTTP 200\n"
+                                + "* When the API client sends a GET request to \"" + api + "/1\"\n"
+                                + "* Then the API should respond with HTTP 200 within 3000 ms\n"
+                                + "* And the response should contain \"Aegis Mechanical Keyboard\""),
+                List.of("HEAL-301", "Self-heal drifted Sign In button locator", pg,
+                        "self_healing", "ready-for-qa",
+                        "1. Self-heal legacy Sign In button locator\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In button\" using locator \"[data-test='legacy-sign-in-v1']\"\n"
+                                + "* Then I should see \"Welcome, trainee\""),
+                List.of("HEAL-302", "Self-heal drifted Username input locator", pg,
+                        "self_healing", "ready-for-qa",
+                        "1. Self-heal legacy Username input locator\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\" using locator \"#legacy-username-v1\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* Then I should see \"Welcome, trainee\""),
+                List.of("HEAL-303", "Self-heal drifted Checkout button locator", pg,
+                        "self_healing", "ready-for-qa",
+                        "1. Self-heal legacy Checkout button locator\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\" using locator "
+                                + "\"[data-test='legacy-checkout-v1']\"\n"
+                                + "* Then I should see \"Order Confirmed — Total: $99.00\""),
+                List.of("HEAL-304", "Chained self-heal with 2 broken locators in one scenario", pg,
+                        "self_healing", "ready-for-qa",
+                        "1. Chained self-heal fixes Username then Sign In button\n"
+                                + "* Given I open \"" + pg + "\"\n"
+                                + "* When I enter \"trainee\" into \"Username\" using locator "
+                                + "\"#legacy-user-chain-v1\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In button\" using locator "
+                                + "\"[data-test='legacy-signin-chain-v1']\"\n"
+                                + "* Then I should see \"Welcome, trainee\""),
+                List.of("BUG-401", "Checkout payment gateway returns HTTP 500 backend failure", pg + "?fault=api500",
+                        "failure_evidence", "ready-for-qa",
+                        "1. Checkout catches HTTP 500 payment gateway error\n"
+                                + "* Given I open \"" + pg + "?fault=api500\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed\""),
+                List.of("BUG-402", "Expired checkout session returns HTTP 401 unauthorized", pg + "?fault=auth401",
+                        "failure_evidence", "ready-for-qa",
+                        "1. Checkout catches HTTP 401 expired session\n"
+                                + "* Given I open \"" + pg + "?fault=auth401\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed\""),
+                List.of("BUG-403", "Checkout client triggers uncaught JavaScript TypeError", pg + "?fault=jserror",
+                        "failure_evidence", "ready-for-qa",
+                        "1. Checkout catches frontend uncaught JS crash\n"
+                                + "* Given I open \"" + pg + "?fault=jserror\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed\""),
+                List.of("FLAKY-501", "Intermittent checkout gateway flake for Quarantine SLA testing",
+                        pg + "?fault=flaky&case=sprint1-checkout", "flaky_triage", "ready-for-qa",
+                        "1. Intermittent checkout gateway stability probe\n"
+                                + "* Given I open \"" + pg + "?fault=flaky&case=sprint1-checkout\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add Aegis Mechanical Keyboard\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed\""),
+                List.of("FLAKY-502", "Intermittent handbook order flake for Quarantine SLA testing",
+                        pg + "?fault=flaky&case=sprint1-order", "flaky_triage", "ready-for-qa",
+                        "1. Intermittent handbook order stability probe\n"
+                                + "* Given I open \"" + pg + "?fault=flaky&case=sprint1-order\"\n"
+                                + "* When I enter \"trainee\" into \"Username\"\n"
+                                + "* And I enter \"practice123\" into \"Password\"\n"
+                                + "* And I click \"Sign In\"\n"
+                                + "* And I click \"Add QA Automation Handbook\"\n"
+                                + "* And I click \"Checkout\"\n"
+                                + "* Then I should see \"Order Confirmed\"")
+        );
+        return buildMinimalXlsx(rows);
+    }
+
     static byte[] buildMinimalXlsx(List<List<String>> rows) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {

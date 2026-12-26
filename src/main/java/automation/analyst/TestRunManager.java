@@ -115,6 +115,285 @@ public final class TestRunManager {
     private volatile String activePolyglotLabel = "";
     private final AtomicInteger runningWorkers = new AtomicInteger(0);
     private final AtomicInteger workerProcessFailures = new AtomicInteger(0);
+    private volatile InlineVerifyStatus inlineVerifyState = InlineVerifyStatus.idle();
+
+    public record InlineVerifyStatus(
+            boolean running,
+            String mode,
+            String targetKey,
+            String featurePath,
+            int progressPercent,
+            String phase,
+            String outcome,
+            int verifiedCount,
+            int promotedCount,
+            int failedCount,
+            String promotedToStage,
+            String message,
+            List<String> promotedFiles,
+            List<String> logs) {
+
+        public static InlineVerifyStatus idle() {
+            return new InlineVerifyStatus(
+                    false, "", "", "", 0, "Idle", "IDLE",
+                    0, 0, 0, "", "", List.of(), List.of());
+        }
+    }
+
+    public InlineVerifyStatus inlineVerifyStatus() {
+        return inlineVerifyState;
+    }
+
+    public synchronized InlineVerifyStatus startInlineHealingVerify(
+            String mode,
+            String targetKey,
+            List<String> featurePaths,
+            String browser,
+            String promoteTargetStage,
+            ConductorService conductor) {
+        if (inlineVerifyState.running()) {
+            throw new IllegalStateException("An inline Self-Healing verification is already running.");
+        }
+        List<String> cleanPaths = new ArrayList<>();
+        if (featurePaths != null) {
+            for (String p : featurePaths) {
+                if (p == null || p.isBlank()) {
+                    continue;
+                }
+                String norm = p.trim().replace('\\', '/');
+                if (norm.startsWith("src/test/resources/features/")) {
+                    norm = norm.substring("src/test/resources/features/".length());
+                }
+                if (!cleanPaths.contains(norm)) {
+                    cleanPaths.add(norm);
+                }
+            }
+        }
+        if (cleanPaths.isEmpty()) {
+            throw new IllegalArgumentException("No Self-Healing feature file(s) found to verify.");
+        }
+        String firstPath = cleanPaths.get(0);
+        String targetStage = (promoteTargetStage == null || promoteTargetStage.isBlank())
+                ? "in_sprint_regression" : promoteTargetStage.trim();
+        String effectiveBrowser = (browser == null || browser.isBlank()) ? "firefox" : browser.trim();
+
+        inlineVerifyState = new InlineVerifyStatus(
+                true,
+                mode == null ? "single" : mode,
+                targetKey == null ? "" : targetKey,
+                firstPath,
+                12,
+                "Preparing inline verification (" + cleanPaths.size() + " test"
+                        + (cleanPaths.size() == 1 ? "" : "s") + ")...",
+                "RUNNING",
+                0, 0, 0, targetStage,
+                "Starting headless verification without leaving Self-Healing...",
+                List.of(),
+                List.of("[INLINE-VERIFY] Queued " + cleanPaths.size() + " feature(s): " + cleanPaths)
+        );
+
+        Thread verifyThread = new Thread(
+                () -> runInlineHealingVerifyWorker(
+                        mode == null ? "single" : mode,
+                        targetKey == null ? "" : targetKey,
+                        cleanPaths,
+                        effectiveBrowser,
+                        targetStage,
+                        conductor),
+                "inline-healing-verifier");
+        verifyThread.setDaemon(true);
+        verifyThread.start();
+        return inlineVerifyState;
+    }
+
+    private void runInlineHealingVerifyWorker(
+            String mode,
+            String targetKey,
+            List<String> relPaths,
+            String browser,
+            String targetStage,
+            ConductorService conductor) {
+        List<String> vLogs = new ArrayList<>();
+        List<String> promotedFiles = new ArrayList<>();
+        int verifiedCount = 0;
+        int failedCount = 0;
+        int needsMoreFixCount = 0;
+        String firstPath = relPaths.get(0);
+
+        try {
+            vLogs.add("[INLINE-VERIFY] Resolving test runtime classpath...");
+            Path cpFile = projectRoot.resolve("target/test-classpath.txt");
+            if (!Files.isRegularFile(cpFile) || !Files.isDirectory(projectRoot.resolve("target/test-classes"))) {
+                inlineVerifyState = new InlineVerifyStatus(
+                        true, mode, targetKey, firstPath, 20,
+                        "Compiling & caching runtime classpath...", "RUNNING",
+                        0, 0, 0, targetStage, "Building runtime classpath...", List.of(), List.copyOf(vLogs));
+                List<String> mvnPrep = OsCommandResolver.buildCommand(resolveMavenExecutable(), List.of(
+                        "--batch-mode", "-q", "test-compile",
+                        "dependency:build-classpath", "-Dmdep.outputFile=target/test-classpath.txt"));
+                ProcessBuilder prepPb = new ProcessBuilder(mvnPrep);
+                prepPb.directory(projectRoot.toFile());
+                prepPb.redirectErrorStream(true);
+                OsCommandResolver.enrichProcessEnvironment(prepPb.environment());
+                Process prep = prepPb.start();
+                prep.waitFor(120, TimeUnit.SECONDS);
+            }
+            String depsCp = Files.isRegularFile(cpFile)
+                    ? Files.readString(cpFile, StandardCharsets.UTF_8).trim() : "";
+            String sep = File.pathSeparator;
+            String classpath = projectRoot.resolve("target/test-classes") + sep
+                    + projectRoot.resolve("target/classes") + sep + depsCp;
+
+            Path junitDir = projectRoot.resolve("target/universal-reports");
+            Files.createDirectories(junitDir);
+            String stageLabel = "shipped".equalsIgnoreCase(targetStage)
+                    ? "Production Shipped Regression" : "In-Sprint Regression";
+
+            for (int i = 0; i < relPaths.size(); i++) {
+                String relPath = relPaths.get(i);
+                int pct = Math.min(92, 25 + (int) Math.round(((i + 0.4) * 65.0) / relPaths.size()));
+                inlineVerifyState = new InlineVerifyStatus(
+                        true, mode, targetKey, relPath, pct,
+                        "Verifying " + relPath + " (" + (i + 1) + "/" + relPaths.size() + ")...",
+                        "RUNNING", verifiedCount, promotedFiles.size(), failedCount, targetStage,
+                        "Running headless Firefox verification...", List.copyOf(promotedFiles), List.copyOf(vLogs));
+
+                Path healPath = projectRoot.resolve("target/healing-report-inline-" + i + ".json");
+                Files.deleteIfExists(healPath);
+                WorkBatch batch = new WorkBatch(
+                        "INLINE-" + i,
+                        "Inline Verify " + relPath,
+                        List.of("src/test/resources/features/" + relPath),
+                        1
+                );
+                RunRequest req = new RunRequest(
+                        browser, "", "heuristic-first", true, false, false,
+                        "1", false, 30, 1, "desktop", "", "java-bdd", "", Boolean.FALSE
+                );
+                Path batchXml = junitDir.resolve("java-bdd-inline-" + i + ".xml");
+                Files.deleteIfExists(batchXml);
+
+                List<String> cmd = buildWorkerJvmCommand(req, classpath, batch, healPath);
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.directory(projectRoot.toFile());
+                pb.redirectErrorStream(true);
+                OsCommandResolver.enrichProcessEnvironment(pb.environment());
+                Process proc = pb.start();
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (vLogs.size() < 120) {
+                            vLogs.add(line);
+                        }
+                    }
+                }
+                int exit = proc.waitFor();
+
+                boolean passed = exit == 0;
+                if (Files.isRegularFile(batchXml)) {
+                    ImportedReportSummary rep = UniversalReportImporter.parseJunitXml(
+                            Files.readString(batchXml, StandardCharsets.UTF_8), "Java • BDD");
+                    passed = rep != null && rep.total() > 0 && rep.failed() == 0;
+                }
+
+                List<HealingRecord> newHeals = readHealingFile(healPath);
+                if (passed && newHeals.isEmpty()) {
+                    verifiedCount++;
+                    scanner.updateFeatureStage(relPath, targetStage);
+                    promotedFiles.add(relPath);
+                    pruneResolvedHealingEventsForFeature(relPath);
+                    vLogs.add("[INLINE-VERIFY] PASSED CLEANLY (0 heals needed) -> Promoted "
+                            + relPath + " to " + stageLabel);
+                    if (conductor != null) {
+                        conductor.recordActivity("Inline Self-Healing verified '" + relPath
+                                + "' cleanly and promoted it to " + stageLabel + ".");
+                    }
+                } else if (passed) {
+                    verifiedCount++;
+                    needsMoreFixCount++;
+                    vLogs.add("[INLINE-VERIFY] Passed via runtime heal — " + newHeals.size()
+                            + " additional broken locator(s) still remain in " + relPath);
+                } else {
+                    failedCount++;
+                    vLogs.add("[INLINE-VERIFY] FAILED verification: " + relPath);
+                }
+            }
+
+            String outcome;
+            String msg;
+            if (failedCount > 0 && promotedFiles.isEmpty()) {
+                outcome = "FAILED";
+                msg = "Verification failed for " + failedCount + " test(s) — check Failure Triage for evidence.";
+            } else if (!promotedFiles.isEmpty() && failedCount == 0 && needsMoreFixCount == 0) {
+                outcome = "PASSED_PROMOTED";
+                msg = "Verified clean (0 heals needed) — promoted " + promotedFiles.size()
+                        + " test(s) to " + stageLabel + "!";
+            } else if (needsMoreFixCount > 0 && promotedFiles.isEmpty()) {
+                outcome = "PASSED_NEEDS_MORE_FIXES";
+                msg = "Fix verified, but another broken locator still remains in this scenario — fix it below.";
+            } else {
+                outcome = "PASSED_PROMOTED";
+                msg = "Promoted " + promotedFiles.size() + " clean test(s) to " + stageLabel
+                        + (needsMoreFixCount > 0 ? " (" + needsMoreFixCount + " need another locator fix)" : "")
+                        + (failedCount > 0 ? " (" + failedCount + " failed)" : "") + ".";
+            }
+
+            inlineVerifyState = new InlineVerifyStatus(
+                    false, mode, targetKey, firstPath, 100,
+                    "Completed", outcome, verifiedCount, promotedFiles.size(), failedCount,
+                    targetStage, msg, List.copyOf(promotedFiles), List.copyOf(vLogs));
+        } catch (Exception ex) {
+            vLogs.add("[INLINE-VERIFY] Error: " + ex.getMessage());
+            inlineVerifyState = new InlineVerifyStatus(
+                    false, mode, targetKey, firstPath, 100,
+                    "Error", "FAILED", verifiedCount, promotedFiles.size(), failedCount + 1,
+                    targetStage, "Inline verification error: " + ex.getMessage(),
+                    List.copyOf(promotedFiles), List.copyOf(vLogs));
+        }
+    }
+
+    private List<HealingRecord> readHealingFile(Path file) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return List.of();
+        }
+        try {
+            Type listType = new TypeToken<List<HealingRecord>>() {
+            }.getType();
+            List<HealingRecord> list = GSON.fromJson(
+                    Files.readString(file, StandardCharsets.UTF_8), listType);
+            return list == null ? List.of() : list;
+        } catch (IOException | JsonParseException ignored) {
+            return List.of();
+        }
+    }
+
+    private void pruneResolvedHealingEventsForFeature(String featureRelPath) {
+        Path reportFile = projectRoot.resolve("target/healing-report.json");
+        if (!Files.isRegularFile(reportFile)) {
+            return;
+        }
+        List<HealingRecord> current = readHealingFile(reportFile);
+        if (current.isEmpty()) {
+            return;
+        }
+        String normRel = featureRelPath.replace('\\', '/');
+        List<HealingRecord> kept = new ArrayList<>();
+        for (HealingRecord rec : current) {
+            String pf = rec.patchedFile() == null ? "" : rec.patchedFile().replace('\\', '/');
+            boolean matchesPatched = !pf.isBlank()
+                    && (pf.equalsIgnoreCase(normRel) || pf.endsWith("/" + normRel));
+            if (rec.patched() && matchesPatched) {
+                continue;
+            }
+            kept.add(rec);
+        }
+        try {
+            Files.writeString(reportFile, GSON.toJson(kept) + System.lineSeparator(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            // Non-fatal
+        }
+    }
 
     public TestRunManager(Path projectRoot) {
         this.projectRoot = projectRoot.toAbsolutePath().normalize();

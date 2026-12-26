@@ -175,6 +175,25 @@ class StoryImportValidationTest {
             assertEquals('P', (char) xlsxRes.body()[0]);
             assertEquals('K', (char) xlsxRes.body()[1]);
 
+            HttpResponse<byte[]> multiRes = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/import/template?format=multisprint")).GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, multiRes.statusCode());
+            assertEquals('P', (char) multiRes.body()[0]);
+            assertEquals('K', (char) multiRes.body()[1]);
+            String multiB64 = Base64.getEncoder().encodeToString(multiRes.body());
+            HttpResponse<String> multiUpload = http.send(
+                    HttpRequest.newBuilder(URI.create(base + "/api/import/spreadsheet"))
+                            .header("Content-Type", "application/json")
+                            .POST(HttpRequest.BodyPublishers.ofString(
+                                    "{\"filename\":\"multisprint.xlsx\",\"contentBase64\":\"" + multiB64 + "\"}"))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, multiUpload.statusCode());
+            assertTrue(multiUpload.body().contains("\"overallStatus\": \"PASSED\""));
+            assertTrue(multiUpload.body().contains("FLAKY-501"));
+            assertTrue(multiUpload.body().contains("HEAL-304"));
+
             String b64 = Base64.getEncoder().encodeToString(xlsxRes.body());
             HttpResponse<String> uploadRes = http.send(
                     HttpRequest.newBuilder(URI.create(base + "/api/import/spreadsheet"))

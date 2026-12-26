@@ -236,10 +236,12 @@ public final class WorkspaceScanner {
             TestRunSummary latestRun) {
         int inDevTotal = 0;
         int readyTotal = 0;
+        int inSprintTotal = 0;
         int shippedTotal = 0;
         int healingTotal = 0;
         Set<String> inDevFeatures = new LinkedHashSet<>();
         Set<String> readyFeatures = new LinkedHashSet<>();
+        Set<String> inSprintFeatures = new LinkedHashSet<>();
         Set<String> shippedFeatures = new LinkedHashSet<>();
         Set<String> healingFeatures = new LinkedHashSet<>();
 
@@ -255,6 +257,10 @@ public final class WorkspaceScanner {
                         readyTotal += entry.weight();
                         readyFeatures.add(feature.featureTitle());
                     }
+                    case "in_sprint_regression" -> {
+                        inSprintTotal += entry.weight();
+                        inSprintFeatures.add(feature.featureTitle());
+                    }
                     case "self_healing" -> {
                         healingTotal += entry.weight();
                         healingFeatures.add(feature.featureTitle());
@@ -269,6 +275,7 @@ public final class WorkspaceScanner {
 
         int[] inDevCounts = countOutcomesForStage(latestRun, "in_dev");
         int[] readyCounts = countOutcomesForStage(latestRun, "ready_in_qa");
+        int[] inSprintCounts = countOutcomesForStage(latestRun, "in_sprint_regression");
         int[] shippedCounts = countOutcomesForStage(latestRun, "shipped");
         int[] healingCounts = countOutcomesForStage(latestRun, "self_healing");
 
@@ -280,7 +287,7 @@ public final class WorkspaceScanner {
                         "in_dev",
                         "Stage 1: In Dev / Backlog",
                         "@stage:In_Dev_Backlog",
-                        "Upcoming stories & unbuilt site features (@pending). Excluded from default green CI.",
+                        "Upcoming stories waiting on development (@pending). Excluded from default green CI.",
                         inDevTotal,
                         inDevCounts[0],
                         inDevCounts[1],
@@ -291,9 +298,9 @@ public final class WorkspaceScanner {
                 ),
                 new StageSummary(
                         "ready_in_qa",
-                        "Stage 2: Ready in QA",
+                        "Stage 2: Current Cycle (QA)",
                         "@stage:Ready_in_QA and not @self_healing and not @self-healing",
-                        "Current sprint handoff stories verified against live QA environment.",
+                        "Current sprint cycle stories ready for QA verification.",
                         readyTotal,
                         readyCounts[0],
                         readyCounts[1],
@@ -303,11 +310,24 @@ public final class WorkspaceScanner {
                         readyPromo.rerunRequired()
                 ),
                 new StageSummary(
+                        "in_sprint_regression",
+                        "In-Sprint Regression",
+                        "@stage:In_Sprint_Regression",
+                        "Features verified green in earlier cycles of this sprint — protected until Close Sprint.",
+                        inSprintTotal,
+                        inSprintCounts[0],
+                        inSprintCounts[1],
+                        inSprintCounts[2],
+                        List.copyOf(inSprintFeatures),
+                        inSprintFeatures.size(),
+                        false
+                ),
+                new StageSummary(
                         "self_healing",
                         "Stage 3: Self-Healing",
                         "(@self_healing or @self-healing or @stage:Self_Healing_Demo) "
-                                + "and not @stage:Shipped_Regression",
-                        "Safety net catching locator drift & AI healing before graduating to Shipped Regression.",
+                                + "and not @stage:Shipped_Regression and not @stage:In_Sprint_Regression",
+                        "Drifted UI selectors caught in the safety net — fix & verify inline before graduating.",
                         healingTotal,
                         healingCounts[0],
                         healingCounts[1],
@@ -320,7 +340,7 @@ public final class WorkspaceScanner {
                         "shipped",
                         "Stage 4: Shipped Regression",
                         "@stage:Shipped_Regression",
-                        "Core production customer journeys protected on every build.",
+                        "Production regression suite from closed sprints — protected on every release.",
                         shippedTotal,
                         shippedCounts[0],
                         shippedCounts[1],
@@ -589,8 +609,18 @@ public final class WorkspaceScanner {
             TestRunSummary latestRun,
             String rawSourceStage,
             String onlyFeaturePath) throws IOException {
+        return promotePassedToTargetStage(latestRun, rawSourceStage, onlyFeaturePath, "shipped");
+    }
+
+    public StagePromotionResult promotePassedToTargetStage(
+            TestRunSummary latestRun,
+            String rawSourceStage,
+            String onlyFeaturePath,
+            String rawTargetStage) throws IOException {
         String sourceFilter = (rawSourceStage == null || rawSourceStage.isBlank())
                 ? "" : normalizeStageKey(rawSourceStage);
+        String targetStage = (rawTargetStage == null || rawTargetStage.isBlank())
+                ? "shipped" : normalizeStageKey(rawTargetStage);
         String targetFilter = normalizeOptionalFeaturePath(onlyFeaturePath);
         List<FeatureSummary> features = scanFeatures();
         PromotionReadiness readiness = evaluatePromotionReadiness(features, latestRun, sourceFilter);
@@ -603,24 +633,25 @@ public final class WorkspaceScanner {
                     continue;
                 }
             }
-            updateFeatureStage(relPath, "shipped");
+            updateFeatureStage(relPath, targetStage);
             promoted.add(relPath);
         }
         String label = "self_healing".equals(sourceFilter) ? "Self-Healing" : "QA / Self-Healing";
+        String targetLabel = stageDisplayName(targetStage);
         String msg;
         if (!promoted.isEmpty()) {
-            msg = "Promoted " + promoted.size() + " passing " + label + " feature(s) to Shipped Regression!";
+            msg = "Promoted " + promoted.size() + " passing " + label + " feature(s) to " + targetLabel + "!";
         } else if (readiness.rerunRequired()) {
             boolean hasUnpatched = readHealingEvents().stream().anyMatch(r -> !r.patched());
             msg = hasUnpatched
-                    ? "Unpatched self-healing locator(s) remain — apply fix(es) in Triage & Healing "
-                            + "and re-run cleanly before promoting to Shipped Regression."
+                    ? "Unpatched self-healing locator(s) remain — apply fix(es) in Self-Healing "
+                            + "and verify cleanly before promoting to " + targetLabel + "."
                     : "Fix applied — re-run " + label
-                            + " and confirm all scenarios pass before promoting to Shipped Regression.";
+                            + " and confirm all scenarios pass before promoting to " + targetLabel + ".";
         } else {
             msg = "No green passing " + label + " features found to promote yet — run the stage first.";
         }
-        return new StagePromotionResult(promoted.size(), "shipped", promoted, msg);
+        return new StagePromotionResult(promoted.size(), targetStage, promoted, msg);
     }
 
     private static String normalizeOptionalFeaturePath(String rawPath) {
@@ -657,6 +688,8 @@ public final class WorkspaceScanner {
         return switch (low) {
             case "in_dev", "in-dev", "backlog", "stage:in_dev_backlog" -> "in_dev";
             case "ready_in_qa", "ready-in-qa", "qa", "stage:ready_in_qa" -> "ready_in_qa";
+            case "in_sprint_regression", "in-sprint-regression", "sprint_regression",
+                    "stage:in_sprint_regression" -> "in_sprint_regression";
             case "self_healing", "self-healing", "healing", "stage:self_healing_demo" -> "self_healing";
             case "shipped", "shipped_regression", "regression", "stage:shipped_regression" -> "shipped";
             default -> throw new IllegalArgumentException("Unknown lifecycle stage: " + raw);
@@ -665,8 +698,9 @@ public final class WorkspaceScanner {
 
     private static String stageDisplayName(String key) {
         return switch (key) {
-            case "in_dev" -> "Backlog / In Dev";
-            case "ready_in_qa" -> "Ready in QA";
+            case "in_dev" -> "In Dev / Backlog";
+            case "ready_in_qa" -> "Current Cycle (QA)";
+            case "in_sprint_regression" -> "In-Sprint Regression";
             case "self_healing" -> "Self-Healing";
             default -> "Shipped Regression";
         };
@@ -676,6 +710,7 @@ public final class WorkspaceScanner {
         return switch (key) {
             case "in_dev" -> "@pending @stage:In_Dev_Backlog";
             case "ready_in_qa" -> "@stage:Ready_in_QA";
+            case "in_sprint_regression" -> "@stage:In_Sprint_Regression";
             case "self_healing" -> "@self-healing @stage:Self_Healing_Demo";
             default -> "@stage:Shipped_Regression";
         };
@@ -722,9 +757,14 @@ public final class WorkspaceScanner {
         return joined.endsWith("\n") ? joined : joined + "\n";
     }
 
+    public static String classifyFeatureStage(List<String> tags) {
+        return classifyTagsToStage(tags);
+    }
+
     private static String classifyTagsToStage(List<String> tags) {
         boolean hasExplicitPending = false;
         boolean hasInDevStage = false;
+        boolean hasInSprintReg = false;
         boolean hasShippedStage = false;
         boolean hasExplicitReady = false;
         boolean hasImplicitReady = false;
@@ -735,6 +775,8 @@ public final class WorkspaceScanner {
                 hasExplicitPending = true;
             } else if (lower.contains("in_dev") || lower.contains("in dev")) {
                 hasInDevStage = true;
+            } else if (lower.contains("in_sprint_regression") || lower.contains("in sprint regression")) {
+                hasInSprintReg = true;
             } else if (lower.contains("shipped_regression") || lower.contains("shipped regression")) {
                 hasShippedStage = true;
             } else if (lower.equals("@self-healing") || lower.contains("self_healing")
@@ -751,6 +793,9 @@ public final class WorkspaceScanner {
         }
         if (hasShippedStage) {
             return "shipped";
+        }
+        if (hasInSprintReg) {
+            return "in_sprint_regression";
         }
         if (isHealing) {
             return "self_healing";
