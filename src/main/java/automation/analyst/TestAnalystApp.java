@@ -309,6 +309,8 @@ public final class TestAnalystApp {
         registerContext("/api/conductor/diagnose", this::handleConductorDiagnose);
         registerContext("/api/conductor/certificate", this::handleConductorCertificate);
         registerContext("/api/conductor/digest", this::handleConductorDigest);
+        registerContext("/api/conductor/sweep", this::handleConductorSweep);
+        registerContext("/api/conductor/policy", this::handleConductorPolicy);
         registerContext("/api/insights", this::handleInsights);
         registerContext("/api/quality/accept-baseline", this::handleAcceptBaseline);
         registerContext("/api/backlog/import", this::handleBacklogImport);
@@ -1205,13 +1207,38 @@ public final class TestAnalystApp {
         }
     }
 
+    private volatile ImpactAnalysisResult cachedLocalImpact;
+    private volatile long cachedLocalImpactAtMs;
+
+    private ImpactAnalysisResult safeAnalyzeLocalImpact() {
+        long now = System.currentTimeMillis();
+        ImpactAnalysisResult cached = this.cachedLocalImpact;
+        if (cached != null && (now - this.cachedLocalImpactAtMs) < 5_000L) {
+            return cached;
+        }
+        return safeAnalyzeLocalImpactFresh();
+    }
+
+    private ImpactAnalysisResult safeAnalyzeLocalImpactFresh() {
+        try {
+            ImpactAnalysisResult fresh = impactAnalyzer.analyze("");
+            this.cachedLocalImpact = fresh;
+            this.cachedLocalImpactAtMs = System.currentTimeMillis();
+            return fresh;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private ConductorBriefing buildLiveConductorBriefing() {
         WorkspaceSnapshot ws = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
         HistoryInsights history = runManager.historyStore().computeInsights();
         SprintCycleSnapshot sprint = sprintCycleStore.buildSnapshot(scanner, ws.latestRun(), history);
         int activeFails = failureDebugger.inspectLatestFailures(history).size();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        ImpactAnalysisResult impact = safeAnalyzeLocalImpact();
         return conductorService.evaluateBriefing(
-                ws, sprint, history, runManager.historyStore(), activeFails, locatorPatcher);
+                ws, sprint, history, runManager.historyStore(), activeFails, locatorPatcher, quality, impact);
     }
 
     private void handleHealingBulkFix(HttpExchange exchange) throws IOException {
@@ -1289,12 +1316,24 @@ public final class TestAnalystApp {
             String message;
             switch (action) {
                 case "release-quarantine" -> {
+                    RunHistoryStore.QuarantineRecord prev = runManager.historyStore().getQuarantineRecord(target);
                     runManager.historyStore().setQuarantined(target, false, "");
-                    message = "Conductor graduated '" + target + "' out of quarantine!";
+                    if (prev != null && !prev.effectiveTicketId().isBlank()) {
+                        String ownerPart = prev.effectiveOwner().isBlank()
+                                ? "" : " (" + prev.effectiveOwner() + ")";
+                        message = "Closed-loop ready: Ticket " + prev.effectiveTicketId() + ownerPart
+                                + " can now be closed — '" + target + "' graduated out of quarantine!";
+                    } else {
+                        message = "Conductor graduated '" + target + "' out of quarantine!";
+                    }
                 }
                 case "extend-quarantine" -> {
+                    RunHistoryStore.QuarantineRecord prev = runManager.historyStore().getQuarantineRecord(target);
                     runManager.historyStore().setQuarantined(
-                            target, true, "Extended +7d via Conductor", RunHistoryStore.DEFAULT_QUARANTINE_DAYS);
+                            target, true, "Extended +7d via Conductor",
+                            RunHistoryStore.DEFAULT_QUARANTINE_DAYS,
+                            prev == null ? null : prev.effectiveOwner(),
+                            prev == null ? null : prev.effectiveTicketId());
                     message = "Conductor extended quarantine for '" + target + "' by 7 days.";
                 }
                 case "start-next-cycle" -> {
@@ -1374,13 +1413,56 @@ public final class TestAnalystApp {
         HistoryInsights history = runManager.historyStore().computeInsights();
         SprintCycleSnapshot sprint = sprintCycleStore.buildSnapshot(scanner, ws.latestRun(), history);
         int activeFails = failureDebugger.inspectLatestFailures(history).size();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        ImpactAnalysisResult impact = safeAnalyzeLocalImpact();
         ConductorBriefing briefing = conductorService.evaluateBriefing(
-                ws, sprint, history, runManager.historyStore(), activeFails, locatorPatcher);
+                ws, sprint, history, runManager.historyStore(), activeFails, locatorPatcher, quality, impact);
         String html = conductorService.buildReleaseCertificateHtml(
                 briefing, ws, sprint, history, AppInfo.VERSION);
         exchange.getResponseHeaders().set(
                 "Content-Disposition", "attachment; filename=\"aegis-release-quality-certificate.html\"");
         sendBytes(exchange, 200, "text/html; charset=UTF-8", html.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void handleConductorSweep(HttpExchange exchange) throws IOException {
+        if (!requireMethod(exchange, "POST")) {
+            return;
+        }
+        WorkspaceSnapshot ws = scanner.scan(analystClient.isConfigured(), analystClient.configuredModel());
+        HistoryInsights history = runManager.historyStore().computeInsights();
+        SprintCycleSnapshot sprint = sprintCycleStore.buildSnapshot(scanner, ws.latestRun(), history);
+        int activeFails = failureDebugger.inspectLatestFailures(history).size();
+        QualitySnapshot quality = qualityGateService.readSnapshot();
+        ImpactAnalysisResult impact = safeAnalyzeLocalImpactFresh();
+        ConductorService.ConductorSweepResult sweep = conductorService.runConductorSweep(
+                ws, sprint, history, runManager.historyStore(), activeFails, locatorPatcher, quality, impact);
+        sendJson(exchange, 200, Map.of(
+                "sweep", sweep,
+                "briefing", buildLiveConductorBriefing()
+        ));
+    }
+
+    private void handleConductorPolicy(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equalsIgnoreCase(method)) {
+            sendJson(exchange, 200, conductorService.exportPolicy());
+            return;
+        }
+        if ("POST".equalsIgnoreCase(method)) {
+            try {
+                ConductorService.ConductorPolicySnapshot policy =
+                        readJson(exchange, ConductorService.ConductorPolicySnapshot.class);
+                conductorService.importPolicy(policy);
+                sendJson(exchange, 200, Map.of(
+                        "policy", conductorService.exportPolicy(),
+                        "briefing", buildLiveConductorBriefing()
+                ));
+            } catch (IllegalArgumentException | JsonParseException e) {
+                sendJson(exchange, 400, Map.of("error", e.getMessage()));
+            }
+            return;
+        }
+        sendJson(exchange, 405, Map.of("error", "Method not allowed."));
     }
 
     private void handleConductorDigest(HttpExchange exchange) throws IOException {
@@ -1465,16 +1547,26 @@ public final class TestAnalystApp {
             }
             boolean flag = Boolean.TRUE.equals(req.quarantined());
             int days = req.expiryDays() == null ? RunHistoryStore.DEFAULT_QUARANTINE_DAYS : req.expiryDays();
+            RunHistoryStore.QuarantineRecord prev = runManager.historyStore().getQuarantineRecord(req.scenarioName());
             HistoryInsights updated = runManager.historyStore()
-                    .setQuarantined(req.scenarioName(), flag, req.reason(), days);
+                    .setQuarantined(req.scenarioName(), flag, req.reason(), days, req.owner(), req.ticketId());
+            if (!flag && prev != null && !prev.effectiveTicketId().isBlank()) {
+                String ownerPart = prev.effectiveOwner().isBlank() ? "" : " (" + prev.effectiveOwner() + ")";
+                conductorService.recordActivity("Closed-loop ready: Ticket " + prev.effectiveTicketId()
+                        + ownerPart + " can now be closed — '" + req.scenarioName().trim() + "' released.");
+            }
+            RunHistoryStore.QuarantineRecord currentRec =
+                    flag ? runManager.historyStore().getQuarantineRecord(req.scenarioName()) : null;
             List<FailureDiagnosis> failures = failureDebugger.inspectLatestFailures(updated);
-            sendJson(exchange, 200, Map.of(
-                    "updated", true,
-                    "scenarioName", req.scenarioName().trim(),
-                    "quarantined", flag,
-                    "history", updated,
-                    "failures", failures
-            ));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("updated", true);
+            body.put("scenarioName", req.scenarioName().trim());
+            body.put("quarantined", flag);
+            body.put("owner", currentRec == null ? "" : currentRec.effectiveOwner());
+            body.put("ticketId", currentRec == null ? "" : currentRec.effectiveTicketId());
+            body.put("history", updated);
+            body.put("failures", failures);
+            sendJson(exchange, 200, body);
         } catch (IllegalArgumentException | JsonParseException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
         }
@@ -3190,7 +3282,12 @@ public final class TestAnalystApp {
     }
 
     private record QuarantineRequest(
-            String scenarioName, Boolean quarantined, String reason, Integer expiryDays) {
+            String scenarioName,
+            Boolean quarantined,
+            String reason,
+            Integer expiryDays,
+            String owner,
+            String ticketId) {
     }
 
     private record InlineVerifyRequest(

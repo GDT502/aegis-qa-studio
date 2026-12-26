@@ -32,7 +32,7 @@ import java.util.zip.ZipOutputStream;
 public final class AppTestModeService {
 
     private static final int MAX_LOG_LINES = 400;
-    private static final int TOTAL_E2E_STEPS = 15;
+    private static final int TOTAL_E2E_STEPS = 16;
 
     private final Path realProjectRoot;
     private final List<TestModeStep> steps = new ArrayList<>();
@@ -634,7 +634,7 @@ public final class AppTestModeService {
 
                   // STEP 1: Login Gate + Startup Self-Test Lite
                   let t0 = Date.now();
-                  emitPhase('Step 1/15: Signing in via Login Gate & checking Startup Self-Test...');
+                  emitPhase('Step 1/16: Signing in via Login Gate & checking Startup Self-Test...');
                   await page.goto(ORIGIN + '/');
                   await page.locator('#login-username').fill('admin');
                   await page.locator('#login-password').fill('aegis2026');
@@ -647,7 +647,7 @@ public final class AppTestModeService {
 
                   // STEP 2: All 13 Sidebar Tabs, Layout Overflow Check & About Modal
                   t0 = Date.now();
-                  emitPhase('Step 2/15: Clicking all 13 sidebar tabs, checking layout & About modal...');
+                  emitPhase('Step 2/16: Clicking all 13 sidebar tabs, checking layout & About modal...');
                   const tabs = [
                     'workbench', 'coverage', 'testdata', 'runner', 'regression', 'healing',
                     'triage', 'reporting', 'insights', 'performance', 'labs', 'comms', 'playground'
@@ -661,17 +661,17 @@ public final class AppTestModeService {
                   }
                   await page.locator('#about-trigger-btn').click();
                   await expect(page.locator('#about-modal-backdrop')).toBeVisible();
-                  await expect(page.locator('#about-version-badge')).toContainText('v2701.2');
+                  await expect(page.locator('#about-version-badge')).toContainText('v2701.3');
                   await page.locator('#about-tab-roadmap').click();
                   await expect(page.locator('#about-roadmap-list')).toContainText('v2702.1');
                   await page.screenshot({ path: path.join(SHOT_DIR, '02_tabs_about_modal.png') });
                   await page.locator('#about-close-btn').click();
                   emitStep('PASS', '13 Sidebar Tabs, Layout & About Modal',
-                    'All 13 tabs visible, 0 horizontal overflow, About v2701.2 & Roadmap verified', Date.now() - t0);
+                    'All 13 tabs visible, 0 horizontal overflow, About v2701.3 & Roadmap verified', Date.now() - t0);
 
                   // STEP 3: Upload .xlsx in Requirements Studio & Run Java BDD via Batch Autopilot
                   t0 = Date.now();
-                  emitPhase('Step 3/15: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
+                  emitPhase('Step 3/16: Uploading 4-story .xlsx & executing Java BDD via Batch Autopilot...');
                   await page.locator('.nav-item.tab[data-tab="workbench"]').click();
                   await page.locator('#story-import-drawer summary').click();
                   await page.locator('#excel-file-input').setInputFiles(XLSX_PATH);
@@ -693,7 +693,7 @@ public final class AppTestModeService {
 
                   // STEP 4: Execution Studio (Runner / Hybrid / Canvas) & Hardware-Aware Capacity
                   await runStep('Execution Studio (Runner / Hybrid / Canvas)', async () => {
-                    emitPhase('Step 4/15: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
+                    emitPhase('Step 4/16: Verifying Execution Studio Runner, Hybrid & Live Node Canvas...');
                     await page.locator('.nav-item.tab[data-tab="runner"]').click();
                     const hwResp = await request.get(ORIGIN + '/api/runs/capacity');
                     const hwJson = await hwResp.json();
@@ -719,7 +719,7 @@ public final class AppTestModeService {
 
                   // STEP 5: Dedicated Self-Healing Inline Fix & Verify + Failure Triage Evidence
                   t0 = Date.now();
-                  emitPhase('Step 5/15: Verifying Inline Self-Healing Fix & Verify + HTTP 500 Failure Evidence...');
+                  emitPhase('Step 5/16: Verifying Inline Self-Healing Fix & Verify + HTTP 500 Failure Evidence...');
                   await page.locator('.nav-item.tab[data-tab="healing"]').click();
                   await expect(page.locator('#healing-table-container'))
                     .toContainText('legacy-sign-in-v1', { timeout: 15000 });
@@ -746,7 +746,7 @@ public final class AppTestModeService {
 
                   // STEP 6: Reporting — Full Report, Filmstrip & RTM Timeframe Breakdown
                   t0 = Date.now();
-                  emitPhase('Step 6/15: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
+                  emitPhase('Step 6/16: Checking Reporting Full Report, Filmstrip & RTM Timeframes...');
                   await page.locator('.nav-item.tab[data-tab="reporting"]').click();
                   await page.locator('.rep-subtab-btn[data-rep-view="rtm"]').click();
                   await expect(page.locator('#rtm-timeframe-bar')).toBeVisible();
@@ -765,7 +765,7 @@ public final class AppTestModeService {
 
                   // STEP 7: Test Data Graph & Insights Flaky Quarantine
                   t0 = Date.now();
-                  emitPhase('Step 7/15: Checking Synthetic Test Data Graph & Insights Quarantine...');
+                  emitPhase('Step 7/16: Checking Synthetic Test Data Graph & Insights Quarantine...');
                   await page.locator('.nav-item.tab[data-tab="testdata"]').click();
                   const tdResp = await request.get(ORIGIN + '/api/testdata/graph');
                   const tdJson = await tdResp.json();
@@ -798,7 +798,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 2: TypeScript Playwright',
                       'Playwright TS runtime not installed locally — skipped', Date.now() - t0);
                   } else {
-                    emitPhase('Step 8/15: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
+                    emitPhase('Step 8/16: Executing compiled suite on Engine 2 (TypeScript Playwright)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'playwright-ts', browser: 'firefox', tags: '@shopping or @api',
@@ -820,7 +820,7 @@ public final class AppTestModeService {
                     emitStep('WARN', 'Engine 3: Native Karate API DSL',
                       'Skipped (Core UI + Java BDD quick mode selected)', Date.now() - t0);
                   } else {
-                    emitPhase('Step 9/15: Executing API suite on Engine 3 (Native Karate API DSL)...');
+                    emitPhase('Step 9/16: Executing API suite on Engine 3 (Native Karate API DSL)...');
                     await request.post(ORIGIN + '/api/runs/start', {
                       data: {
                         engine: 'karate-api', browser: 'firefox', tags: '@api',
@@ -840,7 +840,7 @@ public final class AppTestModeService {
                   await runStep('Engines 4 & 5 (Pytest / Cypress) + Zero JS Errors', async () => {
                     const engineNotes: string[] = [];
                     if (ALL_ENGINES && readyMap['pytest-playwright']) {
-                      emitPhase('Step 10/15: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
+                      emitPhase('Step 10/16: Executing Engine 4 (Python Pytest) & Engine 5 (Cypress JS)...');
                       await request.post(ORIGIN + '/api/runs/start', {
                         data: {
                           engine: 'pytest-playwright', browser: 'firefox', tags: '@shopping or @api',
@@ -879,7 +879,7 @@ public final class AppTestModeService {
 
                   // STEP 11: Custom Test Locking, Flush Guard & Test Code Editor
                   await runStep('Custom Test Lock, Flush Guard & Test Code Editor', async () => {
-                    emitPhase('Step 11/15: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
+                    emitPhase('Step 11/16: Verifying Custom Test Locking, Sandbox & Test Code Editor...');
                     await expect(page.locator('#nav-code-editor-btn')).toBeVisible({ timeout: 8000 });
                     await page.locator('.nav-item.tab[data-tab="coverage"]').click({ timeout: 10000 });
                     await expect(page.locator('#tab-coverage')).toHaveClass(/active/);
@@ -1021,7 +1021,7 @@ public final class AppTestModeService {
 
                   // STEP 12: GitHub PR Quality Gate, Workflow Sync & Rich Slack/Teams/Discord Webhooks
                   await runStep('GitHub PR Quality Gate & Slack/Teams Webhooks', async () => {
-                    emitPhase('Step 12/15: Verifying GitHub PR Quality Gate, Workflow YAML & Rich Webhooks...');
+                    emitPhase('Step 12/16: Verifying GitHub PR Quality Gate, Workflow YAML & Rich Webhooks...');
                     const http = require('http');
                     let receivedBody = '';
                     const mockServer = http.createServer((req, res) => {
@@ -1090,7 +1090,7 @@ public final class AppTestModeService {
 
                   // STEP 13: Manual Story, Edge Data, Multi-Sprint Pack & Real Cycle Transitions
                   await runStep('Manual Story, Multi-Sprint Pack & Cycle Transitions', async () => {
-                    emitPhase('Step 13/15: Manual In-Dev story, Multi-Sprint Pack & Cycle handoff...');
+                    emitPhase('Step 13/16: Manual In-Dev story, Multi-Sprint Pack & Cycle handoff...');
 
                     // 1. Verify 1-click 18-story Multi-Sprint Showcase Pack download endpoint
                     const packResp = await request.get(ORIGIN + '/api/import/template?format=multisprint');
@@ -1143,7 +1143,7 @@ public final class AppTestModeService {
 
                   // STEP 14: Quarantine SLA Expiry, Snooze & The Conductor Co-Pilot Auto-Graduation
                   await runStep('Quarantine SLA Expiry & Conductor Co-Pilot Graduation', async () => {
-                    emitPhase('Step 14/15: Testing Quarantine SLA expiry, Snooze & Conductor Co-Pilot graduation...');
+                    emitPhase('Step 14/16: Testing Quarantine SLA expiry, Snooze & Conductor Co-Pilot graduation...');
                     const shadowRoot = path.dirname(XLSX_PATH);
                     const dataDir = path.join(shadowRoot, '.analyst-data');
                     fs.mkdirSync(dataDir, { recursive: true });
@@ -1237,7 +1237,7 @@ public final class AppTestModeService {
 
                   // STEP 15: Conductor v2 Governance — Policy, Blast-Radius Breaker, AI Triage & Certificate
                   await runStep('Conductor v2: Guardrails, Morning Brief & Quality Certificate', async () => {
-                    emitPhase('Step 15/15: Verifying Conductor v2 Guardrails, Morning Brief & Quality Certificate...');
+                    emitPhase('Step 15/16: Verifying Conductor v2 Guardrails, Morning Brief & Quality Certificate...');
                     await page.locator('#conductor-open-btn').click();
                     await expect(page.locator('#conductor-governance-card')).toBeVisible({ timeout: 8000 });
                     await page.locator('#conductor-heal-conf-select').selectOption('85');
@@ -1277,6 +1277,63 @@ public final class AppTestModeService {
                       status: 'PASS',
                       detail: 'Verified Conductor v2 Guardrails (>=85%% heal, 30%% Blast-Radius, 09:00 Morning Brief), '
                         + 'AI Root-Cause API & SHA-256 Release Quality Certificate'
+                    };
+                  });
+
+                  // STEP 16: Conductor Final Edition — Owner/Ticket Closed-Loop, Drift Sensors, Sweep & Policy JSON
+                  await runStep('Conductor Final Edition: Sweep, Drift Sensors, Tickets & Policy', async () => {
+                    emitPhase('Step 16/16: Checking Conductor Final (Sweep, Drift Sensors, Tickets & Policy)...');
+                    // 1. Quarantine with inline Ticket + @owner -> verify automatic extraction
+                    const ticketResp = await request.post(ORIGIN + '/api/triage/quarantine', {
+                      data: {
+                        scenarioName: 'Closed-Loop Ticket Probe',
+                        quarantined: true,
+                        reason: 'JIRA-901 @qa-lead intermittent checkout timeout',
+                        expiryDays: 7
+                      }
+                    });
+                    expect(ticketResp.status()).toBe(200);
+                    const ticketJson = await ticketResp.json();
+                    expect(ticketJson.ticketId).toBe('JIRA-901');
+                    expect(ticketJson.owner).toBe('@qa-lead');
+
+                    // Release via Conductor action -> verify closed-loop ticket activity logged
+                    const relResp = await request.post(ORIGIN + '/api/conductor/action', {
+                      data: { actionType: 'release-quarantine', actionTarget: 'Closed-Loop Ticket Probe' }
+                    });
+                    expect(relResp.status()).toBe(200);
+                    const relJson = await relResp.json();
+                    expect(relJson.message || '').toContain('JIRA-901');
+
+                    // 2. Policy Export & Import round-trip (update blastRadiusThresholdPercent -> 35)
+                    const expResp = await request.get(ORIGIN + '/api/conductor/policy');
+                    expect(expResp.status()).toBe(200);
+                    const policy = await expResp.json();
+                    policy.blastRadiusThresholdPercent = 35;
+                    const impResp = await request.post(ORIGIN + '/api/conductor/policy', { data: policy });
+                    expect(impResp.status()).toBe(200);
+                    const impJson = await impResp.json();
+                    expect(impJson.policy.blastRadiusThresholdPercent).toBe(35);
+
+                    // 3. Open Conductor Drawer -> verify Live Sensors strip & 1-click Run Conductor Sweep
+                    await page.locator('#conductor-open-btn').click();
+                    await expect(page.locator('#conductor-sensors-strip')).toBeVisible({ timeout: 8000 });
+                    await expect(page.locator('#conductor-sensors-strip')).toContainText('WCAG Crit');
+                    await expect(page.locator('#conductor-sensors-strip')).toContainText('Visual Drift');
+                    await page.locator('#conductor-sweep-btn').click();
+                    await expect(page.locator('#conductor-activity-list'))
+                      .toContainText('Conductor Sweep complete', { timeout: 10000 });
+                    await expect(page.locator('#conductor-activity-list'))
+                      .toContainText('Imported Conductor policy JSON', { timeout: 10000 });
+
+                    await page.screenshot({ path: path.join(SHOT_DIR, '16_conductor_final_edition.png') });
+                    await page.locator('#conductor-close-btn').click();
+
+                    expect(pageErrors, 'Uncaught browser page errors during Step 16').toEqual([]);
+                    return {
+                      status: 'PASS',
+                      detail: 'Verified Closed-Loop Ticket/Owner (JIRA-901 @qa-lead), Live Quality/Impact Sensors, '
+                        + '1-click Conductor Sweep & Policy Export/Import JSON'
                     };
                   });
                 });

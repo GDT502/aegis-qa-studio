@@ -4,8 +4,13 @@ import automation.analyst.AnalystModels.HealingRecord;
 import automation.analyst.AnalystModels.StageSummary;
 import automation.analyst.AnalystModels.TestRunSummary;
 import automation.analyst.AnalystModels.WorkspaceSnapshot;
+import automation.analyst.ImpactAnalyzer.ImpactAnalysisResult;
+import automation.analyst.ImpactAnalyzer.ImpactedFeature;
 import automation.analyst.LocatorPatcher.BulkPatchResult;
 import automation.analyst.LocatorPatcher.LocatorGroup;
+import automation.analyst.QualityGateService.A11yPageReport;
+import automation.analyst.QualityGateService.QualitySnapshot;
+import automation.analyst.QualityGateService.VisualPageReport;
 import automation.analyst.RunHistoryStore.HistoryInsights;
 import automation.analyst.RunHistoryStore.RunHistoryEntry;
 import automation.analyst.RunHistoryStore.ScenarioStability;
@@ -137,6 +142,41 @@ public final class ConductorService {
             boolean snoozed) {
     }
 
+    public record QualityDriftSnapshot(
+            int wcagCriticalCount,
+            int visualDriftCount,
+            String summary) {
+    }
+
+    public record ImpactHint(
+            int changedFilesCount,
+            int impactedScenariosCount,
+            String recommendedTagExpression,
+            List<String> impactedFeatures,
+            String summary) {
+    }
+
+    public record ConductorSweepResult(
+            boolean breakerTripped,
+            int graduatedCount,
+            int autoHealedFiles,
+            int driftIssues,
+            int impactedScenarios,
+            List<String> closedLoopTickets,
+            String summary) {
+    }
+
+    public record ConductorPolicySnapshot(
+            String mode,
+            int graduationPassStreak,
+            int expiryWarningDays,
+            boolean autoNotifyExpiringQuarantine,
+            int autoHealConfidencePercent,
+            int blastRadiusThresholdPercent,
+            boolean morningBriefEnabled,
+            String morningBriefTime) {
+    }
+
     public record ConductorBriefing(
             String mode,
             int graduationPassStreak,
@@ -146,6 +186,8 @@ public final class ConductorService {
             boolean morningBriefEnabled,
             String morningBriefTime,
             BlastRadiusStatus blastRadius,
+            QualityDriftSnapshot qualityDrift,
+            ImpactHint impactHint,
             List<LocatorGroup> locatorGroups,
             String headline,
             String sprintLabel,
@@ -443,20 +485,182 @@ public final class ConductorService {
                 List.copyOf(files), msg);
     }
 
+    public synchronized ConductorPolicySnapshot exportPolicy() {
+        ConductorConfig cfg = loadConfig();
+        return new ConductorPolicySnapshot(
+                cfg.mode(),
+                cfg.graduationPassStreak(),
+                cfg.expiryWarningDays(),
+                cfg.autoNotifyExpiringQuarantine(),
+                cfg.autoHealConfidencePercent(),
+                cfg.blastRadiusThresholdPercent(),
+                cfg.morningBriefEnabled(),
+                cfg.morningBriefTime()
+        );
+    }
+
+    public synchronized ConductorConfig importPolicy(ConductorPolicySnapshot policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("Policy payload is required.");
+        }
+        ConductorConfig updated = updateConfig(
+                policy.mode(),
+                policy.graduationPassStreak() <= 0 ? null : policy.graduationPassStreak(),
+                policy.expiryWarningDays() <= 0 ? null : policy.expiryWarningDays(),
+                policy.autoNotifyExpiringQuarantine(),
+                policy.autoHealConfidencePercent() <= 0 ? null : policy.autoHealConfidencePercent(),
+                policy.blastRadiusThresholdPercent() <= 0 ? null : policy.blastRadiusThresholdPercent(),
+                policy.morningBriefEnabled(),
+                policy.morningBriefTime());
+        recordActivity("Imported Conductor policy JSON (mode=" + updated.mode().toUpperCase(Locale.ROOT)
+                + ", auto-heal >=" + updated.autoHealConfidencePercent()
+                + "%, blast-radius " + updated.blastRadiusThresholdPercent() + "%).");
+        return loadConfig();
+    }
+
+    public QualityDriftSnapshot evaluateQualityDrift(QualitySnapshot quality) {
+        if (quality == null) {
+            return new QualityDriftSnapshot(0, 0, "0 WCAG critical · 0 visual drift");
+        }
+        int wcagCritical = 0;
+        if (quality.accessibilityReports() != null) {
+            for (A11yPageReport r : quality.accessibilityReports()) {
+                if (r != null) {
+                    wcagCritical += Math.max(0, r.criticalCount());
+                }
+            }
+        }
+        int visualDrift = 0;
+        if (quality.visualReports() != null) {
+            for (VisualPageReport v : quality.visualReports()) {
+                if (v != null && v.status() != null) {
+                    String st = v.status().trim().toUpperCase(Locale.ROOT);
+                    if ("DRIFT".equals(st) || "FAIL".equals(st) || "FAILED".equals(st)) {
+                        visualDrift++;
+                    }
+                }
+            }
+        }
+        String summary = wcagCritical == 0 && visualDrift == 0
+                ? "All quality gates clear (0 WCAG critical · 0 visual drift)"
+                : wcagCritical + " WCAG critical · " + visualDrift + " visual drift";
+        return new QualityDriftSnapshot(wcagCritical, visualDrift, summary);
+    }
+
+    public ImpactHint evaluateImpactHint(ImpactAnalysisResult impact) {
+        if (impact == null || impact.changedFiles() == null || impact.changedFiles().isEmpty()) {
+            return new ImpactHint(0, 0, "", List.of(), "No local git diff changes detected");
+        }
+        List<String> features = impact.impactedFeatures() == null
+                ? List.of()
+                : impact.impactedFeatures().stream()
+                        .filter(java.util.Objects::nonNull)
+                        .map(ImpactedFeature::featureTitle)
+                        .limit(5)
+                        .toList();
+        int changed = impact.changedFiles().size();
+        int impacted = Math.max(0, impact.impactedScenarios());
+        String expr = impact.recommendedTagExpression() == null ? "" : impact.recommendedTagExpression().trim();
+        String summary = impacted > 0
+                ? changed + " changed file(s) -> " + impacted + " impacted scenario(s) ("
+                        + (expr.isBlank() ? "targeted run" : expr) + ")"
+                : changed + " changed file(s) with 0 mapped feature impacts";
+        return new ImpactHint(changed, impacted, expr, features, summary);
+    }
+
+    /**
+     * Executes a full supervised Conductor housekeeping sweep:
+     * Blast-Radius gate check -> Confidence-Gated Auto-Heal -> Quarantine Auto-Graduation
+     * with closed-loop Ticket tracking -> Quality Drift &amp; Git Impact check.
+     */
+    public synchronized ConductorSweepResult runConductorSweep(
+            WorkspaceSnapshot workspace,
+            SprintCycleSnapshot sprint,
+            HistoryInsights history,
+            RunHistoryStore historyStore,
+            int activeFailureCount,
+            LocatorPatcher locatorPatcher,
+            QualitySnapshot qualitySnapshot,
+            ImpactAnalysisResult impactResult) throws IOException {
+        ConductorConfig cfg = loadConfig();
+        BlastRadiusStatus breaker = evaluateBlastRadius(workspace, cfg.blastRadiusThresholdPercent());
+        int healedFiles = 0;
+        if (!breaker.tripped() && locatorPatcher != null && workspace != null) {
+            AutoHealSummary healRes = runConfidenceGatedAutoHeal(workspace, locatorPatcher);
+            healedFiles = healRes.filesPatched();
+        }
+        int graduated = 0;
+        List<String> closedLoopTickets = new ArrayList<>();
+        if (history != null && historyStore != null && history.scenarioStability() != null) {
+            for (ScenarioStability st : history.scenarioStability()) {
+                if (st.quarantined() && !st.quarantineExpired()
+                        && trailingSuccessStreak(st.recentTrend()) >= cfg.graduationPassStreak()) {
+                    historyStore.setQuarantined(st.scenarioName(), false, "");
+                    graduated++;
+                    String ticketTag = formatOwnerTicketTag(st.quarantineTicketId(), st.quarantineOwner());
+                    if (st.quarantineTicketId() != null && !st.quarantineTicketId().isBlank()) {
+                        closedLoopTickets.add(st.quarantineTicketId()
+                                + (st.quarantineOwner() != null && !st.quarantineOwner().isBlank()
+                                        ? " (" + st.quarantineOwner() + ")" : ""));
+                        recordActivity("Closed-loop ready: Ticket " + st.quarantineTicketId()
+                                + (st.quarantineOwner() != null && !st.quarantineOwner().isBlank()
+                                        ? " (" + st.quarantineOwner() + ")" : "")
+                                + " can now be closed — '" + st.scenarioName()
+                                + "' graduated during Conductor Sweep.");
+                    } else {
+                        recordActivity("Conductor Sweep graduated '" + st.scenarioName()
+                                + "'" + (ticketTag.isBlank() ? "" : " " + ticketTag)
+                                + " after " + cfg.graduationPassStreak() + " clean passes.");
+                    }
+                }
+            }
+        }
+        QualityDriftSnapshot drift = evaluateQualityDrift(qualitySnapshot);
+        ImpactHint impact = evaluateImpactHint(impactResult);
+        int driftIssues = drift.wcagCriticalCount() + drift.visualDriftCount();
+        String summary = "Conductor Sweep complete: "
+                + (breaker.tripped() ? "Breaker TRIPPED (auto-heal paused)" : healedFiles + " file(s) auto-healed")
+                + " · " + graduated + " quarantine(s) graduated"
+                + (closedLoopTickets.isEmpty() ? "" : " · tickets ready to close: "
+                        + String.join(", ", closedLoopTickets))
+                + " · " + driftIssues + " quality drift issue(s)"
+                + " · " + impact.impactedScenariosCount() + " git-impacted scenario(s).";
+        recordActivity(summary);
+        return new ConductorSweepResult(
+                breaker.tripped(),
+                graduated,
+                healedFiles,
+                driftIssues,
+                impact.impactedScenariosCount(),
+                List.copyOf(closedLoopTickets),
+                summary
+        );
+    }
+
     public ConductorBriefing evaluateBriefing(
             WorkspaceSnapshot workspace,
             SprintCycleSnapshot sprint,
             HistoryInsights history,
             RunHistoryStore historyStore,
             int activeFailureCount) {
-        return evaluateBriefing(workspace, sprint, history, historyStore, activeFailureCount, null);
+        return evaluateBriefing(workspace, sprint, history, historyStore, activeFailureCount, null, null, null);
+    }
+
+    public ConductorBriefing evaluateBriefing(
+            WorkspaceSnapshot workspace,
+            SprintCycleSnapshot sprint,
+            HistoryInsights history,
+            RunHistoryStore historyStore,
+            int activeFailureCount,
+            LocatorPatcher locatorPatcher) {
+        return evaluateBriefing(
+                workspace, sprint, history, historyStore, activeFailureCount, locatorPatcher, null, null);
     }
 
     /**
      * Evaluates live workspace state, Sprint/Cycle progress, Self-Healing bulk groups,
-     * Blast-Radius Circuit Breaker, Latency Drift, Failure Triage, and 7-day Quarantine timers.
-     * In Co-Pilot/Autopilot mode, auto-graduates quarantined tests after N clean passes;
-     * in Autopilot mode (when breaker is healthy), auto-patches &gt;= threshold locator groups.
+     * Blast-Radius Circuit Breaker, Quality Gate Drift, Git-Diff Smart Impact, Latency Drift,
+     * Failure Triage, and 7-day Quarantine timers (with Owner &amp; Ticket closed-loop tracking).
      */
     public synchronized ConductorBriefing evaluateBriefing(
             WorkspaceSnapshot workspace,
@@ -464,12 +668,16 @@ public final class ConductorService {
             HistoryInsights history,
             RunHistoryStore historyStore,
             int activeFailureCount,
-            LocatorPatcher locatorPatcher) {
+            LocatorPatcher locatorPatcher,
+            QualitySnapshot qualitySnapshot,
+            ImpactAnalysisResult impactResult) {
         ConductorConfig cfg = loadConfig();
         Instant now = Instant.now();
 
         // 0. Blast-Radius Circuit Breaker evaluation
         BlastRadiusStatus breaker = evaluateBlastRadius(workspace, cfg.blastRadiusThresholdPercent());
+        QualityDriftSnapshot qualityDrift = evaluateQualityDrift(qualitySnapshot);
+        ImpactHint impactHint = evaluateImpactHint(impactResult);
 
         // Autopilot housekeeping: confidence-gated bulk auto-heal when breaker is NOT tripped
         final int initialHealConf = cfg.autoHealConfidencePercent();
@@ -495,8 +703,16 @@ public final class ConductorService {
                 if (st.quarantined() && !st.quarantineExpired()
                         && trailingSuccessStreak(st.recentTrend()) >= cfg.graduationPassStreak()) {
                     effectiveHistory = historyStore.setQuarantined(st.scenarioName(), false, "");
-                    recordActivity("Co-Pilot auto-graduated '" + st.scenarioName()
-                            + "' out of quarantine after " + cfg.graduationPassStreak() + " clean passes.");
+                    if (st.quarantineTicketId() != null && !st.quarantineTicketId().isBlank()) {
+                        String ownerPart = (st.quarantineOwner() != null && !st.quarantineOwner().isBlank())
+                                ? " (" + st.quarantineOwner() + ")" : "";
+                        recordActivity("Closed-loop ready: Ticket " + st.quarantineTicketId() + ownerPart
+                                + " can now be closed — '" + st.scenarioName()
+                                + "' auto-graduated after " + cfg.graduationPassStreak() + " clean passes.");
+                    } else {
+                        recordActivity("Co-Pilot auto-graduated '" + st.scenarioName()
+                                + "' out of quarantine after " + cfg.graduationPassStreak() + " clean passes.");
+                    }
                 }
             }
             cfg = loadConfig();
@@ -529,14 +745,17 @@ public final class ConductorService {
                     continue;
                 }
                 String slug = slugOf(st.scenarioName());
+                String tag = formatOwnerTicketTag(st.quarantineTicketId(), st.quarantineOwner());
+                String tagSuffix = tag.isBlank() ? "" : " " + tag;
                 if (st.quarantineExpired()) {
                     String id = "quarantine-expired:" + slug;
                     alerts.add(new ConductorAlert(
                             id,
                             "CRITICAL",
                             "QUARANTINE",
-                            "Quarantine expired: " + st.scenarioName(),
+                            "Quarantine expired" + tagSuffix + ": " + st.scenarioName(),
                             "7-day quarantine has expired — this test is now blocking releases as NO-GO. "
+                                    + (tag.isBlank() ? "" : "Owner/Ticket: " + tag + ". ")
                                     + "Re-run to verify fix, extend +7d, or release.",
                             "extend-quarantine",
                             "Extend +7d",
@@ -552,9 +771,11 @@ public final class ConductorService {
                             id,
                             "ACTION",
                             "QUARANTINE",
-                            "Ready to graduate out of quarantine: " + st.scenarioName(),
+                            "Ready to graduate" + tagSuffix + ": " + st.scenarioName(),
                             "Passed " + streak + " consecutive run(s) cleanly! Release it back into active "
-                                    + "Regression Pack protection.",
+                                    + "Regression Pack protection"
+                                    + (st.quarantineTicketId() != null && !st.quarantineTicketId().isBlank()
+                                            ? " and close " + st.quarantineTicketId() + "." : "."),
                             "release-quarantine",
                             "Graduate (Release)",
                             st.scenarioName(),
@@ -567,7 +788,7 @@ public final class ConductorService {
                             id,
                             "WARNING",
                             "QUARANTINE",
-                            "Quarantine expiring in " + days + "d: " + st.scenarioName(),
+                            "Quarantine expiring in " + days + "d" + tagSuffix + ": " + st.scenarioName(),
                             "Reason: " + (st.quarantineReason().isBlank()
                                     ? "Investigating flake" : st.quarantineReason())
                                     + ". Re-run now or extend before it blocks CI.",
@@ -775,6 +996,56 @@ public final class ConductorService {
             }
         }
 
+        // 6. Quality Gate Drift Sensors (WCAG critical + Visual Baseline pixel diff)
+        if (qualityDrift.wcagCriticalCount() > 0) {
+            String id = "quality-wcag-drift";
+            alerts.add(new ConductorAlert(
+                    id,
+                    "WARNING",
+                    "QUALITY_GATE",
+                    qualityDrift.wcagCriticalCount() + " critical WCAG accessibility violation(s) detected",
+                    "Accessibility audit found critical WCAG issues. Review details and remediate in "
+                            + "Insights & Quality before shipping.",
+                    "open-tab",
+                    "Inspect Quality Gates",
+                    "insights",
+                    isSnoozed(cfg, id, now)
+            ));
+        }
+        if (qualityDrift.visualDriftCount() > 0) {
+            String id = "quality-visual-drift";
+            alerts.add(new ConductorAlert(
+                    id,
+                    "WARNING",
+                    "QUALITY_GATE",
+                    qualityDrift.visualDriftCount() + " page(s) show Visual Baseline pixel drift",
+                    "Visual regression detected pixel differences beyond tolerance. Accept updated baselines "
+                            + "or fix UI regressions in Insights & Quality.",
+                    "open-tab",
+                    "Review Visual Diffs",
+                    "insights",
+                    isSnoozed(cfg, id, now)
+            ));
+        }
+
+        // 7. Git-Diff Smart Impact Hook
+        if (impactHint.impactedScenariosCount() > 0 && !impactHint.recommendedTagExpression().isBlank()) {
+            String id = "git-impact-slice";
+            alerts.add(new ConductorAlert(
+                    id,
+                    "ACTION",
+                    "SMART_IMPACT",
+                    "Git diff impacts " + impactHint.impactedScenariosCount()
+                            + " scenario(s) (" + impactHint.changedFilesCount() + " changed file(s))",
+                    "Run only the impacted slice (" + impactHint.recommendedTagExpression()
+                            + ") for instant PR feedback instead of the full suite.",
+                    "run-impacted",
+                    "Run Impacted Slice",
+                    impactHint.recommendedTagExpression(),
+                    isSnoozed(cfg, id, now)
+            ));
+        }
+
         int critical = 0;
         int warning = 0;
         int activeActions = 0;
@@ -803,6 +1074,8 @@ public final class ConductorService {
                 cfg.morningBriefEnabled(),
                 cfg.morningBriefTime(),
                 breaker,
+                qualityDrift,
+                impactHint,
                 locatorGroups,
                 headline,
                 sprintLabel,
@@ -927,6 +1200,9 @@ public final class ConductorService {
         String headline = (briefing == null || briefing.headline() == null)
                 ? "Release quality audit complete." : briefing.headline();
         BlastRadiusStatus blast = briefing == null ? null : briefing.blastRadius();
+        QualityDriftSnapshot drift = briefing == null || briefing.qualityDrift() == null
+                ? new QualityDriftSnapshot(0, 0, "0 WCAG critical · 0 visual drift")
+                : briefing.qualityDrift();
         int warnCount = briefing == null ? 0 : briefing.warningCount();
 
         TestRunSummary run = workspace == null ? null : workspace.latestRun();
@@ -941,12 +1217,14 @@ public final class ConductorService {
         boolean breakerTripped = blast != null && blast.tripped();
         String verdict = breakerTripped || expiredQ > 0 || failed > 0
                 ? "NO-GO"
-                : (warnCount > 0 || activeQ > 0 ? "GO WITH CAUTION" : "GO — APPROVED");
+                : (warnCount > 0 || activeQ > 0 || drift.wcagCriticalCount() > 0 || drift.visualDriftCount() > 0
+                        ? "GO WITH CAUTION" : "GO — APPROVED");
         String verdictColor = verdict.startsWith("NO-GO") ? "#dc2626"
                 : (verdict.contains("CAUTION") ? "#d97706" : "#059669");
         String payloadToHash = appVersion + "|" + sprintLabel + "|" + verdict
                 + "|" + passed + "/" + total + "|reg=" + regTotal
                 + "|q=" + activeQ + "/" + expiredQ + "|breaker=" + breakerTripped
+                + "|wcag=" + drift.wcagCriticalCount() + "|vis=" + drift.visualDriftCount()
                 + "|" + generatedAt;
         String sha = shortSha256(payloadToHash);
 
@@ -991,6 +1269,7 @@ public final class ConductorService {
                     </div>
                     <p class="meta"><strong>Conductor Summary:</strong> %s</p>
                     <p class="meta"><strong>Blast-Radius Status:</strong> %s</p>
+                    <p class="meta"><strong>Quality Gates (WCAG &amp; Visual):</strong> %s</p>
                     <div class="sig">
                       Issued At: %s<br>
                       Integrity Digest (SHA-256): %s
@@ -1011,9 +1290,25 @@ public final class ConductorService {
                 breakerTripped ? "TRIPPED" : "CLEAR",
                 escHtml(headline),
                 escHtml(blast == null ? "Healthy" : blast.summary()),
+                escHtml(drift.summary()),
                 escHtml(generatedAt),
                 sha
         );
+    }
+
+    static String formatOwnerTicketTag(String ticketId, String owner) {
+        String t = ticketId == null ? "" : ticketId.trim();
+        String o = owner == null ? "" : owner.trim();
+        if (!t.isBlank() && !o.isBlank()) {
+            return "[" + t + " · " + o + "]";
+        }
+        if (!t.isBlank()) {
+            return "[" + t + "]";
+        }
+        if (!o.isBlank()) {
+            return "[" + o + "]";
+        }
+        return "";
     }
 
     private static String normalizeBriefTime(String raw) {

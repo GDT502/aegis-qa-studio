@@ -922,23 +922,30 @@ public final class StudioSelfTestAnalyst {
         }));
 
         tasks.add(new CheckTask("Concurrency & Lifecycle Audit",
-                "Conductor v2 Blast-Radius, Root-Cause & Certificate check", () -> {
+                "Conductor Final Edition (Breaker, Sweep, Policy, Drift & Certificate)", () -> {
             ConductorService cond = new ConductorService(projectRoot);
             var diag = cond.diagnoseFailure("Probe", "HTTP 500 error",
                     List.of("500 POST /api/orders"), List.of());
             if (!"BACKEND_5XX".equals(diag.category())) {
                 return CheckOutcome.fail("Conductor root-cause classifier failed on HTTP 500 probe.");
             }
+            var policy = cond.exportPolicy();
+            if (policy == null || policy.blastRadiusThresholdPercent() < 15) {
+                return CheckOutcome.fail("Conductor policy export returned invalid guardrails.");
+            }
             var sprint = new SprintCycleStore(projectRoot).buildSnapshot(
                     scanner, scanner.scanTestOutcomes(), historyStore.computeInsights());
             var brief = cond.evaluateBriefing(
-                    scanner.scan(false, "Local"), sprint, historyStore.computeInsights(), null, 0, locatorPatcher);
+                    scanner.scan(false, "Local"), sprint, historyStore.computeInsights(), null, 0,
+                    locatorPatcher, qualityGateService.readSnapshot(), null);
             String cert = cond.buildReleaseCertificateHtml(
                     brief, scanner.scan(false, "Local"), sprint, historyStore.computeInsights(), AppInfo.VERSION);
-            if (!cert.contains("Release Quality Certificate") || !cert.contains("SHA-256")) {
+            if (!cert.contains("Release Quality Certificate") || !cert.contains("SHA-256")
+                    || !cert.contains("Quality Gates")) {
                 return CheckOutcome.fail("Release Quality Certificate missing required integrity markers.");
             }
-            return CheckOutcome.pass("Conductor v2 (Breaker, Bulk Groups, AI Triage & SHA-256 Certificate) verified.");
+            return CheckOutcome.pass(
+                    "Conductor Final Edition (Breaker, Sweep, Policy JSON, Drift Sensors & Certificate) verified.");
         }));
 
         // === DEEP SUITE 4: CI, DOCKER & LIVE QUALITY GATES ===

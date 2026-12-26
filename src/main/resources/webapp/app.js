@@ -1852,7 +1852,8 @@ async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
     let reason = "";
     if (!currentlyQuarantined) {
         reason = window.prompt(
-            `Quarantine "${scenarioName}" for 7 days (auto-expires so flakes are never forgotten)?\nOptional reason:`,
+            `Quarantine "${scenarioName}" for 7 days (auto-expires so flakes are never forgotten)?\n`
+            + `Tip: Include a Ticket ID & @owner (e.g. "JIRA-712 @alex — Investigating flake") for closed-loop tracking:`,
             "Investigating intermittent failure"
         );
         if (reason === null) {
@@ -1874,8 +1875,9 @@ async function toggleScenarioQuarantine(scenarioName, currentlyQuarantined) {
         renderHistoryInsights(res.history || {});
         loadSprintCycleState();
         loadConductorBriefing();
+        const tagMeta = [res.ticketId, res.owner].filter(Boolean).join(" · ");
         showToast(!currentlyQuarantined
-            ? `Quarantined "${scenarioName}" (7-day time-box — auto-expires if unfixed).`
+            ? `Quarantined "${scenarioName}"${tagMeta ? ` [${tagMeta}]` : ""} (7-day time-box — auto-expires if unfixed).`
             : `Released "${scenarioName}" from quarantine.`);
     } catch (err) {
         showToast(err.message, true);
@@ -1947,6 +1949,20 @@ async function dismissFailureItem(scenarioName) {
     } catch (err) {
         showToast(err.message, true);
     }
+}
+
+const conductorDiagCache = new Map();
+
+function renderConductorDiagHtml(diag) {
+    return `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+            <strong>The Conductor Root-Cause Analysis</strong>
+            <span class="pill pill-indigo">${escapeHtml(diag.category)} &bull; ${escapeHtml(diag.severity)}</span>
+        </div>
+        <div style="margin-bottom:5px;"><strong>Root Cause:</strong> ${escapeHtml(diag.rootCause)}</div>
+        <div style="margin-bottom:5px;"><strong>Developer Fix:</strong> ${escapeHtml(diag.developerFix)}</div>
+        <div><strong>Suggested Hardened Step:</strong> <code>${escapeHtml(diag.suggestedStep)}</code></div>
+    `;
 }
 
 function renderFailureDebugger(failures, evidenceList) {
@@ -2061,7 +2077,7 @@ function renderFailureDebugger(failures, evidenceList) {
                         <button type="button" class="chip quarantine-failure-btn" data-name="${escapeHtml(f.scenarioName)}" data-q="${f.quarantined ? "1" : "0"}">${f.quarantined ? "Release Quarantine" : "Quarantine Flake"}</button>
                         <button type="button" class="chip dismiss-failure-btn" data-name="${escapeHtml(f.scenarioName)}">Mark Resolved</button>
                     </div>
-                    <div class="conductor-diag-box hidden" id="conductor-diag-box-${idx}" style="margin-top:8px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid rgba(99,102,241,0.45); font-size:12.5px;"></div>
+                    <div class="conductor-diag-box ${conductorDiagCache.has(f.scenarioName) ? "" : "hidden"}" id="conductor-diag-box-${idx}" style="margin-top:8px; padding:10px 12px; border-radius:8px; background:var(--surface-2); border:1px solid rgba(99,102,241,0.45); font-size:12.5px;">${conductorDiagCache.has(f.scenarioName) ? renderConductorDiagHtml(conductorDiagCache.get(f.scenarioName)) : ""}</div>
                 </div>
                 ${thumb}
             </div>
@@ -2072,8 +2088,7 @@ function renderFailureDebugger(failures, evidenceList) {
         btn.addEventListener("click", async () => {
             const idx = Number(btn.dataset.idx);
             const f = failures[idx];
-            const box = $("conductor-diag-box-" + idx);
-            if (!f || !box) { return; }
+            if (!f) { return; }
             btn.disabled = true;
             btn.textContent = "Analyzing...";
             try {
@@ -2088,16 +2103,12 @@ function renderFailureDebugger(failures, evidenceList) {
                         consoleErrors: conStrings
                     })
                 });
-                box.classList.remove("hidden");
-                box.innerHTML = `
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
-                        <strong>The Conductor Root-Cause Analysis</strong>
-                        <span class="pill pill-indigo">${escapeHtml(diag.category)} &bull; ${escapeHtml(diag.severity)}</span>
-                    </div>
-                    <div style="margin-bottom:5px;"><strong>Root Cause:</strong> ${escapeHtml(diag.rootCause)}</div>
-                    <div style="margin-bottom:5px;"><strong>Developer Fix:</strong> ${escapeHtml(diag.developerFix)}</div>
-                    <div><strong>Suggested Hardened Step:</strong> <code>${escapeHtml(diag.suggestedStep)}</code></div>
-                `;
+                conductorDiagCache.set(f.scenarioName, diag);
+                const liveBox = $("conductor-diag-box-" + idx);
+                if (liveBox) {
+                    liveBox.classList.remove("hidden");
+                    liveBox.innerHTML = renderConductorDiagHtml(diag);
+                }
             } catch (err) {
                 showToast("Conductor diagnosis failed: " + err.message, true);
             } finally {
@@ -7568,8 +7579,8 @@ async function openAboutModal(defaultTab = "info") {
         const info = await fetchJson("/api/about");
         latestAboutSnapshot = info;
         if ($("about-app-name")) { $("about-app-name").textContent = info.appName || "Aegis QA Studio"; }
-        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2701.2"; }
-        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2701.2"; }
+        if ($("about-version-badge")) { $("about-version-badge").textContent = info.versionDisplay || "v2701.3"; }
+        if ($("about-trigger-btn")) { $("about-trigger-btn").textContent = info.versionDisplay || "v2701.3"; }
         if ($("about-tagline")) { $("about-tagline").textContent = info.tagline || ""; }
         if ($("about-release-label")) {
             $("about-release-label").textContent = `${info.releaseLabel || ""} • Version ${info.version || ""}`;
@@ -7731,7 +7742,7 @@ function renderTestModeStatus(st) {
         if (!steps.length) {
             listEl.innerHTML = st.running
                 ? `<div class="empty-state">Shadow Aegis server is booting &amp; launching Firefox E2E journey...</div>`
-                : `<div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across ${st.totalSteps || 15} end-to-end user journeys.</div>`;
+                : `<div class="empty-state">Click <strong>Run App Test Mode</strong> above to watch Aegis verify itself across ${st.totalSteps || 16} end-to-end user journeys.</div>`;
         } else {
             listEl.innerHTML = steps.map(s => {
                 const cls = s.status === "PASS" ? "pass" : (s.status === "WARN" ? "warn" : "fail");
@@ -8053,9 +8064,27 @@ async function handleCloseSprintAndShip() {
     }
 }
 
+let conductorBriefingSeq = 0;
+
+function applyConductorBriefing(briefing) {
+    if (!briefing) { return; }
+    conductorBriefingSeq++;
+    latestConductorBriefing = briefing;
+    renderConductorStrip(briefing);
+    renderHealingBulkGroups(briefing);
+    if ($("conductor-drawer-backdrop") && !$("conductor-drawer-backdrop").classList.contains("hidden")) {
+        renderConductorDrawer(briefing);
+    }
+}
+
 async function loadConductorBriefing() {
+    const reqSeq = ++conductorBriefingSeq;
     try {
-        latestConductorBriefing = await fetchJson("/api/conductor/briefing");
+        const briefing = await fetchJson("/api/conductor/briefing");
+        if (reqSeq !== conductorBriefingSeq) {
+            return;
+        }
+        latestConductorBriefing = briefing;
         renderConductorStrip(latestConductorBriefing);
         renderHealingBulkGroups(latestConductorBriefing);
         if ($("conductor-drawer-backdrop") && !$("conductor-drawer-backdrop").classList.contains("hidden")) {
@@ -8135,6 +8164,8 @@ async function runConductorAutoHeal() {
     }
 }
 
+let conductorPolicyDirty = false;
+
 async function saveConductorPolicy() {
     try {
         const autoHealConfidencePercent = Number($("conductor-heal-conf-select") ? $("conductor-heal-conf-select").value : 90);
@@ -8150,10 +8181,9 @@ async function saveConductorPolicy() {
                 morningBriefTime
             })
         });
-        latestConductorBriefing = briefing;
-        renderConductorStrip(briefing);
-        renderConductorDrawer(briefing);
-        showToast("Saved Conductor v2 guardrails & Morning Brief policy!");
+        conductorPolicyDirty = false;
+        applyConductorBriefing(briefing);
+        showToast("Saved Conductor guardrails & Morning Brief policy!");
     } catch (err) {
         showToast("Could not save policy: " + err.message, true);
     }
@@ -8197,11 +8227,16 @@ function renderConductorStrip(b) {
 function openConductorDrawer() {
     const bd = $("conductor-drawer-backdrop");
     if (!bd) { return; }
+    conductorPolicyDirty = false;
     bd.classList.remove("hidden");
-    loadConductorBriefing().then(() => renderConductorDrawer(latestConductorBriefing));
+    if (latestConductorBriefing) {
+        renderConductorDrawer(latestConductorBriefing);
+    }
+    loadConductorBriefing();
 }
 
 function closeConductorDrawer() {
+    conductorPolicyDirty = false;
     const bd = $("conductor-drawer-backdrop");
     if (bd) { bd.classList.add("hidden"); }
 }
@@ -8240,17 +8275,26 @@ function renderConductorDrawer(b) {
             : `Breaker Clear (${br.affectedPercent}% / ${br.thresholdPercent}%)`;
         $("conductor-breaker-pill").className = "pill " + (br.tripped ? "pill-red" : "pill-green");
     }
-    if ($("conductor-heal-conf-select") && b.autoHealConfidencePercent) {
-        $("conductor-heal-conf-select").value = String(b.autoHealConfidencePercent);
-    }
-    if ($("conductor-blast-select") && b.blastRadiusThresholdPercent) {
-        $("conductor-blast-select").value = String(b.blastRadiusThresholdPercent);
-    }
-    if ($("conductor-brief-enabled")) {
-        $("conductor-brief-enabled").checked = Boolean(b.morningBriefEnabled);
-    }
-    if ($("conductor-brief-time") && b.morningBriefTime) {
-        $("conductor-brief-time").value = b.morningBriefTime;
+    if (!conductorPolicyDirty) {
+        const ensureSelectVal = (sel, val, fmt) => {
+            if (!sel || !val) { return; }
+            const str = String(val);
+            if (!Array.from(sel.options).some(o => o.value === str)) {
+                const opt = document.createElement("option");
+                opt.value = str;
+                opt.textContent = fmt(str);
+                sel.appendChild(opt);
+            }
+            sel.value = str;
+        };
+        ensureSelectVal($("conductor-heal-conf-select"), b.autoHealConfidencePercent, v => `>= ${v}%`);
+        ensureSelectVal($("conductor-blast-select"), b.blastRadiusThresholdPercent, v => `${v}% Suite Limit`);
+        if ($("conductor-brief-enabled")) {
+            $("conductor-brief-enabled").checked = Boolean(b.morningBriefEnabled);
+        }
+        if ($("conductor-brief-time") && b.morningBriefTime) {
+            $("conductor-brief-time").value = b.morningBriefTime;
+        }
     }
 
     const summary = $("conductor-sprint-summary");
@@ -8264,13 +8308,24 @@ function renderConductorDrawer(b) {
         `;
     }
 
+    const sensors = $("conductor-sensors-strip");
+    if (sensors) {
+        const qd = b.qualityDrift || { wcagCriticalCount: 0, visualDriftCount: 0 };
+        const ih = b.impactHint || { changedFilesCount: 0, impactedScenariosCount: 0, recommendedTagExpression: "" };
+        sensors.innerHTML = `
+            <div class="conductor-mini-kpi"><strong>${qd.wcagCriticalCount || 0}</strong><span>WCAG Crit</span></div>
+            <div class="conductor-mini-kpi"><strong>${qd.visualDriftCount || 0}</strong><span>Visual Drift</span></div>
+            <div class="conductor-mini-kpi"><strong>${ih.changedFilesCount || 0}</strong><span>Git Changed</span></div>
+            <div class="conductor-mini-kpi"><strong>${ih.impactedScenariosCount || 0}</strong><span>Impacted</span></div>
+        `;
+    }
+
     const list = $("conductor-alerts-list");
     if (list) {
         const activeAlerts = (b.alerts || []).filter(a => !a.snoozed);
-        if (!activeAlerts.length) {
-            list.innerHTML = `<div class="empty-state">All clear — no pending Conductor alerts${b.snoozedCount ? ` (${b.snoozedCount} snoozed)` : ""}.</div>`;
-        } else {
-            list.innerHTML = activeAlerts.map(a => {
+        const nextHtml = !activeAlerts.length
+            ? `<div class="empty-state">All clear — no pending Conductor alerts${b.snoozedCount ? ` (${b.snoozedCount} snoozed)` : ""}.</div>`
+            : activeAlerts.map(a => {
                 const sevCls = "sev-" + String(a.severity || "info").toLowerCase();
                 const pillCls = a.severity === "CRITICAL" ? "pill-red"
                     : (a.severity === "WARNING" ? "pill-amber"
@@ -8295,15 +8350,9 @@ function renderConductorDrawer(b) {
                     </div>
                 `;
             }).join("");
-
-            list.querySelectorAll(".conductor-act-btn").forEach(btn => {
-                btn.addEventListener("click", () => {
-                    executeConductorAction(btn.dataset.actType, btn.dataset.actTarget);
-                });
-            });
-            list.querySelectorAll(".conductor-snooze-btn").forEach(btn => {
-                btn.addEventListener("click", () => snoozeConductorAlert(btn.dataset.alertId));
-            });
+        if (list.dataset.lastRender !== nextHtml) {
+            list.dataset.lastRender = nextHtml;
+            list.innerHTML = nextHtml;
         }
     }
 
@@ -8322,9 +8371,7 @@ async function setConductorMode(mode) {
             method: "POST",
             body: JSON.stringify({ mode })
         });
-        latestConductorBriefing = briefing;
-        renderConductorStrip(briefing);
-        renderConductorDrawer(briefing);
+        applyConductorBriefing(briefing);
         showToast("The Conductor switched to " + formatConductorModeLabel(mode) + " mode.");
     } catch (err) {
         showToast("Could not update Conductor mode: " + err.message, true);
@@ -8335,6 +8382,11 @@ async function executeConductorAction(actionType, actionTarget) {
     if (actionType === "open-tab") {
         closeConductorDrawer();
         switchTab(actionTarget || "runner");
+        return;
+    }
+    if (actionType === "run-impacted") {
+        closeConductorDrawer();
+        triggerTagRun(actionTarget || "");
         return;
     }
     if (actionType === "rerun-scenario") {
@@ -8360,12 +8412,12 @@ async function executeConductorAction(actionType, actionTarget) {
 
 async function snoozeConductorAlert(alertId) {
     try {
-        await fetchJson("/api/conductor/snooze", {
+        const briefing = await fetchJson("/api/conductor/snooze", {
             method: "POST",
             body: JSON.stringify({ alertId, hours: 24 })
         });
+        applyConductorBriefing(briefing);
         showToast("Alert snoozed for 24 hours.");
-        await loadConductorBriefing();
     } catch (err) {
         showToast("Snooze failed: " + err.message, true);
     }
@@ -8374,10 +8426,66 @@ async function snoozeConductorAlert(alertId) {
 async function sendConductorDigest() {
     try {
         const res = await fetchJson("/api/conductor/digest", { method: "POST", body: "{}" });
+        if (res.briefing) {
+            applyConductorBriefing(res.briefing);
+        }
         showToast(res.message || "Conductor digest ready.");
-        await loadConductorBriefing();
     } catch (err) {
         showToast("Digest failed: " + err.message, true);
+    }
+}
+
+async function runConductorSweep() {
+    const btn = $("conductor-sweep-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Sweeping..."; }
+    try {
+        const res = await fetchJson("/api/conductor/sweep", { method: "POST", body: "{}" });
+        if (res.briefing) {
+            applyConductorBriefing(res.briefing);
+        }
+        showToast((res.sweep && res.sweep.summary) || "Conductor sweep complete.");
+        await loadWorkspace();
+    } catch (err) {
+        showToast("Conductor sweep failed: " + err.message, true);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "Run Conductor Sweep"; }
+    }
+}
+
+async function exportConductorPolicy() {
+    try {
+        const policy = await fetchJson("/api/conductor/policy");
+        const json = JSON.stringify(policy, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(json).catch(() => {});
+        }
+        showToast("Conductor Policy JSON copied to clipboard for Git sharing.");
+    } catch (err) {
+        showToast("Policy export failed: " + err.message, true);
+    }
+}
+
+async function importConductorPolicy() {
+    const raw = window.prompt(
+        "Paste Conductor Policy JSON to import (from Export Policy or team Git repo):",
+        ""
+    );
+    if (!raw || !raw.trim()) {
+        return;
+    }
+    try {
+        const parsed = JSON.parse(raw);
+        const res = await fetchJson("/api/conductor/policy", {
+            method: "POST",
+            body: JSON.stringify(parsed)
+        });
+        conductorPolicyDirty = false;
+        if (res.briefing) {
+            applyConductorBriefing(res.briefing);
+        }
+        showToast("Imported Conductor Policy JSON cleanly.");
+    } catch (err) {
+        showToast("Policy import failed: " + err.message, true);
     }
 }
 
@@ -8468,11 +8576,40 @@ function initSprintAndConductorUi() {
     document.querySelectorAll("#conductor-autonomy-dial .seg-btn").forEach(btn => {
         btn.addEventListener("click", () => setConductorMode(btn.dataset.conductorMode));
     });
+    ["conductor-heal-conf-select", "conductor-blast-select",
+        "conductor-brief-enabled", "conductor-brief-time"].forEach(id => {
+        if ($(id)) {
+            $(id).addEventListener("change", () => { conductorPolicyDirty = true; });
+            $(id).addEventListener("input", () => { conductorPolicyDirty = true; });
+        }
+    });
     if ($("conductor-save-policy-btn")) {
         $("conductor-save-policy-btn").addEventListener("click", saveConductorPolicy);
     }
+    if ($("conductor-sweep-btn")) {
+        $("conductor-sweep-btn").addEventListener("click", runConductorSweep);
+    }
     if ($("conductor-autoheal-btn")) {
         $("conductor-autoheal-btn").addEventListener("click", runConductorAutoHeal);
+    }
+    if ($("conductor-export-policy-btn")) {
+        $("conductor-export-policy-btn").addEventListener("click", exportConductorPolicy);
+    }
+    if ($("conductor-import-policy-btn")) {
+        $("conductor-import-policy-btn").addEventListener("click", importConductorPolicy);
+    }
+    if ($("conductor-alerts-list")) {
+        $("conductor-alerts-list").addEventListener("click", e => {
+            const actBtn = e.target.closest(".conductor-act-btn");
+            if (actBtn) {
+                executeConductorAction(actBtn.dataset.actType, actBtn.dataset.actTarget);
+                return;
+            }
+            const snoozeBtn = e.target.closest(".conductor-snooze-btn");
+            if (snoozeBtn) {
+                snoozeConductorAlert(snoozeBtn.dataset.alertId);
+            }
+        });
     }
     if ($("conductor-refresh-btn")) {
         $("conductor-refresh-btn").addEventListener("click", loadConductorBriefing);

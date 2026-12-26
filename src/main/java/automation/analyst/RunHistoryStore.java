@@ -57,14 +57,35 @@ public final class RunHistoryStore {
 
     public static final int DEFAULT_QUARANTINE_DAYS = 7;
 
+    private static final java.util.regex.Pattern TICKET_ID_PATTERN =
+            java.util.regex.Pattern.compile("\\b([A-Z]{2,10}-\\d{1,7})\\b");
+    private static final java.util.regex.Pattern OWNER_HANDLE_PATTERN =
+            java.util.regex.Pattern.compile("(@[a-zA-Z0-9._-]{2,40})");
+
     public record QuarantineRecord(
             String scenarioName,
             String reason,
             String quarantinedAt,
-            String expiresAt) {
+            String expiresAt,
+            String owner,
+            String ticketId) {
 
         public QuarantineRecord(String scenarioName, String reason, String quarantinedAt) {
-            this(scenarioName, reason, quarantinedAt, defaultExpiryFrom(quarantinedAt, DEFAULT_QUARANTINE_DAYS));
+            this(scenarioName, reason, quarantinedAt,
+                    defaultExpiryFrom(quarantinedAt, DEFAULT_QUARANTINE_DAYS), "", "");
+        }
+
+        public QuarantineRecord(
+                String scenarioName, String reason, String quarantinedAt, String expiresAt) {
+            this(scenarioName, reason, quarantinedAt, expiresAt, "", "");
+        }
+
+        public String effectiveOwner() {
+            return owner == null ? "" : owner.trim();
+        }
+
+        public String effectiveTicketId() {
+            return ticketId == null ? "" : ticketId.trim();
         }
 
         public String effectiveExpiresAt() {
@@ -141,7 +162,9 @@ public final class RunHistoryStore {
             String quarantinedAt,
             String quarantineExpiresAt,
             boolean quarantineExpired,
-            long quarantineDaysRemaining) {
+            long quarantineDaysRemaining,
+            String quarantineOwner,
+            String quarantineTicketId) {
 
         public ScenarioStability(
                 String scenarioName,
@@ -159,7 +182,30 @@ public final class RunHistoryStore {
                 String quarantinedAt) {
             this(scenarioName, passes, failures, totalRuns, passRatePercent, flipCount,
                     flakinessScore, classification, lastStatus, recentTrend,
-                    quarantined, quarantineReason, quarantinedAt, "", false, 0L);
+                    quarantined, quarantineReason, quarantinedAt, "", false, 0L, "", "");
+        }
+
+        public ScenarioStability(
+                String scenarioName,
+                int passes,
+                int failures,
+                int totalRuns,
+                double passRatePercent,
+                int flipCount,
+                int flakinessScore,
+                String classification,
+                String lastStatus,
+                List<String> recentTrend,
+                boolean quarantined,
+                String quarantineReason,
+                String quarantinedAt,
+                String quarantineExpiresAt,
+                boolean quarantineExpired,
+                long quarantineDaysRemaining) {
+            this(scenarioName, passes, failures, totalRuns, passRatePercent, flipCount,
+                    flakinessScore, classification, lastStatus, recentTrend,
+                    quarantined, quarantineReason, quarantinedAt,
+                    quarantineExpiresAt, quarantineExpired, quarantineDaysRemaining, "", "");
         }
     }
 
@@ -257,11 +303,29 @@ public final class RunHistoryStore {
         }
     }
 
+    public synchronized QuarantineRecord getQuarantineRecord(String scenarioName) {
+        if (scenarioName == null || scenarioName.isBlank()) {
+            return null;
+        }
+        String cleaned = scenarioName.trim();
+        Map<String, QuarantineRecord> current = loadQuarantined();
+        QuarantineRecord direct = current.get(normalizeKey(cleaned));
+        if (direct != null) {
+            return direct;
+        }
+        for (QuarantineRecord qr : current.values()) {
+            if (qr != null && cleaned.equalsIgnoreCase(qr.scenarioName())) {
+                return qr;
+            }
+        }
+        return null;
+    }
+
     public synchronized HistoryInsights setQuarantined(
             String scenarioName,
             boolean quarantined,
             String reason) {
-        return setQuarantined(scenarioName, quarantined, reason, DEFAULT_QUARANTINE_DAYS);
+        return setQuarantined(scenarioName, quarantined, reason, DEFAULT_QUARANTINE_DAYS, null, null);
     }
 
     public synchronized HistoryInsights setQuarantined(
@@ -269,6 +333,16 @@ public final class RunHistoryStore {
             boolean quarantined,
             String reason,
             int expiryDays) {
+        return setQuarantined(scenarioName, quarantined, reason, expiryDays, null, null);
+    }
+
+    public synchronized HistoryInsights setQuarantined(
+            String scenarioName,
+            boolean quarantined,
+            String reason,
+            int expiryDays,
+            String owner,
+            String ticketId) {
         if (scenarioName == null || scenarioName.isBlank()) {
             throw new IllegalArgumentException("Scenario name is required for quarantine action.");
         }
@@ -283,15 +357,51 @@ public final class RunHistoryStore {
             if (cleanReason.length() > 240) {
                 cleanReason = cleanReason.substring(0, 240);
             }
+            String resolvedOwner = sanitizeOwner(owner, cleanReason);
+            String resolvedTicket = sanitizeTicketId(ticketId, cleanReason);
             Instant now = Instant.now();
             Instant exp = now.plus(java.time.Duration.ofDays(safeDays));
-            current.put(key, new QuarantineRecord(cleanedName, cleanReason, now.toString(), exp.toString()));
+            current.put(key, new QuarantineRecord(
+                    cleanedName, cleanReason, now.toString(), exp.toString(),
+                    resolvedOwner, resolvedTicket));
         } else {
             current.remove(key);
             current.entrySet().removeIf(e -> cleanedName.equalsIgnoreCase(e.getValue().scenarioName()));
         }
         writeJsonAtomically(quarantineFile, current);
         return computeInsights();
+    }
+
+    static String sanitizeOwner(String explicitOwner, String reason) {
+        if (explicitOwner != null && !explicitOwner.isBlank()) {
+            String clean = explicitOwner.trim().replaceAll("[\\r\\n]+", " ");
+            if (clean.length() > 48) {
+                clean = clean.substring(0, 48);
+            }
+            return clean.startsWith("@") ? clean : "@" + clean;
+        }
+        if (reason != null && !reason.isBlank()) {
+            var m = OWNER_HANDLE_PATTERN.matcher(reason);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        return "";
+    }
+
+    static String sanitizeTicketId(String explicitTicket, String reason) {
+        if (explicitTicket != null && !explicitTicket.isBlank()) {
+            String clean = explicitTicket.trim().toUpperCase(Locale.ROOT)
+                    .replaceAll("[^A-Z0-9_-]", "");
+            return clean.length() > 32 ? clean.substring(0, 32) : clean;
+        }
+        if (reason != null && !reason.isBlank()) {
+            var m = TICKET_ID_PATTERN.matcher(reason);
+            if (m.find()) {
+                return m.group(1);
+            }
+        }
+        return "";
     }
 
     public static GateFailureSplit evaluateGateFailures(
@@ -550,7 +660,9 @@ public final class RunHistoryStore {
                     qr == null ? "" : qr.quarantinedAt(),
                     expAt,
                     isExpired,
-                    daysLeft
+                    daysLeft,
+                    qr == null ? "" : qr.effectiveOwner(),
+                    qr == null ? "" : qr.effectiveTicketId()
             ));
         }
 

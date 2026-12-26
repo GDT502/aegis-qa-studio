@@ -16,9 +16,9 @@ public final class AppInfo {
 
     public static final String APP_NAME = "Aegis QA Studio";
     public static final String TAGLINE = "Autonomous Quality Command Center";
-    /** YYMM.<iteration> CalVer format: 2701.2 = January 2027, Iteration 2. */
-    public static final String VERSION = "2701.2";
-    public static final String RELEASE_LABEL = "January 2027 \u2022 Iteration 2";
+    /** YYMM.<iteration> CalVer format: 2701.3 = January 2027, Iteration 3. */
+    public static final String VERSION = "2701.3";
+    public static final String RELEASE_LABEL = "January 2027 \u2022 Iteration 3";
     public static final String LICENSE = "MIT / Enterprise Internal";
 
     private AppInfo() {
@@ -130,7 +130,7 @@ public final class AppInfo {
                         "Optional Gemini AI (Free Tier)"
                 ),
                 List.of(
-                        "The Conductor v2 (Bulk Auto-Heal, Blast-Radius Breaker, AI Triage & Certificates)",
+                        "The Conductor (Final Edition: Sweep, Auto-Heal, Blast-Radius, Drift Sensors & Certificates)",
                         "2-Week Agile Sprint Cycles, In-Sprint & Production Shipped Regression Pack",
                         "Multi-Engine Elastic Auto-Cloning Analysts",
                         "Story-to-Gherkin & Excel/Jira Import Validation",
@@ -218,12 +218,24 @@ public final class AppInfo {
                         "v2701.2",
                         "The Conductor v2: Bulk Auto-Heal, Blast-Radius Breaker & AI Triage",
                         "SHIPPED",
-                        "Jan 2027 (Current)",
+                        "Jan 2027",
                         List.of(
                                 "Bulk Locator Grouping & Confidence-Gated Auto-Heal (>=90% bulk patch)",
                                 "Blast-Radius Circuit Breaker (>=30% limit halts auto-healing on outages)",
                                 "Ask-Conductor Root-Cause Assistant & Hardened Step Recommender",
                                 "Scheduled Daily Morning Briefs, Latency Drift & Quality Certificates"
+                        )
+                ),
+                new RoadmapMilestone(
+                        "v2701.3",
+                        "The Conductor — Final Edition (Sweep, Drift Sensors & Closed-Loop Tickets)",
+                        "SHIPPED",
+                        "Jan 2027 (Current)",
+                        List.of(
+                                "1-Click Run Conductor Sweep & Export/Import Policy JSON for team Git sharing",
+                                "Quality Gate Drift Sensors (WCAG + Visual diff) in alerts & Certificate",
+                                "Git-Diff Smart Impact Hook surfacing 1-click Run Impacted Slice in Conductor",
+                                "Owner (@handle) & Ticket (JIRA-123) Closed-Loop Quarantine Graduation tracking"
                         )
                 ),
                 new RoadmapMilestone(

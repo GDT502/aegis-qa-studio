@@ -20,6 +20,8 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SprintCycleAndConductorTest {
@@ -236,9 +238,112 @@ class SprintCycleAndConductorTest {
         SprintCycleSnapshot sprint = sprintStore.buildSnapshot(scanner, ws.latestRun(), hi);
         ConductorBriefing brief = conductor.evaluateBriefing(ws, sprint, hi, historyStore, 0);
 
-        String certHtml = conductor.buildReleaseCertificateHtml(brief, ws, sprint, hi, "2701.2");
+        String certHtml = conductor.buildReleaseCertificateHtml(brief, ws, sprint, hi, "2701.3");
         assertTrue(certHtml.contains("Release Quality Certificate"));
-        assertTrue(certHtml.contains("v2701.2"));
+        assertTrue(certHtml.contains("v2701.3"));
+        assertTrue(certHtml.contains("Quality Gates"));
         assertTrue(certHtml.contains("Integrity Digest (SHA-256)"));
+    }
+
+    @Test
+    void ownerAndTicketClosedLoopQuarantineAndGraduation(@TempDir Path tempDir) throws Exception {
+        RunHistoryStore historyStore = new RunHistoryStore(tempDir);
+        ConductorService conductor = new ConductorService(tempDir);
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        SprintCycleStore sprintStore = new SprintCycleStore(tempDir);
+
+        // Quarantine with inline Ticket ID & @owner inside reason
+        historyStore.setQuarantined(
+                "Checkout Flaky Probe", true, "JIRA-712 @alex intermittent gateway timeout", 7);
+        RunHistoryStore.QuarantineRecord rec = historyStore.getQuarantineRecord("Checkout Flaky Probe");
+        assertNotNull(rec);
+        assertEquals("JIRA-712", rec.effectiveTicketId());
+        assertEquals("@alex", rec.effectiveOwner());
+
+        // Record 3 clean passes so it is eligible for graduation
+        for (int i = 0; i < 3; i++) {
+            historyStore.recordRun(RunHistoryStore.createEntry(
+                    "firefox", "@all", 1, 1, 0, 0, 2, 1, 0, 0,
+                    List.of(), Map.of("Checkout Flaky Probe", "SUCCESS")));
+        }
+
+        WorkspaceSnapshot ws = scanner.scan(false, "");
+        HistoryInsights hi = historyStore.computeInsights();
+        SprintCycleSnapshot sprint = sprintStore.buildSnapshot(scanner, ws.latestRun(), hi);
+
+        // Advisor mode should surface [JIRA-712 · @alex] on the graduation alert
+        ConductorBriefing advisor = conductor.evaluateBriefing(ws, sprint, hi, historyStore, 0);
+        assertTrue(advisor.alerts().stream().anyMatch(
+                a -> a.title().contains("JIRA-712") && a.title().contains("@alex")));
+
+        // Run Conductor Sweep -> should graduate scenario & return closed-loop ticket ready to close
+        ConductorService.ConductorSweepResult sweep = conductor.runConductorSweep(
+                ws, sprint, hi, historyStore, 0, null, null, null);
+        assertEquals(1, sweep.graduatedCount());
+        assertTrue(sweep.closedLoopTickets().stream().anyMatch(t -> t.contains("JIRA-712")));
+        assertNull(historyStore.getQuarantineRecord("Checkout Flaky Probe"));
+        assertTrue(conductor.loadConfig().activityLog().stream()
+                .anyMatch(line -> line.contains("Closed-loop ready: Ticket JIRA-712")));
+    }
+
+    @Test
+    void qualityGateDriftGitImpactSweepAndPolicyRoundTrip(@TempDir Path tempDir) throws Exception {
+        ConductorService conductor = new ConductorService(tempDir);
+        WorkspaceScanner scanner = new WorkspaceScanner(tempDir);
+        SprintCycleStore sprintStore = new SprintCycleStore(tempDir);
+        RunHistoryStore historyStore = new RunHistoryStore(tempDir);
+
+        WorkspaceSnapshot ws = scanner.scan(false, "");
+        HistoryInsights hi = historyStore.computeInsights();
+        SprintCycleSnapshot sprint = sprintStore.buildSnapshot(scanner, ws.latestRun(), hi);
+
+        QualityGateService.QualitySnapshot driftQuality = new QualityGateService.QualitySnapshot(
+                List.of(new QualityGateService.A11yPageReport(
+                        Instant.now().toString(), "Checkout", "https://example.test/checkout",
+                        2, 1, List.of())),
+                List.of(new QualityGateService.VisualPageReport(
+                        Instant.now().toString(), "checkout", "DRIFT",
+                        4.2, 1.0, "/diff.png", "Pixel diff exceeded"))
+        );
+        ImpactAnalyzer.ImpactAnalysisResult impact = new ImpactAnalyzer.ImpactAnalysisResult(
+                "Local Git Diff",
+                List.of("src/main/CheckoutService.java"),
+                List.of(new ImpactAnalyzer.ImpactedFeature(
+                        "features/checkout.feature", "Checkout Flow", "Checkout",
+                        List.of("@checkout"), 4, 95, "Matched keyword checkout")),
+                "@checkout",
+                4,
+                12,
+                67,
+                "4/12 scenarios impacted"
+        );
+
+        ConductorBriefing brief = conductor.evaluateBriefing(
+                ws, sprint, hi, historyStore, 0, null, driftQuality, impact);
+        assertEquals(2, brief.qualityDrift().wcagCriticalCount());
+        assertEquals(1, brief.qualityDrift().visualDriftCount());
+        assertEquals(4, brief.impactHint().impactedScenariosCount());
+        assertTrue(brief.alerts().stream().anyMatch(a -> "quality-wcag-drift".equals(a.id())));
+        assertTrue(brief.alerts().stream().anyMatch(a -> "quality-visual-drift".equals(a.id())));
+        assertTrue(brief.alerts().stream().anyMatch(
+                a -> "git-impact-slice".equals(a.id()) && "run-impacted".equals(a.actionType())));
+
+        String cert = conductor.buildReleaseCertificateHtml(brief, ws, sprint, hi, "2701.3");
+        assertTrue(cert.contains("2 WCAG critical"));
+        assertTrue(cert.contains("1 visual drift"));
+        assertTrue(cert.contains("GO WITH CAUTION"));
+
+        // Export -> modify -> Import Policy round-trip
+        ConductorService.ConductorPolicySnapshot exported = conductor.exportPolicy();
+        assertEquals(ConductorService.MODE_ADVISOR, exported.mode());
+        ConductorService.ConductorPolicySnapshot updatedPolicy = new ConductorService.ConductorPolicySnapshot(
+                ConductorService.MODE_COPILOT, 4, 3, true, 85, 35, true, "08:30");
+        conductor.importPolicy(updatedPolicy);
+        ConductorService.ConductorPolicySnapshot reExported = conductor.exportPolicy();
+        assertEquals(ConductorService.MODE_COPILOT, reExported.mode());
+        assertEquals(4, reExported.graduationPassStreak());
+        assertEquals(85, reExported.autoHealConfidencePercent());
+        assertEquals(35, reExported.blastRadiusThresholdPercent());
+        assertEquals("08:30", reExported.morningBriefTime());
     }
 }
